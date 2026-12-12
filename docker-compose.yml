@@ -1,0 +1,19 @@
+services:
+  app:
+    build: .
+    image: my-own-roadmap-sh:latest
+    container_name: my-own-roadmap-sh
+    restart: unless-stopped
+    # Só no loopback: o acesso de fora entra pelo Tailscale (serve/funnel -> 127.0.0.1:3333).
+    ports:
+      - "127.0.0.1:3333:8000"
+    volumes:
+      - roadmap-data:/data
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
+
+volumes:
+  roadmap-data:
