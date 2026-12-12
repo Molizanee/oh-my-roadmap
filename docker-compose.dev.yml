@@ -1,10 +1,13 @@
 # Ambiente de desenvolvimento e teste, separado do app real.
-# Projeto, imagem, container e volume próprios: nunca toca no `my-own-roadmap-sh`
+# Projeto, imagem, containers e volumes próprios: nunca toca no `my-own-roadmap-sh`
 # (porta 3333, volume my-own-roadmap-sh_roadmap-data).
 #
 # Subir:    docker compose -f docker-compose.dev.yml up -d --build
-# Derrubar: docker compose -f docker-compose.dev.yml down        (mantém o banco de teste)
-# Zerar:    docker compose -f docker-compose.dev.yml down -v     (apaga o banco de teste)
+# Derrubar: docker compose -f docker-compose.dev.yml down        (mantém os bancos de teste)
+# Zerar:    docker compose -f docker-compose.dev.yml down -v     (apaga os bancos de teste)
+#
+# Orçamento do servidor (2 vCPU, 7.7 GiB): tudo somado fica em até 60%.
+#   app real 0.5 + dev app 0.3 + dev db 0.25 + seed 0.1 (só no start) = 1.15 de 1.2 vCPU
 name: oh-my-roadmap-dev
 
 services:
@@ -24,9 +27,33 @@ services:
       - dev-data:/data
       - ${DEV_SEED_DIR:-./.dev-seed}:/seed:ro
     network_mode: none
-    cpus: 0.25
+    cpus: 0.1
     mem_limit: 64m
     restart: "no"
+
+  # Postgres de teste. Sem porta no host: só o app alcança, pela rede interna do compose.
+  # Para abrir um psql: docker compose -f docker-compose.dev.yml exec db psql -U omr_app -d omr
+  db:
+    image: postgres:17-alpine
+    container_name: oh-my-roadmap-dev-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${OMR_DB_ADMIN_PASSWORD:-dev-admin-local}
+      POSTGRES_DB: omr
+      OMR_DB_PASSWORD: ${OMR_DB_PASSWORD:-dev-local}
+    command: ["postgres", "-c", "shared_buffers=64MB", "-c", "max_connections=20"]
+    volumes:
+      - dev-pg:/var/lib/postgresql/data
+      - ./deploy/postgres/initdb:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U omr_app -d omr -h 127.0.0.1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+    cpus: 0.25
+    mem_limit: 256m
 
   app:
     build: .
@@ -36,13 +63,18 @@ services:
     depends_on:
       seed:
         condition: service_completed_successfully
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://omr_app:${OMR_DB_PASSWORD:-dev-local}@db:5432/omr?sslmode=disable
     # Só no loopback, como o app real. Não expor para a internet.
     ports:
       - "127.0.0.1:3334:8000"
     volumes:
-      - dev-data:/data
-    cpus: 0.5
+      - dev-data:/data # SQLite de teste, enquanto o backend não migra para Postgres
+    cpus: 0.3
     mem_limit: 256m
 
 volumes:
   dev-data:
+  dev-pg:

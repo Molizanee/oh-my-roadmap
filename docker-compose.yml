@@ -1,18 +1,57 @@
-# Nome do projeto fixo: o volume real é `my-own-roadmap-sh_roadmap-data`. Sem isto, o Docker usa o
-# nome da pasta, e renomear a pasta para `oh-my-roadmap` subiria o app com um volume novo e vazio.
+# Um comando, sem internet depois do build: app + Postgres local.
+#   docker compose up -d --build        -> http://127.0.0.1:3333
+#
+# Banco na nuvem (Supabase ou Neon): o Postgres local não sobe.
+#   OMR_LOCAL_DB=0 DATABASE_URL='postgresql://...' docker compose up -d --build
+#   (ou as duas variáveis no .env, fora do git, chmod 600). Detalhes no README.
+#
+# Nunca rode `down -v` aqui: apaga os dados locais.
 name: my-own-roadmap-sh
 
 services:
+  # Postgres local (padrão). Sem porta no host: só o app alcança.
+  # OMR_LOCAL_DB=0 desliga este serviço.
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    scale: ${OMR_LOCAL_DB:-1}
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${OMR_DB_ADMIN_PASSWORD:-omr-admin-local}
+      POSTGRES_DB: omr
+      OMR_DB_PASSWORD: ${OMR_DB_PASSWORD:-omr-local}
+    command: ["postgres", "-c", "shared_buffers=64MB", "-c", "max_connections=20"]
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+      - ./deploy/postgres/initdb:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U omr_app -d omr -h 127.0.0.1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 256M
+
   app:
     build: .
     image: my-own-roadmap-sh:latest
     container_name: my-own-roadmap-sh
     restart: unless-stopped
-    # Só no loopback: o acesso de fora entra pelo Tailscale (serve/funnel -> 127.0.0.1:3333).
+    depends_on:
+      db:
+        condition: service_healthy
+        required: false # com OMR_LOCAL_DB=0 o db não existe e o app sobe mesmo assim
+    environment:
+      # Segredo só no backend: nunca com prefixo VITE_ (iria para o bundle do front).
+      DATABASE_URL: ${DATABASE_URL:-postgresql://omr_app:${OMR_DB_PASSWORD:-omr-local}@db:5432/omr?sslmode=disable}
     ports:
       - "127.0.0.1:3333:8000"
     volumes:
-      - roadmap-data:/data
+      - roadmap-data:/data # SQLite atual: fica intocado e serve de rollback na virada
     deploy:
       resources:
         limits:
@@ -21,3 +60,4 @@ services:
 
 volumes:
   roadmap-data:
+  pg-data:

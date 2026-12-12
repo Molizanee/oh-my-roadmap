@@ -10,15 +10,76 @@ O conteúdo de exemplo é o roadmap AI Engineer do autor.
 
 ## Rodar
 
+O banco é Postgres (migração do SQLite em andamento, MOL-82). O app lê a conexão da variável
+`DATABASE_URL`. Três jeitos de rodar, todos com o mesmo `docker-compose.yml`:
+
+| Jeito | Precisa de internet | Postgres local sobe | O que definir |
+|---|---|---|---|
+| Local (padrão) | só no build | sim | nada (ou senhas no `.env`) |
+| Supabase | sim | não | `OMR_LOCAL_DB=0` e `DATABASE_URL` |
+| Neon | sim | não | `OMR_LOCAL_DB=0` e `DATABASE_URL` |
+
+### 1. Local (padrão)
+
 ```bash
+cp .env.example .env && chmod 600 .env   # opcional: troque as senhas locais
 docker compose up -d --build
 ```
 
-App em `http://127.0.0.1:3333`.
+App em `http://127.0.0.1:3333`. Sobem dois serviços: `app` e `db` (`postgres:17-alpine`). O banco
+não publica porta no host; só o app o alcança. No primeiro start, `deploy/postgres/initdb/` cria o
+role `omr_app` (sem superuser) e o schema `omr`. Sem `.env`, valem senhas padrão de uso local; como
+o banco não tem porta aberta, elas só importam se você expuser o Postgres.
 
-**Onde ficam os dados:** num volume do Docker, `my-own-roadmap-sh_roadmap-data`, no arquivo
-`/data/roadmap.db`. Reiniciar ou reconstruir o app não apaga nada. O nome do projeto do compose é
-fixo (`name: my-own-roadmap-sh`) para o volume continuar o mesmo mesmo se a pasta mudar de nome.
+**Onde ficam os dados:** no volume `my-own-roadmap-sh_pg-data`. O SQLite antigo continua no volume
+`my-own-roadmap-sh_roadmap-data` (`/data/roadmap.db`) e não é apagado. Reiniciar ou reconstruir não
+apaga nada. Nunca rode `docker compose down -v`: isso apaga os volumes. O nome do projeto é fixo
+(`name: my-own-roadmap-sh`) para os volumes continuarem os mesmos mesmo se a pasta mudar de nome.
+
+### 2. Supabase
+
+1. Crie o projeto (plano free serve) e, no SQL Editor, rode uma vez o bootstrap do role
+   (mesmo SQL de `deploy/postgres/initdb/01-omr-bootstrap.sh`, com a sua senha no lugar de `:'pw'`).
+2. Desligue a Data API (Project Settings, Data API), já que o app fala direto com o Postgres.
+3. Use o **session pooler** (porta 5432, IPv4). A conexão direta do Supabase é só IPv6.
+   No pooler o usuário leva o ref do projeto: `omr_app.<project-ref>`.
+
+```bash
+# .env (fora do git, chmod 600)
+OMR_LOCAL_DB=0
+DATABASE_URL=postgresql://omr_app.<project-ref>:<senha>@aws-0-<regiao>.pooler.supabase.com:5432/postgres?sslmode=require
+```
+
+Para `sslmode=verify-full`, baixe o certificado CA do Supabase (Database Settings) e acrescente
+`&sslrootcert=/caminho/no/container/prod-ca-2021.crt`. No plano free o projeto pausa após 7 dias
+sem atividade no banco; o uso diário do app já conta como atividade.
+
+### 3. Neon
+
+Crie o projeto, crie o role `omr_app` e o schema `omr` (mesmo SQL do bootstrap) e use a string de
+conexão do painel:
+
+```bash
+# .env (fora do git, chmod 600)
+OMR_LOCAL_DB=0
+DATABASE_URL=postgresql://omr_app:<senha>@<endpoint>.<regiao>.aws.neon.tech/<db>?sslmode=verify-full&sslrootcert=system
+```
+
+O Neon suspende o compute ocioso e acorda sozinho na próxima conexão (a primeira demora um pouco).
+
+### Onde fica o segredo `DATABASE_URL`
+
+- Só no backend. O compose passa a variável para o container `app` por interpolação; ela nunca vai
+  para o git, para a imagem (o `.env` está no `.gitignore` e no `.dockerignore`) nem para o front.
+- Nunca use o prefixo `VITE_`: o Vite coloca variáveis `VITE_*` no bundle que vai para o navegador.
+- Guarde em um `.env` com `chmod 600` ou, num servidor, em um arquivo fora do repo e passe na hora:
+
+  ```bash
+  OMR_LOCAL_DB=0 DATABASE_URL="$(cat /caminho/seguro/database-url)" docker compose up -d
+  ```
+
+- Quem tem acesso ao Docker do host consegue ler a variável (`docker inspect`). Trate esse acesso
+  como acesso de administrador.
 
 Para acessar de outra máquina pela tailnet:
 
@@ -30,8 +91,11 @@ tailscale serve --bg 3333
 
 ### Ambiente de teste em Docker (porta 3334)
 
-Separado do app real: projeto `oh-my-roadmap-dev`, imagem, container e volume próprios
-(`oh-my-roadmap-dev_dev-data`). Limites: app 0.5 vCPU / 256 MB, seed 0.25 vCPU / 64 MB.
+Separado do app real: projeto `oh-my-roadmap-dev`, imagem, containers e volumes próprios
+(`oh-my-roadmap-dev_dev-data` para o SQLite de teste, `oh-my-roadmap-dev_dev-pg` para o Postgres de
+teste). Limites: app 0.3 vCPU / 256 MB, db 0.25 vCPU / 256 MB, seed 0.1 vCPU / 64 MB (roda e sai).
+O Postgres de teste não tem porta no host; para um `psql`:
+`docker compose -f docker-compose.dev.yml exec db psql -U omr_app -d omr`.
 
 ```bash
 # 1. (opcional) usar uma cópia de um backup como banco inicial
