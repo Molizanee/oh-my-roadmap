@@ -276,6 +276,20 @@ hoje, sem nenhum período.
   `PUT /api/plan`). O pacote `tzdata` está no `requirements.txt` para o fuso funcionar em imagens
   sem a base de fusos do sistema.
 
+### Ajustar as datas do plano
+
+Um banco que já tinha conteúdo antes da migração 0002 (ou a primeira cópia de um SQLite antigo)
+recebe as datas do plano do autor. Para usar as suas, mude início, fim e fuso pelo `PUT /api/plan`
+(todos os campos são opcionais). O plano pode ter no máximo 3 anos. Exemplo com datas fictícias:
+
+```bash
+curl -X PUT http://127.0.0.1:3333/api/plan -H 'Content-Type: application/json' \
+  -d '{"start_date": "2030-01-07", "end_date": "2030-03-31", "timezone": "America/Sao_Paulo"}'
+```
+
+Os períodos (férias, dias off) mudam pelo `/api/periods`, e as metas pela tela ou pelo
+`PUT /api/day-types/{id}/goal`.
+
 ## API
 
 | Método | Rota | Uso |
