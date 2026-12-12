@@ -24,7 +24,8 @@ def test_streak_before_plan_start(client):
     assert (s["current"], s["shields"], s["progress_to_next"], s["met_total"]) == (0, 0, 0, 0)
     assert (s["today_status"], s["today_goal_min"], s["today_remaining_min"]) == ("outside", None, None)
     assert s["shield_every"] == 3
-    assert len(s["days"]) == 14 and s["days"][-1]["date"] == "2026-12-12"
+    assert len(s["days"]) == 14
+    assert s["days"][-1]["date"] == "2026-12-12"
     by_date = {d["date"]: d for d in s["days"]}
     # S13 pela rota: sessões antes do início aparecem, mas ficam fora do plano.
     assert (by_date["2026-12-11"]["status"], by_date["2026-12-11"]["studied_min"]) == ("outside", 120)
