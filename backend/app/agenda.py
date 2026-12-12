@@ -109,6 +109,55 @@ def _history(ordered: list[Item], item_minutes: dict[date, dict[str, int]], toda
     return by_day, total
 
 
+class _Queue:
+    """Itens com minutos a prever, na ordem do roadmap, e quanto falta no item da vez."""
+
+    def __init__(self, items: list[Item], left: dict[str, int]):
+        self.items, self.left, self.pos = items, left, 0
+        self.rest = left[items[0].id] if items else 0
+
+    def empty(self) -> bool:
+        return self.pos >= len(self.items)
+
+    def take(self, cap: int) -> tuple[Item, int, bool]:
+        """Tira até `cap` minutos do item da vez: (item, minutos, terminou)."""
+        it = self.items[self.pos]
+        take = min(cap, self.rest)
+        self.rest -= take
+        if self.rest:
+            return it, take, False
+        self.pos += 1
+        self.rest = self.left[self.items[self.pos].id] if not self.empty() else 0
+        return it, take, True
+
+    def unscheduled(self) -> tuple[int, int]:
+        """(itens, minutos) que ficaram sem dia."""
+        rest = self.items[self.pos + 1:]
+        if self.empty():
+            return 0, 0
+        return len(rest) + 1, self.rest + sum(self.left[it.id] for it in rest)
+
+
+def _capacity(plan: engine.Plan, d: date, today: date, studied_today: int) -> int:
+    goal = engine.day_info(plan, d)["goal_min"] or 0
+    return max(goal - studied_today, 0) if d == today else goal
+
+
+def _merge(it: Item, take: int, prev: Slot | None, started: bool, finishes: bool) -> Slot:
+    """Slot previsto; hoje soma com o que já foi registrado no item hoje."""
+    if prev is None:
+        return Slot(it, take, 0, started, finishes)
+    return Slot(it, prev.minutes + take, prev.studied_min, prev.continued, finishes)
+
+
+def _topic_days(days: dict[date, list[Slot]]) -> dict[str, list[date]]:
+    out: dict[str, list[date]] = {}
+    for d, slots in days.items():
+        for node_id in dict.fromkeys(s.item.node_id for s in slots):
+            out.setdefault(node_id, []).append(d)
+    return out
+
+
 def build(
     plan: engine.Plan,
     nodes: list[Node],
@@ -122,56 +171,36 @@ def build(
     by_day, total = _history(ordered, item_minutes or {}, today)
     left = {it.id: engine.item_left_min(it.estimate_min, it.status, total.get(it.id, 0)) for it in ordered}
 
-    queue = [it for it in ordered if left[it.id] > 0]
-    q, rest = 0, (left[queue[0].id] if queue else 0)
+    queue = _Queue([it for it in ordered if left[it.id] > 0], left)
     planned: set[str] = set()  # itens com minutos previstos num dia anterior
     finish = None
     for d in _plan_days(plan, max(today, plan.start)):
-        if q >= len(queue):
+        if queue.empty():
             break
-        cap = engine.day_info(plan, d)["goal_min"] or 0
-        if d == today:
-            cap = max(cap - studied_today, 0)
+        cap = _capacity(plan, d, today, studied_today)
         day = by_day.setdefault(d, {})
-        while cap > 0 and q < len(queue):
-            it = queue[q]
-            take = min(cap, rest)
+        while cap > 0 and not queue.empty():
+            it, take, finished = queue.take(cap)
             cap -= take
-            rest -= take
-            prev = day.get(it.id)  # só hoje tem histórico e previsão no mesmo dia
-            day[it.id] = Slot(
-                it,
-                take + (prev.minutes if prev else 0),
-                prev.studied_min if prev else 0,
-                prev.continued if prev else total.get(it.id, 0) > 0 or it.id in planned,
-                rest == 0,
-            )
+            started = total.get(it.id, 0) > 0 or it.id in planned
+            day[it.id] = _merge(it, take, day.get(it.id), started, finished)
             planned.add(it.id)
-            if rest == 0:
-                finish = d
-                q += 1
-                rest = left[queue[q].id] if q < len(queue) else 0
+            finish = d if finished else finish
         if not day:
             del by_day[d]
-
-    unscheduled = queue[q:]
-    unscheduled_min = rest + sum(left[it.id] for it in unscheduled[1:]) if unscheduled else 0
 
     # Dentro do dia, a ordem do roadmap.
     rank = {it.id: i for i, it in enumerate(ordered)}
     days = {d: sorted(slots.values(), key=lambda s: rank[s.item.id]) for d, slots in sorted(by_day.items())}
-    topic_days: dict[str, list[date]] = {}
-    for d, slots in days.items():
-        for node_id in dict.fromkeys(s.item.node_id for s in slots):
-            topic_days.setdefault(node_id, []).append(d)
+    unscheduled_items, unscheduled_min = queue.unscheduled()
     return Agenda(
         today=today,
         by_day=days,
         left=left,
-        topic_days=topic_days,
-        unscheduled_items=len(unscheduled),
+        topic_days=_topic_days(days),
+        unscheduled_items=unscheduled_items,
         unscheduled_min=unscheduled_min,
-        finish=None if unscheduled else finish,
+        finish=None if unscheduled_items else finish,
     )
 
 
