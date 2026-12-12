@@ -15,7 +15,6 @@ jobs:
     # mascaradas no log e lidas pelo libpq de um pgpass temporário: nenhuma senha no repo nem em segredo.
     env:
       PGHOST: localhost
-      PGPASSFILE: ${{ runner.temp }}/pgpass
       POSTGRES_USER: postgres
       POSTGRES_DB: omr
       DATABASE_URL: postgresql://omr_app@localhost:5432/omr?sslmode=disable
@@ -30,6 +29,8 @@ jobs:
       - name: Gerar senhas do Postgres de teste
         run: |
           umask 077
+          PGPASSFILE="$RUNNER_TEMP/pgpass"
+          echo "PGPASSFILE=$PGPASSFILE" >> "$GITHUB_ENV"
           for v in OMR_CI_ADMIN_PASSWORD OMR_DB_PASSWORD OMR_PROBE_PASSWORD; do
             pw="$(openssl rand -hex 24)"
             echo "::add-mask::$pw"
@@ -46,7 +47,7 @@ jobs:
         run: |
           docker run -d --name omr-ci-pg -e POSTGRES_USER -e POSTGRES_DB \
             -e POSTGRES_PASSWORD="$OMR_CI_ADMIN_PASSWORD" -p 127.0.0.1:5432:5432 postgres:17-alpine
-          for i in $(seq 1 30); do
+          for _ in $(seq 1 30); do
             docker exec omr-ci-pg pg_isready -U postgres -d omr -h 127.0.0.1 && exit 0
             sleep 2
           done
