@@ -11,7 +11,9 @@ import ipaddress
 import os
 import sqlite3
 from contextlib import contextmanager
+from datetime import datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import psycopg
 from psycopg.conninfo import conninfo_to_dict
@@ -26,6 +28,7 @@ SECURE_SSLMODES = {"require", "verify-ca", "verify-full"}
 CONN_KWARGS = {"prepare_threshold": None, "row_factory": dict_row}
 # Arquivo do app antigo (volume roadmap-data). Só é lido, nunca alterado.
 LEGACY_SQLITE_DEFAULT = "/data/roadmap.db"
+EXAMPLE_TZ = "America/Sao_Paulo"  # mesmo default de roadmaps.timezone (migração 0002)
 
 _pool: ConnectionPool | None = None
 
@@ -149,8 +152,8 @@ def check_legacy_sqlite(conn) -> None:
 def init_db() -> None:
     """Aplica as migrações e sincroniza o conteúdo do seed sem perder progresso.
 
-    Comportamento 1:1 com a versão SQLite. A MOL-77 troca isso pelo modelo novo
-    (sem apagar seções e períodos a cada start).
+    Seções, tópicos e itens vêm do seed. O plano não: só é criado (de exemplo) num banco sem
+    roadmap, e nunca é apagado nem regravado aqui.
     """
     with get_conn() as conn:
         migrate(conn)
@@ -189,14 +192,9 @@ def init_db() -> None:
         conn.execute("DELETE FROM items WHERE id <> ALL(%s)", (item_ids,))
         conn.execute("DELETE FROM nodes WHERE id <> ALL(%s)", (node_ids,))
 
-        conn.execute("DELETE FROM periods")
-        for p in seed.PERIODS:
-            conn.execute(
-                'INSERT INTO periods (id, start, "end", kind, label) VALUES (%s,%s,%s,%s,%s)',
-                (p["id"], p["start"], p["end"], p["kind"], p["label"]),
-            )
-
-        for k, v in seed.DEFAULT_SETTINGS.items():
-            conn.execute(
-                "INSERT INTO settings (key, value) VALUES (%s,%s) ON CONFLICT (key) DO NOTHING", (k, v)
-            )
+        # Clone novo: plano de exemplo, sem período pessoal. Banco com plano: nada muda aqui
+        # (períodos e metas só mudam pela API).
+        if not conn.execute("SELECT 1 FROM roadmaps LIMIT 1").fetchone():
+            start = datetime.now(ZoneInfo(EXAMPLE_TZ)).date()
+            end = start + timedelta(weeks=seed.EXAMPLE_PLAN["weeks"], days=-1)
+            conn.execute("SELECT create_plan(%s, %s, NULL, %s)", (start, end, seed.OBJECTIVE))

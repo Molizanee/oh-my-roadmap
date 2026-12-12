@@ -1,30 +1,19 @@
-"""Conteúdo do roadmap e do calendário.
+"""Conteúdo do roadmap (seções, tópicos e itens).
 
-Edite este arquivo para mudar tópicos, materiais ou períodos. No startup o
-conteúdo é sincronizado com o SQLite pelo `id`, então o progresso já registrado
-é preservado. As horas são estimativas para a previsão de término.
+Edite este arquivo para mudar tópicos ou materiais. No start o conteúdo é sincronizado com o
+banco pelo `id`, então o progresso já registrado é preservado. As horas são estimativas para a
+previsão de término.
+
+O plano (datas, tipos de dia, metas e períodos) vive no banco e muda pela API, não por aqui:
+este repo é público e não guarda datas pessoais.
 """
 
 OBJECTIVE = "Elevar meus conhecimentos e skills como AI Engineer"
 
-# Período das férias da faculdade (11/12 até a semana pós-Carnaval de 2027).
-PLAN_START = "2026-12-11"
-PLAN_END = "2027-02-14"
-
-# kind: "study" = férias do trabalho, estudo o dia todo (meta x)
-#       "off"   = férias do trabalho, viagem (meta 0)
-# Dias fora destes períodos são dias de trabalho (meta y).
-PERIODS = [
-    {"id": "ferias-dez-estudo", "start": "2026-12-15", "end": "2026-12-21", "kind": "study", "label": "Férias do trabalho: estudo o dia todo"},
-    {"id": "ferias-dez-viagem", "start": "2026-12-22", "end": "2026-12-29", "kind": "off", "label": "Férias do trabalho: viagem (off)"},
-    {"id": "ferias-jan-estudo", "start": "2027-01-15", "end": "2027-01-21", "kind": "study", "label": "Férias do trabalho: estudo o dia todo"},
-    {"id": "ferias-jan-viagem", "start": "2027-01-22", "end": "2027-01-29", "kind": "off", "label": "Férias do trabalho: viagem (off)"},
-]
-
-DEFAULT_SETTINGS = {
-    "goal_study_min": "360",  # meta x: dias de férias do trabalho (6 h)
-    "goal_work_min": "120",   # meta y: dias normais de trabalho (2 h)
-}
+# Clone novo (banco sem roadmap): o init_db cria um plano de exemplo que começa hoje, dura
+# estas semanas e não tem nenhum período. Tipos de dia e metas iniciais: ver create_plan na
+# migração 0002.
+EXAMPLE_PLAN = {"weeks": 12}
 
 SECTIONS = [
     {"id": "swe", "title": "SWE", "subtitle": "Python sênior e algoritmos fundamentais"},
