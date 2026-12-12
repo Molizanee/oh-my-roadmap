@@ -52,15 +52,15 @@
   --container-content: 1296px;
 
   /* espaçamento */
-  --space-xxs: 4px;
-  --space-xs: 8px;
-  --space-sm: 12px;
-  --space-base: 16px;
-  --space-md: 20px;
-  --space-lg: 24px;
-  --space-xl: 32px;
-  --space-xxl: 48px;
-  --space-section: 96px;
+  --spacing-xxs: 4px;
+  --spacing-xs: 8px;
+  --spacing-sm: 12px;
+  --spacing-base: 16px;
+  --spacing-md: 20px;
+  --spacing-lg: 24px;
+  --spacing-xl: 32px;
+  --spacing-xxl: 48px;
+  --spacing-section: 96px;
 
   /* cantos */
   --radius-xs: 4px;
@@ -97,7 +97,7 @@ button, input, select { font: inherit; color: inherit; }
 button { cursor: pointer; }
 a { color: var(--color-ink); }
 
-.container { max-width: calc(var(--container-content) + 2 * var(--space-lg)); margin: 0 auto; padding: 0 var(--space-lg); }
+.container { max-width: calc(var(--container-content) + 2 * var(--spacing-lg)); margin: 0 auto; padding: 0 var(--spacing-lg); }
 
 /* ---------- tipografia ---------- */
 .display-xl, .display-lg, .display-md, .display-sm, .wordmark, .stat-value {
@@ -143,7 +143,7 @@ p.caption { margin: 8px 0 0; }
   background: rgba(245, 245, 245, 0.9); backdrop-filter: blur(8px);
   letter-spacing: 0; /* Paper: nav e botões sem tracking (o body tem 0.16px) */
 }
-.nav-inner { height: 64px; display: flex; align-items: center; gap: var(--space-xxl); }
+.nav-inner { height: 64px; display: flex; align-items: center; gap: var(--spacing-xxl); }
 .wordmark {
   font-family: var(--font-display); font-weight: var(--font-weight-regular);
   font-size: var(--text-display-sm); line-height: 28px; letter-spacing: -0.01em; color: var(--color-ink);
@@ -157,7 +157,7 @@ p.caption { margin: 8px 0 0; }
 }
 .nav-links a:hover, .nav-links a[aria-current="page"] { color: var(--color-ink); }
 .nav-links a[aria-disabled="true"] { cursor: default; }
-.nav-actions { display: flex; align-items: center; gap: var(--space-sm); }
+.nav-actions { display: flex; align-items: center; gap: var(--spacing-sm); }
 .btn-icon {
   width: 40px; height: 40px; padding: 0; border-radius: var(--radius-pill);
   border: 1px solid var(--color-hairline-strong); background: transparent; color: var(--color-ink);
