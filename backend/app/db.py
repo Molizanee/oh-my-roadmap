@@ -125,7 +125,7 @@ def _legacy_user_rows(path: Path) -> int | None:
 def check_legacy_sqlite(conn) -> None:
     """Recusa subir com o Postgres vazio se o SQLite antigo ainda tem o progresso do usuário.
 
-    Evita o deploy "normal" que sobe um Postgres novo e mostra 0 de 134 sem avisar. Para
+    Evita o deploy "normal" que sobe um Postgres novo e mostra o progresso zerado sem avisar. Para
     começar do zero de propósito: OMR_IGNORE_LEGACY_SQLITE=1.
     """
     if os.environ.get("OMR_IGNORE_LEGACY_SQLITE") == "1":
@@ -188,7 +188,8 @@ def init_db() -> None:
                     (it["id"], n["id"], it["title"], it["hours"], ipos),
                 )
 
-        # Remove do mapa o que saiu do seed (o progresso antigo fica guardado em `progress`).
+        # Remove do mapa o que saiu do seed. `progress` e `sessions` não têm FK para items: as
+        # linhas do item removido ficam e voltam a valer se o mesmo id voltar ao seed.
         conn.execute("DELETE FROM items WHERE id <> ALL(%s)", (item_ids,))
         conn.execute("DELETE FROM nodes WHERE id <> ALL(%s)", (node_ids,))
 

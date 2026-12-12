@@ -221,7 +221,7 @@ O passo a passo da virada do app real está no runbook da MOL-82 (fora do repo).
 Se o arquivo SQLite antigo existir (`/data/roadmap.db`, ou o caminho em `LEGACY_SQLITE_PATH`) e
 tiver progresso ou sessões, mas `progress` e `sessions` do Postgres estiverem vazias, o app recusa
 subir e diz para rodar `python -m app.migrate_sqlite <arquivo>`. Isso evita o deploy que sobe um
-Postgres novo e mostra 0 de 134 sem avisar. O arquivo só é lido. Como o app não sobe, rode a cópia
+Postgres novo e mostra o progresso zerado sem avisar. O arquivo só é lido. Como o app não sobe, rode a cópia
 num container avulso (`docker compose run --rm app ...`), não com `exec`. Para começar do zero de
 propósito, suba com `OMR_IGNORE_LEGACY_SQLITE=1`.
 
@@ -291,6 +291,23 @@ cd frontend && npm install && npm run dev
 
 O conteúdo fica em `backend/app/seed.py`: `SECTIONS`, `NODES` e itens com horas estimadas. Ao
 reiniciar, o seed é sincronizado por id sem apagar o progresso dos itens que continuam existindo.
+
+Cada item tem o número escrito na linha, e o id é o tópico mais esse número (`(5, "OLTP vs OLAP", 1)`
+em `databases` é `databases-05`). Remover uma linha não muda o id das outras. Nunca renumere nem
+reuse um número.
+
+Item ou tópico removido do seed sai de `items` e `nodes` no próximo start. As linhas dele em
+`progress` e `sessions` ficam no banco:
+
+- As sessões continuam contando os minutos do dia (calendário, streak e metas).
+- O progresso dele não entra em itens feitos, total, horas restantes, previsão nem agenda, porque
+  essas contas partem dos itens que existem.
+- Para trazer de volta, recoloque a linha com o mesmo tópico e o mesmo número (e o tópico, se ele
+  saiu inteiro). No próximo start o item volta com o status e as sessões de antes. O histórico do
+  git guarda o texto de cada linha removida.
+
+Antes de subir um corte no banco real, faça um backup do Postgres: o sync apaga as linhas de
+`items` e `nodes` que saíram.
 
 ## Plano, tipos de dia e metas
 
