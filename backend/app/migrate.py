@@ -79,8 +79,9 @@ def applied(conn: psycopg.Connection) -> set[int]:
     return {r["version"] if isinstance(r, dict) else r[0] for r in rows}
 
 
-def migrate(conn: psycopg.Connection) -> list[int]:
-    """Aplica as migrações pendentes, em ordem. Devolve as versões aplicadas agora."""
+def migrate(conn: psycopg.Connection, target: int | None = None) -> list[int]:
+    """Aplica as migrações pendentes, em ordem, até `target` (inclusive; None = todas).
+    Devolve as versões aplicadas agora."""
     # Em autocommit, cada `conn.transaction()` é um BEGIN/COMMIT de verdade (e não um savepoint).
     previous = conn.autocommit
     if not previous:
@@ -91,6 +92,8 @@ def migrate(conn: psycopg.Connection) -> list[int]:
         _ensure_table(conn)
         done_now = []
         for version, name, path in available():
+            if target is not None and version > target:
+                break
             with conn.transaction():
                 conn.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK_KEY,))
                 # Confere de novo depois do lock: outra instância pode ter aplicado enquanto esperávamos.
