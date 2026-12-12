@@ -11,7 +11,7 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import engine
+from . import agenda, engine
 from .db import close_pool, get_conn, init_db, open_pool
 
 STATIC_DIR = Path(os.environ.get("STATIC_DIR", Path(__file__).resolve().parent.parent / "static"))
@@ -111,6 +111,29 @@ def roadmap_rows(conn):
     for n in nodes:
         n["items"] = by_node.get(n["id"], [])
     return nodes
+
+
+def agenda_nodes(nodes: list[dict], tz: str) -> list[agenda.Node]:
+    """Tópicos e itens no formato do motor da agenda; conclusão na data do fuso do roadmap."""
+    zone = ZoneInfo(tz)
+    return [
+        agenda.Node(
+            id=n["id"],
+            title=n["title"],
+            section_id=n["section_id"],
+            items=[
+                agenda.Item(
+                    id=it["id"],
+                    title=it["title"],
+                    node_id=n["id"],
+                    status=it["status"],
+                    completed_on=it["completed_at"].astimezone(zone).date() if it["completed_at"] else None,
+                )
+                for it in n["items"]
+            ],
+        )
+        for n in nodes
+    ]
 
 
 def calendar_day(plan: engine.Plan, d: date, studied: dict[str, int]) -> dict:
@@ -445,6 +468,44 @@ def get_days(
     if (end - start).days + 1 > MAX_DAYS:
         raise HTTPException(422, f"No máximo {MAX_DAYS} dias por chamada")
     return [{**info, "studied_min": studied.get(info["date"], 0)} for info in engine.days(plan, start, end)]
+
+
+@app.get("/api/agenda", responses=errors(422, 503))
+def get_agenda(
+    on: Annotated[date | None, Query(alias="date")] = None,
+    start: Annotated[date | None, Query(alias="from")] = None,
+    end: Annotated[date | None, Query(alias="to")] = None,
+):
+    """Agenda de um dia (`date`, padrão hoje) ou de um intervalo (`from` e `to`, no máximo
+    MAX_DAYS dias). `to` sem `from` começa hoje; `from` sem `to` é um dia só."""
+    if on and (start or end):
+        raise HTTPException(422, "Use 'date' ou 'from' e 'to', não os dois")
+    with get_conn() as conn:
+        roadmap = load_roadmap(conn)
+        plan = load_plan(conn, roadmap)
+        nodes = agenda_nodes(roadmap_rows(conn), roadmap["timezone"])
+        studied = studied_by_day(conn)
+    t = today(roadmap["timezone"])
+    start = on or start or t
+    end = on or end or start
+    if end < start:
+        raise HTTPException(422, "'to' não pode ser antes de 'from'")
+    count = (end - start).days + 1
+    if count > MAX_DAYS:
+        raise HTTPException(422, f"No máximo {MAX_DAYS} dias por chamada")
+    ag = agenda.build(plan, nodes, t)
+    by_id = {n.id: n for n in nodes}
+    dates = [start + timedelta(days=i) for i in range(count)]
+    return {
+        "today": t.isoformat(),
+        "from": start.isoformat(),
+        "to": end.isoformat(),
+        "item_min": agenda.ITEM_MIN,
+        "unscheduled_items": ag.unscheduled,
+        "topics_total": len(nodes),
+        "topics_done": sum(1 for n in nodes if agenda.node_status(n) == "done"),
+        "days": [agenda.day_out(plan, ag, by_id, d, studied.get(d.isoformat(), 0)) for d in dates],
+    }
 
 
 @app.get("/api/sessions")

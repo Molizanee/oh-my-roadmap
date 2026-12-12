@@ -98,6 +98,11 @@ def build(plan: engine.Plan, nodes: list[Node], today: date) -> Agenda:
             q += free
     q = min(q, len(queue))
 
+    # Dentro do dia, a ordem do roadmap (um item feito hoje fica no seu lugar).
+    rank = {it.id: i for i, it in enumerate(ordered)}
+    for items in by_day.values():
+        items.sort(key=lambda it: rank[it.id])
+
     topic_days: dict[str, list[date]] = {}
     for d in sorted(by_day):
         for node_id in dict.fromkeys(it.node_id for it in by_day[d]):
