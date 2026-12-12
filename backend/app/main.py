@@ -341,6 +341,8 @@ def put_plan(body: PlanIn):
         tz = body.timezone or roadmap["timezone"]
         if end < start:
             raise HTTPException(422, "O fim do plano não pode ser antes do início")
+        if (end - start).days > engine.PROJECTION_DAYS:
+            raise HTTPException(422, "O plano pode ter no máximo 3 anos")
         if tz not in available_timezones():
             raise HTTPException(422, "Fuso horário desconhecido")
         conn.execute(

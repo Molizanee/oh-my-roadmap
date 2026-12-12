@@ -3,7 +3,7 @@
 Banco de partida: o mesmo do test_migration_0002 (períodos sintéticos, sessões em 11 e 12/12,
 um item feito em 12/12). Relógio fixo, trocado por teste quando precisa.
 """
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -204,6 +204,20 @@ def test_put_plan(client):
     assert (r.json()["end_date"], r.json()["timezone"], r.json()["totals"]["days"]) == ("2027-03-07", "UTC", 85)
     with connect_direct() as conn:
         assert conn.execute("SELECT count(*) AS n FROM sessions").fetchone()["n"] == 2
+
+
+def test_put_plan_limits_length(client):
+    # Teto de 3 anos (engine.PROJECTION_DAYS): um fim absurdo faria o motor percorrer milhões de dias.
+    start = date(2026, 12, 13)
+    longest = (start + timedelta(days=3 * 365)).isoformat()
+    too_long = (start + timedelta(days=3 * 365 + 1)).isoformat()
+    r = client.put("/api/plan", json={"end_date": too_long})
+    assert r.status_code == 422
+    assert r.json()["detail"] == "O plano pode ter no máximo 3 anos"
+    assert client.get("/api/plan").json()["end_date"] == "2027-02-28"
+    r = client.put("/api/plan", json={"end_date": longest})
+    assert r.status_code == 200
+    assert r.json()["totals"]["days"] == 3 * 365 + 1
 
 
 def test_old_settings_route_is_gone(client):
