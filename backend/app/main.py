@@ -24,7 +24,7 @@ async def lifespan(_app: FastAPI):
     yield
 
 
-app = FastAPI(title="my-own-roadmap-sh", lifespan=lifespan)
+app = FastAPI(title="Oh My Roadmap", lifespan=lifespan)
 
 
 # ---------------------------------------------------------------- helpers
