@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 from app import main, seed
 from app.db import connect_direct
+from app.migrate import migrate
 from app.migrate_sqlite import CopyError, read_sqlite, run, sqlite_readonly_uri
 
 # Schema da versão SQLite (MOL-76, backend/app/db.py), congelado para o teste.
@@ -217,6 +218,34 @@ def test_first_copy_replaces_default_goals(old_db):
     run(path)
     with connect_direct() as conn:
         assert conn.execute("SELECT value FROM settings WHERE key = 'goal_work_min'").fetchone()["value"] == "90"
+
+
+def _plan():
+    with connect_direct() as conn:
+        return {
+            t: conn.execute(f"SELECT * FROM {t} ORDER BY 1, 2").fetchall()
+            for t in ("roadmaps", "day_types", "day_type_goals", "plan_periods")
+        }
+
+
+def test_first_copy_rebuilds_plan_from_file_periods(old_db):
+    """M6: o start do app já criou um plano (ex.: o de exemplo). Na primeira cópia o plano é
+    refeito com as datas do plano e os períodos do arquivo; numa cópia seguinte nada muda."""
+    path, _ = old_db
+    with connect_direct() as conn:
+        migrate(conn)
+        conn.execute("UPDATE day_type_goals SET minutes = 480")
+    run(path)
+    plan = _plan()
+    (roadmap,) = plan["roadmaps"]
+    assert (roadmap["start_date"], roadmap["end_date"]) == (date(2026, 12, 13), date(2027, 2, 28))
+    assert {g["minutes"] for g in plan["day_type_goals"]} == {60, 180, 360}
+    with sqlite3.connect(path) as src:
+        file_periods = {r[0] for r in src.execute("SELECT id FROM periods")}
+    assert {p["id"] for p in plan["plan_periods"]} == file_periods | {"ferias-faculdade"}
+
+    run(path)
+    assert _plan() == plan
 
 
 # ---------------------------------------------------------------- trava de start (deploy sem cópia)
