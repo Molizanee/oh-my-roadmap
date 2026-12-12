@@ -110,11 +110,19 @@ def build(plan: engine.Plan, nodes: list[Node], today: date) -> Agenda:
     return Agenda(today=today, by_day=by_day, topic_days=topic_days, unscheduled=len(queue) - q)
 
 
+def _when(d: date, today: date) -> str:
+    if d < today:
+        return PAST
+    if d == today:
+        return TODAY
+    return FUTURE
+
+
 def day_out(plan: engine.Plan, agenda: Agenda, nodes_by_id: dict[str, Node], d: date, studied_min: int) -> dict:
     """Um dia da agenda no formato da rota /api/agenda."""
     info = engine.day_info(plan, d)
     items = agenda.by_day.get(d, [])
-    when = PAST if d < agenda.today else TODAY if d == agenda.today else FUTURE
+    when = _when(d, agenda.today)
     topics = []
     for node_id in dict.fromkeys(it.node_id for it in items):
         node = nodes_by_id[node_id]
