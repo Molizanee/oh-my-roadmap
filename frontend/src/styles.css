@@ -182,13 +182,52 @@ p.caption { margin: 8px 0 0; }
   border-radius: var(--radius-xl); transition: box-shadow 0.15s;
 }
 .card:hover { box-shadow: var(--shadow); }
-.stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-top: 48px; }
+.stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 48px; }
 .stat { padding: 24px; }
 .stat-value { font-size: 36px; line-height: 1.1; margin: 8px 0 12px; }
 .stat-value .muted { font-size: 22px; }
 .bar { display: block; height: 4px; background: var(--color-surface-strong); border-radius: var(--radius-pill); overflow: hidden; }
 .bar > span { display: block; height: 100%; background: var(--color-primary); border-radius: inherit; transition: width 0.3s; }
 .bar.thin { height: 3px; margin-top: 10px; }
+
+/* ---------- card de sequência (streak com shield, Paper) ---------- */
+.hero-top { display: flex; gap: 32px; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; }
+.hero-title { flex: 1 1 440px; max-width: 640px; }
+.streak-card {
+  display: flex; align-items: center; gap: 18px; padding: 18px 20px; flex-shrink: 0;
+  font-size: 12px; line-height: 16px;
+}
+.streak-card p { margin: 0; }
+.streak-numbers { display: flex; flex-direction: column; gap: 4px; }
+.streak-count { display: flex; align-items: baseline; gap: 8px; }
+.streak-value { font-family: var(--font-display); font-weight: 400; font-size: 48px; line-height: 48px; letter-spacing: -0.02em; color: var(--color-ink); }
+.streak-unit { font-size: 14px; font-weight: 500; line-height: 21px; color: var(--color-ink); }
+.streak-studied { font-size: 13px; line-height: 18px; color: var(--color-muted); }
+.streak-shields { display: flex; align-items: center; gap: 6px; padding-top: 6px; font-size: 13px; font-weight: 600; line-height: 18px; color: var(--color-ink); }
+.streak-shields.none { font-weight: 500; color: var(--color-muted); }
+.streak-next { display: flex; align-items: center; gap: 6px; color: var(--color-muted); }
+.streak-next-bars { display: flex; gap: 3px; }
+.streak-next-bars > span { width: 12px; height: 4px; border-radius: var(--radius-pill); background: var(--color-hairline-strong); }
+.streak-next-bars > span.on { background: var(--color-ink); }
+.streak-week { display: flex; flex-direction: column; gap: 8px; padding-left: 18px; border-left: 1px solid var(--color-hairline); }
+.streak-days { display: flex; gap: 6px; list-style: none; margin: 0; padding: 0; }
+.streak-day { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 20px; }
+.streak-day-letter { font-size: 11px; line-height: 14px; color: var(--color-muted); }
+.streak-day.today .streak-day-letter { color: var(--color-ink); font-weight: 600; }
+.streak-dot { display: flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: var(--radius-pill); box-sizing: border-box; flex-shrink: 0; }
+.streak-dot.met, .streak-dot.protected { background: var(--color-ink); }
+.streak-dot.missed { background: var(--color-hairline); }
+.streak-dot.off { border: 1px dashed var(--color-ink); }
+.streak-dot.outside, .streak-dot.future { border: 1px dashed var(--color-hairline-strong); }
+.streak-dot.pending { background: var(--color-orb-peach); }
+.streak-day.today .streak-dot { border: 2px solid var(--color-ink); }
+.streak-day.today .streak-dot.met { box-shadow: inset 0 0 0 2px var(--color-orb-peach); }
+.streak-rules { color: var(--color-body); }
+.streak-rules .muted { color: var(--color-muted); }
+.streak-legend { display: flex; gap: 10px; list-style: none; margin: 0; padding: 0; font-size: 11px; line-height: 14px; color: var(--color-body); }
+.streak-legend li { display: flex; align-items: center; gap: 4px; }
+.streak-dot.mini { width: 8px; height: 8px; }
+.streak-dot.mini.off { border-width: 1px; }
 
 /* ---------- seções ---------- */
 .band { padding: 72px 0; border-top: 1px solid var(--color-hairline); }
@@ -387,4 +426,6 @@ p.caption { margin: 8px 0 0; }
 }
 @media (max-width: 640px) {
   .stats { grid-template-columns: 1fr; }
+  .streak-card { flex-wrap: wrap; }
+  .streak-week { padding-left: 0; border-left: 0; }
 }
