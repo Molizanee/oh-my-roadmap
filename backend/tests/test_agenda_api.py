@@ -8,6 +8,7 @@ Metas nesse banco: 13/12 (domingo, férias do trabalho) 3h; 14/12 (segunda, fér
 """
 from datetime import datetime
 
+from app import seed
 from test_plan_api import client, set_now  # noqa: F401 (fixture)
 
 
@@ -20,15 +21,17 @@ def plan_of(day: dict) -> list[tuple[str, int]]:
 
 
 def test_today_before_the_plan_is_outside_and_the_rest_does_not_fit(client):
+    # Plano curto (13 a 15/12, 12 h de meta): só py-beginner já passa disso, seja qual for o seed.
+    assert client.put("/api/plan", json={"end_date": "2026-12-15"}).status_code == 200
     ag = client.get("/api/agenda").json()
     assert (ag["today"], ag["from"], ag["to"], ag["session_min"]) == ("2026-12-12", "2026-12-12", "2026-12-12", 45)
-    assert (ag["topics_total"], ag["topics_done"]) == (19, 0)
+    assert (ag["topics_total"], ag["topics_done"]) == (len(seed.NODES), 0)
     (day,) = ag["days"]
     assert (day["when"], day["in_plan"], day["kind"], day["goal_min"], day["studied_min"]) == (
         "today", False, "outside", None, 90)
     # py-beginner-01 foi feito hoje (12/12), sem sessão no item: fica no histórico do dia, sem minutos.
     assert plan_of(day) == [("py-beginner-01", 0)]
-    # O seed tem mais horas do que o plano: o que sobra vai para unscheduled e não há data de fim.
+    # O que sobra depois de 15/12 vai para unscheduled e não há data de fim.
     assert ag["finish_date"] is None
     assert ag["unscheduled_items"] > 0
     assert 0 < ag["unscheduled_min"] < ag["left_min"]
