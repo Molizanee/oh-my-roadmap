@@ -11,7 +11,7 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import engine
+from . import engine, streak
 from .db import close_pool, get_conn, init_db, open_pool
 
 STATIC_DIR = Path(os.environ.get("STATIC_DIR", Path(__file__).resolve().parent.parent / "static"))
@@ -123,22 +123,6 @@ def calendar_day(plan: engine.Plan, d: date, studied: dict[str, int]) -> dict:
         "goal_min": info["goal_min"] or 0,
         "studied_min": studied.get(info["date"], 0),
     }
-
-
-def streak_days(plan: engine.Plan, studied: dict[str, int], t: date) -> int:
-    """Dias seguidos batendo a meta (dias sem meta não quebram nem somam). Regra sem shield
-    até a MOL-80."""
-    goal_today = engine.day_info(plan, t)["goal_min"] or 0
-    d = t if studied.get(t.isoformat(), 0) >= goal_today > 0 else t - timedelta(days=1)
-    streak = 0
-    while d >= plan.start:
-        goal = engine.day_info(plan, d)["goal_min"] or 0
-        if goal > 0:
-            if studied.get(d.isoformat(), 0) < goal:
-                break
-            streak += 1
-        d -= timedelta(days=1)
-    return streak
 
 
 def day_type_out(plan: engine.Plan, t: dict, d: date) -> dict:
@@ -284,6 +268,7 @@ def get_summary():
         d += timedelta(days=1)
 
     _, finish = engine.project(nodes, plan, studied, t)
+    s = streak.compute(plan, studied, t)
     return {
         "objective": roadmap["objective"],
         "today": t.isoformat(),
@@ -296,12 +281,49 @@ def get_summary():
         "hours_total": round(hours_total, 1),
         "hours_left": round(hours_left, 1),
         "total_studied_min": sum(studied.values()),
-        "streak_days": streak_days(plan, studied, t),
+        "streak_days": s.current,
+        "shields": s.shields,
+        "progress_to_next": s.progress,
         "plan_start": plan.start.isoformat(),
         "plan_end": plan.end.isoformat(),
         "plan_capacity_hours": round(capacity_min / 60, 1),
         "projected_finish": finish,
         "pace": engine.pace(finish, plan.end),
+    }
+
+
+@app.get("/api/streak", responses=errors(422, 503))
+def get_streak(days: Annotated[int, Query(ge=1, le=MAX_DAYS)] = 14):
+    """Streak com shield e os últimos `days` dias até hoje (pontos da semana do card)."""
+    with get_conn() as conn:
+        roadmap = load_roadmap(conn)
+        plan = load_plan(conn, roadmap)
+        studied = studied_by_day(conn)
+    t = today(roadmap["timezone"])
+    s = streak.compute(plan, studied, t)
+
+    def day_out(d: date) -> dict:
+        return {
+            "date": d.isoformat(),
+            "status": s.status(d, t),
+            "goal_min": engine.day_info(plan, d)["goal_min"],
+            "studied_min": studied.get(d.isoformat(), 0),
+        }
+
+    today_day = day_out(t)
+    goal = today_day["goal_min"]
+    return {
+        "today": t.isoformat(),
+        "current": s.current,
+        "shields": s.shields,
+        "progress_to_next": s.progress,
+        "shield_every": streak.SHIELD_EVERY,
+        "met_total": s.met_total,
+        "today_status": today_day["status"],
+        "today_goal_min": goal,
+        "today_studied_min": today_day["studied_min"],
+        "today_remaining_min": None if goal is None else max(goal - today_day["studied_min"], 0),
+        "days": [day_out(t - timedelta(days=i)) for i in range(days - 1, -1, -1)],
     }
 
 
