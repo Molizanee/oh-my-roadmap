@@ -16,6 +16,17 @@ A URL precisa dizer o `sslmode`: `disable` só vale para banco local (serviço d
 `localhost` ou IP privado); banco na nuvem exige `require`, `verify-ca` ou `verify-full`.
 Três jeitos de rodar, todos com o mesmo `docker-compose.yml`:
 
+```bash
+# Local (padrão, sem internet depois do build): sobe app + Postgres
+docker compose up -d --build
+
+# Supabase ou Neon: o Postgres local não sobe (OMR_LOCAL_DB=0 e DATABASE_URL no .env, chmod 600)
+docker compose up -d --build
+
+# Supabase ou Neon sem .env, lendo a URL de um arquivo fora do repo
+OMR_LOCAL_DB=0 DATABASE_URL="$(cat /caminho/seguro/database-url)" docker compose up -d --build
+```
+
 | Jeito | Precisa de internet | Postgres local sobe | O que definir |
 |---|---|---|---|
 | Local (padrão) | só no build | sim | nada (ou senhas no `.env`) |
@@ -30,7 +41,7 @@ docker compose up -d --build
 ```
 
 App em `http://127.0.0.1:3333`. Sobem dois serviços: `app` e `db` (`postgres:17-alpine`). O banco
-não publica porta no host; só o app o alcança. No primeiro start, `deploy/postgres/initdb/` cria o
+não publica porta no host; só o app o alcança. No primeiro start, o bootstrap do compose cria o
 role `omr_app` (sem superuser) e o schema `omr`. Sem `.env`, valem senhas padrão de uso local; como
 o banco não tem porta aberta, elas só importam se você expuser o Postgres.
 
@@ -43,19 +54,23 @@ apaga nada. Nunca rode `docker compose down -v`: isso apaga os volumes. O nome d
 
 1. Crie o projeto (plano free serve) e, no SQL Editor, rode uma vez o bootstrap do role
    (mesmo SQL de `deploy/postgres/initdb/01-omr-bootstrap.sh`, com a sua senha no lugar de `:'pw'`).
-2. Desligue a Data API (Project Settings, Data API), já que o app fala direto com o Postgres.
-3. Use o **session pooler** (porta 5432, IPv4). A conexão direta do Supabase é só IPv6.
+2. Desligue a Data API (Project Settings, Data API), já que o app fala direto com o Postgres, e rode
+   `revoke execute on function public.rls_auto_enable() from anon, authenticated;` se ela existir.
+3. Baixe o certificado CA do Supabase (Database Settings, SSL Configuration) para
+   `deploy/certs/supabase-ca.crt`. O compose monta essa pasta em `/etc/omr/certs` (só leitura).
+   O certificado é público; mesmo assim a pasta fica fora do git.
+4. Use o **session pooler** (porta 5432, IPv4). A conexão direta do Supabase é só IPv6.
    No pooler o usuário leva o ref do projeto: `omr_app.<project-ref>`.
 
 ```bash
 # .env (fora do git, chmod 600)
 OMR_LOCAL_DB=0
-DATABASE_URL=postgresql://omr_app.<project-ref>:<senha>@aws-0-<regiao>.pooler.supabase.com:5432/postgres?sslmode=require
+DATABASE_URL=postgresql://omr_app.<project-ref>:<senha>@aws-0-<regiao>.pooler.supabase.com:5432/postgres?sslmode=verify-full&sslrootcert=/etc/omr/certs/supabase-ca.crt
 ```
 
-Para `sslmode=verify-full`, baixe o certificado CA do Supabase (Database Settings) e acrescente
-`&sslrootcert=/caminho/no/container/prod-ca-2021.crt`. No plano free o projeto pausa após 7 dias
-sem atividade no banco; o uso diário do app já conta como atividade.
+`verify-full` confere o certificado do servidor. `sslmode=require` também funciona (só cifra, sem
+conferir quem responde); use apenas para teste. No plano free o projeto pausa após 7 dias sem
+atividade no banco; o uso diário do app já conta como atividade.
 
 ### 3. Neon
 

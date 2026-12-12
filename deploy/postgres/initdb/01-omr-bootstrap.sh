@@ -1,5 +1,6 @@
 #!/bin/sh
-# Roda só no primeiro start de um volume vazio do Postgres local (docker-entrypoint-initdb.d).
+# Referência do bootstrap (Supabase/Neon: rodar o SQL abaixo uma vez como admin).
+# O compose usa uma cópia embutida em `configs: omr-bootstrap`: mantenha os dois iguais.
 # Cria o role do app (sem superuser e sem BYPASSRLS) e o schema dele. A senha vem de
 # OMR_DB_PASSWORD (variável do compose), nunca do repo.
 # Em Supabase ou Neon, o mesmo SQL é rodado uma vez pelo admin (ver runbook/README).

@@ -45,7 +45,10 @@ services:
     command: ["postgres", "-c", "shared_buffers=64MB", "-c", "max_connections=20"]
     volumes:
       - dev-pg:/var/lib/postgresql/data
-      - ./deploy/postgres/initdb:/docker-entrypoint-initdb.d:ro
+    configs:
+      - source: omr-bootstrap
+        target: /docker-entrypoint-initdb.d/01-omr-bootstrap.sh
+        mode: 0555
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U omr_app -d omr -h 127.0.0.1"]
       interval: 10s
@@ -78,3 +81,20 @@ services:
 volumes:
   dev-data:
   dev-pg:
+
+configs:
+  # Bootstrap do Postgres local: roda só no primeiro start de um volume vazio.
+  # Vai embutido (e não como pasta montada) para funcionar com qualquer umask no clone.
+  # Mesmo SQL de deploy/postgres/initdb/01-omr-bootstrap.sh: mantenha os dois iguais.
+  omr-bootstrap:
+    content: |
+      #!/bin/sh
+      set -eu
+      : "$${OMR_DB_PASSWORD:?defina OMR_DB_PASSWORD}"
+      psql -v ON_ERROR_STOP=1 -v pw="$$OMR_DB_PASSWORD" --username "$$POSTGRES_USER" --dbname "$$POSTGRES_DB" <<'SQL'
+      CREATE ROLE omr_app LOGIN PASSWORD :'pw' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
+      CREATE SCHEMA omr AUTHORIZATION omr_app;
+      ALTER ROLE omr_app SET search_path = omr;
+      REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+      SQL
+      echo "omr bootstrap: role omr_app e schema omr criados"
