@@ -10,6 +10,7 @@ import Settings from './components/Settings.jsx'
 export default function App() {
   const [roadmap, setRoadmap] = useState(null)
   const [summary, setSummary] = useState(null)
+  const [streak, setStreak] = useState(null)
   const [calendar, setCalendar] = useState(null)
   const [plan, setPlan] = useState(null)
   const [error, setError] = useState('')
@@ -18,9 +19,12 @@ export default function App() {
 
   const reload = useCallback(async () => {
     try {
-      const [r, s, c, p] = await Promise.all([api.roadmap(), api.summary(), api.calendar(), api.plan()])
+      const [r, s, c, p, st] = await Promise.all([
+        api.roadmap(), api.summary(), api.calendar(), api.plan(), api.streak(),
+      ])
       setRoadmap(r)
       setSummary(s)
+      setStreak(st)
       setCalendar(c)
       setPlan(p)
       setError('')
@@ -91,7 +95,7 @@ export default function App() {
             <p className="error-banner">Não consegui falar com a API: {error}</p>
           </div>
         )}
-        {summary && <Hero summary={summary} onLog={() => openSession()} />}
+        {summary && <Hero summary={summary} streak={streak} onLog={() => openSession()} />}
         {roadmap && (
           <Roadmap roadmap={roadmap} onOpenNode={setOpenNodeId} onToggleItem={setStatus} />
         )}
