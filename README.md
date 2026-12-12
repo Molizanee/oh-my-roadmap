@@ -6,7 +6,7 @@ local (padrão, sobe junto com o app) ou na nuvem (Supabase ou Neon), à sua esc
 O conteúdo de exemplo é o roadmap AI Engineer do autor.
 
 - Frontend: React + Vite (JS puro), visual baseado no `DESIGN.md` (ElevenLabs).
-- Backend: FastAPI + Postgres (psycopg 3 com pool). Guarda status dos tópicos, sessões de estudo e metas diárias.
+- Backend: FastAPI + Postgres (psycopg 3 com pool). Guarda status dos tópicos, sessões de estudo, o plano e as metas por tipo de dia.
 - Monolito: o FastAPI serve a API em `/api` e o build do React em `/`. Uma imagem, um serviço.
 
 ## Rodar
@@ -173,8 +173,8 @@ docker compose -f docker-compose.dev.yml down -v       # derrubar e apagar o ban
   (depois da virada), para também quando um item, sessão ou meta está diferente do arquivo ou foi
   apagado no Postgres. A mensagem diz a tabela e as chaves.
 
-Na primeira cópia (Postgres sem progresso nem sessões), as metas do arquivo substituem as metas
-padrão que o start do app grava.
+Na primeira cópia (Postgres sem progresso nem sessões), as settings do arquivo substituem as do
+Postgres, e o plano é refeito com `create_plan` (migração 0002) a partir dos períodos do arquivo.
 
 O passo a passo da virada do app real está no runbook da MOL-82 (fora do repo).
 
@@ -251,14 +251,30 @@ cd frontend && npm install && npm run dev
 
 ## Editar o conteúdo
 
-Tudo fica em `backend/app/seed.py`:
+O conteúdo fica em `backend/app/seed.py`: `SECTIONS`, `NODES` e itens com horas estimadas. Ao
+reiniciar, o seed é sincronizado por id sem apagar o progresso dos itens que continuam existindo.
 
-- `SECTIONS`, `NODES` e itens com horas estimadas.
-- `PERIODS`: férias do trabalho (estudo o dia todo ou off).
-- `PLAN_START` / `PLAN_END`: janela das férias da faculdade.
-- `DEFAULT_SETTINGS`: meta diária em férias (x) e em dia de trabalho (y). Editável na tela.
+## Plano, tipos de dia e metas
 
-Ao reiniciar, o seed é sincronizado por id sem apagar o progresso dos itens que continuam existindo.
+O plano vive no banco (tabelas `roadmaps`, `day_types`, `day_type_goals` e `plan_periods`, criadas
+pela migração 0002) e muda pela API ou pela tela de metas, nunca pelo repo. O repo é público e não
+guarda datas pessoais. Num banco novo, o start cria um plano de exemplo de 12 semanas a partir de
+hoje, sem nenhum período.
+
+- **Tipos de dia:** Trabalho e faculdade (padrão), Trabalho sem faculdade, Férias do trabalho e Off.
+- **Tipo de cada dia:** o período que cobre a data. Se dois se cruzam, vence o mais específico:
+  Off, depois Férias do trabalho, depois Trabalho sem faculdade. Sem período, vale o tipo padrão.
+  Sábado e domingo seguem a mesma regra.
+- **Meta:** por tipo e por classe do dia (seg a sex, sábado, domingo), escolhida entre 1h, 2h, 3h,
+  4h, 6h e 8h. Off não tem meta. Trocar uma meta vale de hoje em diante; os dias que já passaram
+  continuam com a meta antiga.
+- **Metas iniciais (seg a sex / sáb / dom):** Trabalho sem faculdade 3h/6h/3h, Trabalho e faculdade
+  1h/1h/1h, Férias do trabalho 6h/6h/3h.
+- **Fora do plano:** dias antes do início ou depois do fim não têm tipo nem meta. Sessões e progresso
+  nesses dias continuam guardados e contam no total estudado.
+- **Fuso:** "hoje" é a data no fuso do roadmap (`America/Sao_Paulo` por padrão, muda com
+  `PUT /api/plan`). O pacote `tzdata` está no `requirements.txt` para o fuso funcionar em imagens
+  sem a base de fusos do sistema.
 
 ## API
 
@@ -266,10 +282,14 @@ Ao reiniciar, o seed é sincronizado por id sem apagar o progresso dos itens que
 |---|---|---|
 | GET | `/api/roadmap` | Nós, itens, status e previsão por nó |
 | PUT | `/api/items/{id}/status` | `pending`, `in_progress`, `done`, `skipped` |
-| GET | `/api/calendar` | Dias do plano com tipo, meta e minutos estudados |
-| GET | `/api/summary` | Números do topo (hoje, progresso, sequência, previsão) |
-| GET/POST/DELETE | `/api/sessions` | Sessões de estudo |
-| PUT | `/api/settings` | Metas x e y em minutos |
+| GET | `/api/calendar` | Dias do plano (e hoje) com tipo, meta e minutos estudados |
+| GET | `/api/summary` | Números do topo (hoje, progresso, sequência, previsão, ritmo) |
+| GET/POST/DELETE | `/api/sessions` | Sessões de estudo (`item_id` opcional; `day` padrão hoje, nunca no futuro) |
+| GET/PUT | `/api/plan` | Plano: datas, fuso, tipos de dia, metas, períodos, totais e ritmo |
+| PUT | `/api/day-types/{id}/goal` | As 3 metas do tipo (`weekday`, `saturday`, `sunday`) |
+| GET/POST | `/api/periods` | Períodos do plano |
+| PUT/DELETE | `/api/periods/{id}` | Editar ou apagar um período |
+| GET | `/api/days?from=&to=` | Tipo e meta de cada dia (até 400 dias por chamada) |
 
 ## Licença
 
