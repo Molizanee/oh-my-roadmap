@@ -26,7 +26,7 @@ Learning roadmaps list topics, but they do not say what to study today, whether 
 - **Daily agenda.** Each study day gets the next items not done yet, in roadmap order, enough to fill its goal: one 45-minute item per 45 minutes of goal (1h is 1 item, 6h is 8 items). What does not fit moves to the next study day. Off days get no items. Finishing an item early moves the rest forward; past days keep what was done on them.
 - **Study sessions.** Log the minutes you studied, optionally linked to a roadmap item.
 - **Pace and projected finish.** The app spreads the remaining work over the goals of the coming days. It shows the projected finish date, whether you are on track, the hours left, and how many goal hours fit before the end date.
-- **Day streak.** Counts the days in a row on which you met the goal. Off days and days outside the plan do not break it.
+- **Day streak with shields.** A day counts only when its goal is met. Every 3 goals met, in a row or not, earn 1 shield. A shield is used automatically on the first missed study day, so the streak does not break; that day keeps the streak but does not add to it. Off days and days outside the plan do not break it. The day closes at midnight in the plan's time zone.
 - **Your data, your database.** Runs on your machine with Docker, with no account and no login. Data lives in Postgres: a local one by default, or a cloud database on Supabase or Neon.
 
 The interface is in Brazilian Portuguese. The example content is an AI Engineer roadmap. The layout is inspired by roadmap.sh, but the project is not affiliated with it.
@@ -38,8 +38,6 @@ These are planned and not built yet:
 - **Horizontal timeline as the main screen.** Days and weeks view, a row with the type of each day, a row with each day's goal, and a strip with the full plan.
 - **Today card.** The topic and items for today, the day's goal, and how much is done.
 - **Timer per item.** Start a session with the item's estimated time. It rings an alarm at zero and saves the minutes when the session ends.
-- **New streak rules.** A day counts only when its goal is met.
-- **Streak shield.** Every 3 goals met earn 1 shield. A shield is used automatically on a missed study day, so the streak does not break.
 
 ## Stack
 
@@ -337,7 +335,8 @@ Os períodos (férias, dias off) mudam pelo `/api/periods`, e as metas pela tela
 | GET | `/api/roadmap` | Nós, itens, status e previsão por nó |
 | PUT | `/api/items/{id}/status` | `pending`, `in_progress`, `done`, `skipped` |
 | GET | `/api/calendar` | Dias do plano (e hoje) com tipo, meta e minutos estudados |
-| GET | `/api/summary` | Números do topo (hoje, progresso, sequência, previsão, ritmo) |
+| GET | `/api/summary` | Números do topo (hoje, progresso, sequência, shields, previsão, ritmo) |
+| GET | `/api/streak?days=14` | Sequência, shields, progresso do próximo shield e o status dos últimos dias (até 400) |
 | GET/POST/DELETE | `/api/sessions` | Sessões de estudo (`item_id` opcional; `day` padrão hoje, nunca no futuro) |
 | GET/PUT | `/api/plan` | Plano: datas, fuso, tipos de dia, metas, períodos, totais e ritmo |
 | PUT | `/api/day-types/{id}/goal` | As 3 metas do tipo (`weekday`, `saturday`, `sunday`) |

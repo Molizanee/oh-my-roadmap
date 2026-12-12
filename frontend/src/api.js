@@ -13,6 +13,7 @@ async function request(path, options = {}) {
 export const api = {
   roadmap: () => request('/roadmap'),
   summary: () => request('/summary'),
+  streak: (days = 7) => request(`/streak?days=${days}`),
   calendar: () => request('/calendar'),
   sessions: (day) => request(`/sessions?day=${day}`),
   setStatus: (itemId, status) =>
