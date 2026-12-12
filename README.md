@@ -22,6 +22,42 @@ tailscale serve --bg 3333
 
 ## Desenvolvimento
 
+### Ambiente de teste em Docker (porta 3334)
+
+Separado do app real: projeto `oh-my-roadmap-dev`, imagem, container e volume próprios
+(`oh-my-roadmap-dev_dev-data`). Limites: app 0.5 vCPU / 256 MB, seed 0.25 vCPU / 64 MB.
+
+```bash
+# 1. (opcional) usar uma cópia de um backup como banco inicial
+mkdir -p .dev-seed && cp /caminho/do/backup/roadmap-AAAA-MM-DD.db .dev-seed/roadmap.db
+
+# 2. subir
+docker compose -f docker-compose.dev.yml up -d --build
+```
+
+App de teste em `http://127.0.0.1:3334`. Sem `.dev-seed/roadmap.db`, o app cria um banco novo
+a partir do seed. A cópia só é usada quando o volume de teste está vazio.
+
+```bash
+docker compose -f docker-compose.dev.yml logs -f app   # logs
+docker compose -f docker-compose.dev.yml down          # derrubar, mantém o banco de teste
+docker compose -f docker-compose.dev.yml down -v       # derrubar e apagar o banco de teste
+```
+
+`.dev-seed/` e qualquer `.db` ficam fora do git e da imagem.
+
+### Backup do banco real
+
+O banco usa WAL. Faça o backup pela API do SQLite, nunca copiando só o `.db`:
+
+```bash
+docker exec my-own-roadmap-sh python -c "import sqlite3; s=sqlite3.connect('file:/data/roadmap.db?mode=ro', uri=True); d=sqlite3.connect('/tmp/roadmap-backup.db'); s.backup(d); d.close()"
+docker cp my-own-roadmap-sh:/tmp/roadmap-backup.db ./roadmap-$(date +%F).db
+docker exec my-own-roadmap-sh rm -f /tmp/roadmap-backup.db
+```
+
+### Sem Docker
+
 ```bash
 # backend
 cd backend && pip install -r requirements.txt
