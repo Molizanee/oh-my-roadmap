@@ -148,6 +148,7 @@ def agenda_nodes(nodes: list[dict], tz: str) -> list[agenda.Node]:
                     title=it["title"],
                     node_id=n["id"],
                     status=it["status"],
+                    estimate_min=engine.estimate_min(it["hours"]),
                     completed_on=it["completed_at"].astimezone(zone).date() if it["completed_at"] else None,
                 )
                 for it in n["items"]
@@ -531,6 +532,7 @@ def get_agenda(
         plan = load_plan(conn, roadmap)
         nodes = agenda_nodes(roadmap_rows(conn), roadmap["timezone"])
         studied = studied_by_day(conn)
+        per_item = item_minutes_by_day(conn)
     t = today(roadmap["timezone"])
     start = on or start or t
     end = on or end or start
@@ -539,15 +541,18 @@ def get_agenda(
     count = (end - start).days + 1
     if count > MAX_DAYS:
         raise HTTPException(422, f"No máximo {MAX_DAYS} dias por chamada")
-    ag = agenda.build(plan, nodes, t)
+    ag = agenda.build(plan, nodes, t, per_item, studied.get(t.isoformat(), 0))
     by_id = {n.id: n for n in nodes}
     dates = [start + timedelta(days=i) for i in range(count)]
     return {
         "today": t.isoformat(),
         "from": start.isoformat(),
         "to": end.isoformat(),
-        "item_min": agenda.ITEM_MIN,
-        "unscheduled_items": ag.unscheduled,
+        "session_min": agenda.SESSION_MIN,
+        "left_min": sum(ag.left.values()),
+        "finish_date": ag.finish.isoformat() if ag.finish else None,
+        "unscheduled_items": ag.unscheduled_items,
+        "unscheduled_min": ag.unscheduled_min,
         "topics_total": len(nodes),
         "topics_done": sum(1 for n in nodes if agenda.node_status(n) == "done"),
         "days": [agenda.day_out(plan, ag, by_id, d, studied.get(d.isoformat(), 0)) for d in dates],
