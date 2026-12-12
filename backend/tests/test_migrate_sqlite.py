@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 
 from app import main, seed
 from app.db import connect_direct
-from app.migrate_sqlite import CopyError, run
+from app.migrate_sqlite import CopyError, read_sqlite, run, sqlite_readonly_uri
 
 # Schema da versão SQLite (MOL-76, backend/app/db.py), congelado para o teste.
 OLD_SCHEMA = """
@@ -104,7 +104,7 @@ def pg_snapshot():
     return out
 
 
-@pytest.fixture()
+@pytest.fixture
 def old_db(tmp_path):
     path = tmp_path / "roadmap.db"
     meta = build_old_db(path)
@@ -285,3 +285,29 @@ def test_app_refuses_to_start_when_legacy_file_is_unreadable(tmp_path, monkeypat
             conn.execute("DELETE FROM sessions")
     with pytest.raises(RuntimeError, match="não consegui ler"), TestClient(main.app):
         pass
+
+
+def test_sqlite_path_with_uri_characters_is_encoded_and_read_only(tmp_path):
+    # `?`, `#`, `%` e `&` no nome não podem virar parâmetros da URI (ex.: trocar mode=ro por rw).
+    path = tmp_path / "back up?mode=rw&cache=shared#x%41.db"
+    build_old_db(path)
+    uri = sqlite_readonly_uri(path)
+    assert uri.startswith("file:/") and uri.endswith("?mode=ro")
+    assert uri.count("?") == 1 and "#" not in uri and "&" not in uri
+    data = read_sqlite(path)
+    assert len(data["items"]) == sum(len(n["items"]) for n in seed.NODES)
+    conn = sqlite3.connect(uri, uri=True)
+    try:
+        with pytest.raises(sqlite3.OperationalError, match="readonly"):
+            conn.execute("DELETE FROM items")
+    finally:
+        conn.close()
+
+
+def test_sqlite_path_must_be_an_existing_file(tmp_path):
+    with pytest.raises(CopyError, match="não encontrado"):
+        sqlite_readonly_uri(tmp_path / "nao-existe.db")
+    with pytest.raises(CopyError, match="Não é um arquivo"):
+        sqlite_readonly_uri(tmp_path)
+    with pytest.raises(CopyError, match="não encontrado"):
+        run(tmp_path / "nao-existe.db")

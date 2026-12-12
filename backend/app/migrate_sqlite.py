@@ -17,6 +17,7 @@ Uso: python -m app.migrate_sqlite <arquivo.db>
 import json
 import sqlite3
 import sys
+import urllib.parse
 from datetime import date, datetime, timezone
 from pathlib import Path
 
@@ -70,10 +71,20 @@ def _convert(table: str, row: dict) -> dict:
     return row
 
 
+def sqlite_readonly_uri(path: Path) -> str:
+    """URI só leitura para um arquivo que existe. O caminho vem da linha de comando: é resolvido
+    (absoluto, sem links) e codificado, para que `?`, `#` ou `%` no nome não mudem os parâmetros."""
+    try:
+        resolved = Path(path).resolve(strict=True)
+    except (OSError, RuntimeError):
+        raise CopyError(f"Arquivo não encontrado: {path}") from None
+    if not resolved.is_file():
+        raise CopyError(f"Não é um arquivo: {path}")
+    return f"file:{urllib.parse.quote(str(resolved))}?mode=ro"
+
+
 def read_sqlite(path: Path) -> dict[str, list[dict]]:
-    if not path.is_file():
-        raise CopyError(f"Arquivo não encontrado: {path}")
-    src = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    src = sqlite3.connect(sqlite_readonly_uri(path), uri=True)
     src.row_factory = sqlite3.Row
     try:
         if src.execute("PRAGMA integrity_check").fetchone()[0] != "ok":

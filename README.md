@@ -29,21 +29,33 @@ OMR_LOCAL_DB=0 DATABASE_URL="$(cat /caminho/seguro/database-url)" docker compose
 
 | Jeito | Precisa de internet | Postgres local sobe | O que definir |
 |---|---|---|---|
-| Local (padrão) | só no build | sim | nada (ou senhas no `.env`) |
+| Local (padrão) | só no build | sim | nada (as senhas são geradas no primeiro start) |
 | Supabase | sim | não | `OMR_LOCAL_DB=0` e `DATABASE_URL` |
 | Neon | sim | não | `OMR_LOCAL_DB=0` e `DATABASE_URL` |
 
 ### 1. Local (padrão)
 
 ```bash
-cp .env.example .env && chmod 600 .env   # opcional: troque as senhas locais
 docker compose up -d --build
 ```
 
-App em `http://127.0.0.1:3333`. Sobem dois serviços: `app` e `db` (`postgres:17-alpine`). O banco
-não publica porta no host; só o app o alcança. No primeiro start, o bootstrap do compose cria o
-role `omr_app` (sem superuser) e o schema `omr`. Sem `.env`, valem senhas padrão de uso local; como
-o banco não tem porta aberta, elas só importam se você expuser o Postgres.
+App em `http://127.0.0.1:3333`. Sobem o `app` e o `db` (`postgres:17-alpine`). O banco não publica
+porta no host; só o app o alcança. Não há senha no repo nem no `.env`: no primeiro start, o serviço
+`secrets` (roda e sai) gera senhas aleatórias para o Postgres e para o role `omr_app` no volume
+`my-own-roadmap-sh_db-secrets`, e o bootstrap do compose cria o role `omr_app` (sem superuser) e o
+schema `omr` com elas. Nos starts seguintes as senhas são as mesmas. O app lê a senha de um arquivo
+`pgpass` desse volume, então a `DATABASE_URL` local não leva senha.
+
+**Volume de banco criado antes das senhas geradas** (só uma vez, se o seu `pg-data` já existia com
+as senhas padrão antigas): suba com `docker compose up -d --build` e troque as senhas dos roles para
+as geradas, pelo socket local do container (nada aparece na tela):
+
+```bash
+docker compose exec db sh -c 'for r in postgres:db-admin-password omr_app:db-app-password; do
+  psql -q -U postgres -d omr -v r="${r%%:*}" -v pw="$(cat /run/omr-secrets/${r#*:})" \
+    <<< "ALTER ROLE :\"r\" PASSWORD :'"'"'pw'"'"';"; done'
+docker compose restart app
+```
 
 **Onde ficam os dados:** no volume `my-own-roadmap-sh_pg-data`. O SQLite antigo continua no volume
 `my-own-roadmap-sh_roadmap-data` (`/data/roadmap.db`) e não é apagado. Reiniciar ou reconstruir não
@@ -123,6 +135,11 @@ mkdir -p .dev-seed && cp /caminho/do/backup/roadmap-AAAA-MM-DD.db .dev-seed/road
 docker compose -f docker-compose.dev.yml up -d --build
 ```
 
+As senhas do Postgres de teste também são geradas no primeiro start (volume
+`oh-my-roadmap-dev_dev-secrets`). Se o `dev-pg` já existia com as senhas padrão antigas, troque-as
+uma vez como em "Volume de banco criado antes das senhas geradas", usando
+`docker compose -f docker-compose.dev.yml exec db ...` e `restart app`.
+
 App de teste em `http://127.0.0.1:3334`, já em Postgres. No start o app aplica as migrações e o
 seed. Se o volume tiver uma cópia de backup do SQLite com progresso (`.dev-seed/roadmap.db`, que o
 serviço `seed` coloca em `/data/roadmap.db`) e o Postgres ainda estiver vazio, o app **não sobe**
@@ -196,18 +213,29 @@ Os testes precisam de um Postgres **descartável**: eles apagam as tabelas do sc
 Nunca aponte para o banco real nem para o do 3334. Um jeito rápido com Docker:
 
 ```bash
-docker run -d --name omr-test-pg -e POSTGRES_PASSWORD=admin -e POSTGRES_DB=omr \
-  -e OMR_DB_PASSWORD=test -v "$PWD/deploy/postgres/initdb:/docker-entrypoint-initdb.d:ro" \
+# senhas geradas na hora; o libpq lê a do omr_app de um pgpass temporário
+export OMR_DB_PASSWORD="$(openssl rand -hex 24)" PGPASSFILE="$(mktemp)"
+echo "localhost:55432:omr:omr_app:$OMR_DB_PASSWORD" > "$PGPASSFILE"
+docker run -d --name omr-test-pg -e POSTGRES_PASSWORD="$(openssl rand -hex 24)" -e POSTGRES_DB=omr \
+  -e OMR_DB_PASSWORD -v "$PWD/deploy/postgres/initdb:/docker-entrypoint-initdb.d:ro" \
   -p 127.0.0.1:55432:5432 postgres:17-alpine
-cd backend && pip install -r requirements-dev.txt
-DATABASE_URL='postgresql://omr_app:test@localhost:55432/omr?sslmode=disable' python -m pytest -q
-docker rm -f omr-test-pg
+cd backend && pip install --only-binary :all: --require-hashes -r requirements-dev.lock
+DATABASE_URL='postgresql://omr_app@localhost:55432/omr?sslmode=disable' python -m pytest -q
+docker rm -f omr-test-pg && rm -f "$PGPASSFILE"
 ```
 
 O teste de RLS com um segundo role só roda com `OMR_TEST_PROBE_URL`, e o teste que barra superuser
-só roda com `OMR_TEST_ADMIN_URL` (URL do superuser do mesmo banco descartável). O CI define os dois. O CI (GitHub
-Actions) sobe um `postgres:17-alpine` como service container, roda os testes e o build do front em
-cada PR.
+só roda com `OMR_TEST_ADMIN_URL` (URL do superuser do mesmo banco descartável). O CI define os dois.
+
+O CI (GitHub Actions) sobe um `postgres:17-alpine` descartável com `docker run`, com senhas geradas
+na hora (`openssl rand`, mascaradas no log, lidas de um `pgpass` temporário), roda os testes e o
+build do front em cada PR. As dependências do CI ficam travadas com hash em
+`backend/requirements-dev.lock`. Depois de mudar `requirements.txt` ou `requirements-dev.txt`, gere o
+lock de novo com Python 3.13:
+
+```bash
+cd backend && pip install pip-tools && pip-compile --generate-hashes --allow-unsafe --strip-extras --no-emit-index-url -o requirements-dev.lock requirements-dev.txt
+```
 
 ### Sem Docker
 

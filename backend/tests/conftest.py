@@ -35,4 +35,3 @@ def drop_all_tables() -> None:
 @pytest.fixture(scope="session", autouse=True)
 def clean_database():
     drop_all_tables()
-    yield
