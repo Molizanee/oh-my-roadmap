@@ -62,7 +62,7 @@ export default function App() {
             <a href="#roadmap" aria-current="page">Roadmaps</a>
             <a href="#calendario">Hoje</a>
             <a href="#top">Progresso</a>
-            <a aria-disabled="true" title="Em breve">Explorar</a>
+            <button type="button" aria-disabled="true" title="Em breve">Explorar</button>
           </nav>
           <div className="nav-actions">
             {/* Importar (MOL-81) e Novo roadmap (MOL-78) ainda não têm fluxo: ficam visíveis, sem ação. */}

@@ -65,10 +65,14 @@ docker exec my-own-roadmap-sh rm -f /tmp/roadmap-backup.db
 ### Testes
 
 ```bash
-cd backend && pip install -r requirements-dev.txt && python -m pytest -q
+cd backend && pip install --only-binary :all: --require-hashes -r requirements-dev.lock && python -m pytest -q
 ```
 
-O CI (GitHub Actions) roda esses testes e o build do front em cada PR.
+O CI (GitHub Actions) roda esses testes e o build do front em cada PR. As dependências do CI ficam travadas com hash em `backend/requirements-dev.lock`. Depois de mudar `requirements.txt` ou `requirements-dev.txt`, gere o lock de novo com Python 3.13:
+
+```bash
+cd backend && pip install pip-tools && pip-compile --generate-hashes --allow-unsafe --strip-extras --no-emit-index-url -o requirements-dev.lock requirements-dev.txt
+```
 
 ### Sem Docker
 
