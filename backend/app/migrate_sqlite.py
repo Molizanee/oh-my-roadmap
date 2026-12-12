@@ -7,9 +7,11 @@ Uso: python -m app.migrate_sqlite <arquivo.db>
 - Tudo numa transação: se uma conferência falhar, nada fica gravado.
 - Idempotente: rodar de novo com o mesmo arquivo não muda nada.
   * Conteúdo do roadmap (sections, nodes, items, periods): o Postgres fica igual ao arquivo.
-  * Dados do usuário (progress, sessions, settings): upsert pela chave. Se o Postgres já tiver
-    linha que não existe no arquivo (ex.: sessão criada depois da virada), o script para sem
-    gravar nada, para não apagar dado novo.
+  * Dados do usuário (progress, sessions, settings): o script para sem gravar nada se o
+    Postgres tiver linha que não está no arquivo (ex.: sessão criada depois da virada). Se o
+    Postgres já tiver progress ou sessions, para também quando uma chave tem valor diferente
+    (ex.: item desmarcado, meta trocada) ou sumiu do Postgres (ex.: sessão apagada). Assim,
+    rodar de novo depois da virada nunca sobrescreve nem ressuscita dado.
 - No fim confere as contagens por tabela e acerta a sequência de sessions.id.
 """
 import json
@@ -35,6 +37,7 @@ COLUMNS = {
     "settings": ("key", ["key", "value"]),
 }
 MIRROR = {"sections", "nodes", "items", "periods"}  # conteúdo do seed: o destino fica igual à origem
+USER_TABLES = ["progress", "sessions", "settings"]  # dados do usuário: nunca sobrescritos
 
 
 class CopyError(RuntimeError):
@@ -100,22 +103,59 @@ def _upsert(conn, table: str, rows: list[dict]) -> None:
         conn.execute(sql, [r[c] for c in cols])
 
 
+def _sample(keys) -> str:
+    keys = sorted(keys, key=str)
+    more = f" e mais {len(keys) - 5}" if len(keys) > 5 else ""
+    return ", ".join(str(k) for k in keys[:5]) + more
+
+
+def check_user_data(conn, data: dict[str, list[dict]]) -> None:
+    """Para antes de gravar se a cópia fosse sobrescrever, apagar ou ressuscitar dado do usuário.
+
+    Destino sem progress nem sessions = primeira cópia: o arquivo manda (inclusive nas metas,
+    que o start do app preenche com o padrão). Destino já com dado do usuário = depois da
+    virada: o arquivo só passa se for idêntico ao Postgres nessas três tabelas.
+    """
+    has_user_data = conn.execute(
+        "SELECT EXISTS (SELECT 1 FROM progress) OR EXISTS (SELECT 1 FROM sessions) AS e"
+    ).fetchone()["e"]
+    problems = []
+    for table in USER_TABLES:
+        key, cols = COLUMNS[table]
+        quoted = ", ".join(f'"{c}"' for c in cols)
+        dst = {r[key]: r for r in conn.execute(f"SELECT {quoted} FROM {table}").fetchall()}
+        src = {r[key]: r for r in data[table]}
+        extra = dst.keys() - src.keys()
+        if extra:
+            problems.append(f"{table}: {len(extra)} linha(s) no Postgres que não estão no arquivo ({_sample(extra)})")
+        if not has_user_data:
+            continue
+        changed = [k for k in src.keys() & dst.keys() if any(src[k][c] != dst[k][c] for c in cols)]
+        missing = src.keys() - dst.keys()
+        if changed:
+            problems.append(f"{table}: {len(changed)} linha(s) com valor diferente no Postgres ({_sample(changed)})")
+        if missing:
+            problems.append(
+                f"{table}: {len(missing)} linha(s) do arquivo que não existem mais no Postgres ({_sample(missing)})"
+            )
+    if problems:
+        raise CopyError(
+            "O Postgres já tem dados do usuário diferentes do arquivo: "
+            + "; ".join(problems)
+            + ". Parei para não sobrescrever, apagar nem trazer de volta dado"
+        )
+
+
 def copy(conn, data: dict[str, list[dict]]) -> dict[str, tuple[int, int]]:
     """Copia dentro da transação corrente e devolve {tabela: (origem, destino)}."""
+    # Ninguém grava nessas tabelas entre a conferência e a cópia (ex.: app ainda ligado).
+    conn.execute(f"LOCK TABLE {', '.join(USER_TABLES)} IN SHARE ROW EXCLUSIVE MODE")
+    check_user_data(conn, data)
     for table in TABLES:
         key, _ = COLUMNS[table]
-        keys = [r[key] for r in data[table]]
         if table in MIRROR:
+            keys = [r[key] for r in data[table]]
             conn.execute(f'DELETE FROM {table} WHERE "{key}" <> ALL(%s)', (keys,))
-        else:
-            extra = conn.execute(
-                f'SELECT count(*) AS n FROM {table} WHERE "{key}" <> ALL(%s)', (keys,)
-            ).fetchone()["n"]
-            if extra:
-                raise CopyError(
-                    f"{table}: o Postgres tem {extra} linha(s) que não estão no arquivo. "
-                    "Parei para não apagar dado novo."
-                )
         _upsert(conn, table, data[table])
 
     conn.execute(

@@ -3,6 +3,7 @@ import os
 
 import psycopg
 import pytest
+from psycopg.rows import dict_row
 
 from app import migrate as mig
 from app.db import check_database_url, connect_direct
@@ -54,6 +55,26 @@ def test_app_role_is_not_superuser_nor_bypassrls():
             "SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user"
         ).fetchone()
     assert r == {"rolsuper": False, "rolbypassrls": False}
+
+
+def test_migrate_refuses_schema_other_than_omr():
+    with connect_direct() as conn:
+        conn.execute("SET search_path = public")
+        with pytest.raises(RuntimeError, match="esperado 'omr'"):
+            mig.migrate(conn)
+        conn.rollback()
+        assert conn.execute("SELECT to_regclass('public.schema_migrations') AS t").fetchone()["t"] is None
+
+
+@pytest.mark.skipif(not os.environ.get("OMR_TEST_ADMIN_URL"), reason="sem URL de superuser de teste (OMR_TEST_ADMIN_URL)")
+def test_migrate_refuses_superuser():
+    with psycopg.connect(os.environ["OMR_TEST_ADMIN_URL"], row_factory=dict_row) as admin:
+        admin.execute("SET search_path = omr")  # mesmo schema do app: só o role é o problema
+        before = admin.execute("SELECT count(*) AS n FROM pg_tables WHERE schemaname = 'omr'").fetchone()["n"]
+        with pytest.raises(RuntimeError, match="superuser"):
+            mig.migrate(admin)
+        admin.rollback()
+        assert admin.execute("SELECT count(*) AS n FROM pg_tables WHERE schemaname = 'omr'").fetchone()["n"] == before
 
 
 @pytest.mark.skipif(not os.environ.get("OMR_TEST_PROBE_URL"), reason="sem role de prova (OMR_TEST_PROBE_URL)")

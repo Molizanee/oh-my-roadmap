@@ -7,6 +7,7 @@ Regras:
   transação, então funciona também atrás de pooler em modo transação (Supabase 6543, Neon).
 - Rodar de novo não tem efeito: a versão já registrada é pulada.
 - Arquivo já aplicado nunca é editado; mudança nova = arquivo novo.
+- Antes de tudo confere a conexão: schema atual `omr` e role sem superuser/BYPASSRLS.
 
 Uso manual: `python -m app.migrate` (lê DATABASE_URL do ambiente).
 """
@@ -14,9 +15,11 @@ import re
 from pathlib import Path
 
 import psycopg
+from psycopg.rows import dict_row
 
 MIGRATIONS_DIR = Path(__file__).resolve().parent / "migrations"
 LOCK_KEY = 7_082_001  # constante do app para o advisory lock (MOL-82)
+EXPECTED_SCHEMA = "omr"
 _NAME = re.compile(r"^(\d{4})_([a-z0-9_]+)\.sql$")
 
 
@@ -31,6 +34,31 @@ def available() -> list[tuple[int, str, Path]]:
     if len(versions) != len(set(versions)):
         raise RuntimeError("Duas migrações com o mesmo número")
     return found
+
+
+def check_role(conn: psycopg.Connection) -> None:
+    """Para antes de criar qualquer coisa se a conexão não for a do app.
+
+    - Schema atual precisa ser `omr` (search_path do role omr_app). Senão as tabelas iriam
+      parar em `public`, que no Supabase fica exposto pela Data API.
+    - Role sem superuser e sem BYPASSRLS. Com qualquer um dos dois, o RLS não protege nada.
+    """
+    row = conn.cursor(row_factory=dict_row).execute(
+        """SELECT current_schema() AS schema, r.rolsuper AS superuser, r.rolbypassrls AS bypassrls
+           FROM pg_roles r WHERE r.rolname = current_user"""
+    ).fetchone()
+    if row is None:
+        raise RuntimeError("Não consegui ler o role da conexão em pg_roles.")
+    if row["superuser"] or row["bypassrls"]:
+        raise RuntimeError(
+            "A conexão usa um role com superuser ou BYPASSRLS. Use o role do app (omr_app), "
+            "criado pelo bootstrap em deploy/postgres/initdb/01-omr-bootstrap.sh."
+        )
+    if row["schema"] != EXPECTED_SCHEMA:
+        raise RuntimeError(
+            f"Schema atual é {row['schema']!r}, esperado {EXPECTED_SCHEMA!r}. Conecte com o role do app "
+            "(omr_app), que tem search_path = omr pelo bootstrap em deploy/postgres/initdb/01-omr-bootstrap.sh."
+        )
 
 
 def _ensure_table(conn: psycopg.Connection) -> None:
@@ -59,6 +87,7 @@ def migrate(conn: psycopg.Connection) -> list[int]:
         conn.commit()
         conn.autocommit = True
     try:
+        check_role(conn)
         _ensure_table(conn)
         done_now = []
         for version, name, path in available():

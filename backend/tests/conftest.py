@@ -10,7 +10,12 @@ from pathlib import Path
 
 import pytest
 
-os.environ.setdefault("STATIC_DIR", str(Path(tempfile.mkdtemp(prefix="omr-test-")) / "static"))
+_TMP = Path(tempfile.mkdtemp(prefix="omr-test-"))
+os.environ.setdefault("STATIC_DIR", str(_TMP / "static"))
+# Nunca olhar o /data/roadmap.db de quem roda os testes (ex.: dentro do container do app).
+# Os testes da trava de start apontam para um arquivo próprio com monkeypatch.
+os.environ["LEGACY_SQLITE_PATH"] = str(_TMP / "sem-sqlite-antigo.db")
+os.environ.pop("OMR_IGNORE_LEGACY_SQLITE", None)
 
 if not os.environ.get("DATABASE_URL"):
     pytest.exit("Defina DATABASE_URL com um Postgres de teste descartável (ver README).", returncode=2)

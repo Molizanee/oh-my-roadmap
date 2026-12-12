@@ -124,11 +124,13 @@ docker compose -f docker-compose.dev.yml up -d --build
 ```
 
 App de teste em `http://127.0.0.1:3334`, já em Postgres. No start o app aplica as migrações e o
-seed. Para trazer o progresso de uma cópia de backup do SQLite (`.dev-seed/roadmap.db`, que o
-serviço `seed` coloca em `/data/roadmap.db` do volume de teste):
+seed. Se o volume tiver uma cópia de backup do SQLite com progresso (`.dev-seed/roadmap.db`, que o
+serviço `seed` coloca em `/data/roadmap.db`) e o Postgres ainda estiver vazio, o app **não sobe**
+até você copiar os dados (ver "Trava de start" abaixo):
 
 ```bash
-docker compose -f docker-compose.dev.yml exec app python -m app.migrate_sqlite /data/roadmap.db
+docker compose -f docker-compose.dev.yml run --rm app python -m app.migrate_sqlite /data/roadmap.db
+docker compose -f docker-compose.dev.yml up -d app
 ```
 
 ```bash
@@ -148,10 +150,25 @@ docker compose -f docker-compose.dev.yml down -v       # derrubar e apagar o ban
 - aplica as migrações antes, então funciona com um banco vazio;
 - faz tudo numa transação e confere a contagem de cada tabela; se algo não bater, nada é gravado;
 - acerta a sequência de `sessions.id`;
-- rodar de novo com o mesmo arquivo não muda nada. Se o Postgres já tiver progresso, sessão ou meta
-  que não está no arquivo, ele para sem gravar, para não apagar dado novo.
+- rodar de novo com o mesmo arquivo não muda nada;
+- nunca sobrescreve nem ressuscita dado do usuário. Ele para sem gravar se o Postgres tiver
+  progresso, sessão ou meta que não está no arquivo. Se o Postgres já tiver progresso ou sessões
+  (depois da virada), para também quando um item, sessão ou meta está diferente do arquivo ou foi
+  apagado no Postgres. A mensagem diz a tabela e as chaves.
+
+Na primeira cópia (Postgres sem progresso nem sessões), as metas do arquivo substituem as metas
+padrão que o start do app grava.
 
 O passo a passo da virada do app real está no runbook da MOL-82 (fora do repo).
+
+### Trava de start
+
+Se o arquivo SQLite antigo existir (`/data/roadmap.db`, ou o caminho em `LEGACY_SQLITE_PATH`) e
+tiver progresso ou sessões, mas `progress` e `sessions` do Postgres estiverem vazias, o app recusa
+subir e diz para rodar `python -m app.migrate_sqlite <arquivo>`. Isso evita o deploy que sobe um
+Postgres novo e mostra 0 de 134 sem avisar. O arquivo só é lido. Como o app não sobe, rode a cópia
+num container avulso (`docker compose run --rm app ...`), não com `exec`. Para começar do zero de
+propósito, suba com `OMR_IGNORE_LEGACY_SQLITE=1`.
 
 ### Migrações do schema
 
@@ -159,7 +176,9 @@ Arquivos SQL numerados em `backend/app/migrations/` (`0001_init.sql`, ...). O ap
 pendentes no start, uma transação por arquivo, registradas em `schema_migrations`; rodar de novo
 não tem efeito. Para aplicar à mão: `python -m app.migrate`. Nunca edite um arquivo já aplicado:
 mudança nova é arquivo novo. Toda tabela nova leva `ENABLE ROW LEVEL SECURITY` (sem policies: só o
-role do app, dono das tabelas, acessa).
+role do app, dono das tabelas, acessa). Antes de aplicar qualquer coisa, a migração confere a
+conexão e para se o schema atual não for `omr` ou se o role tiver superuser ou BYPASSRLS: rode o
+bootstrap (`deploy/postgres/initdb/01-omr-bootstrap.sh`) e conecte como `omr_app`.
 
 ### Backup do SQLite antigo
 
@@ -185,7 +204,8 @@ DATABASE_URL='postgresql://omr_app:test@localhost:55432/omr?sslmode=disable' pyt
 docker rm -f omr-test-pg
 ```
 
-O teste de RLS com um segundo role só roda com `OMR_TEST_PROBE_URL` (o CI define). O CI (GitHub
+O teste de RLS com um segundo role só roda com `OMR_TEST_PROBE_URL`, e o teste que barra superuser
+só roda com `OMR_TEST_ADMIN_URL` (URL do superuser do mesmo banco descartável). O CI define os dois. O CI (GitHub
 Actions) sobe um `postgres:17-alpine` como service container, roda os testes e o build do front em
 cada PR.
 

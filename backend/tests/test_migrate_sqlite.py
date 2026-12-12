@@ -160,3 +160,128 @@ def test_copy_refuses_to_drop_newer_user_data(old_db):
     with pytest.raises(CopyError, match="sessions"):
         run(path)
     assert pg_snapshot() == before
+
+
+# ---------------------------------------------------------------- rodar de novo depois da virada
+
+
+def test_rerun_after_cutover_never_overwrites_nor_resurrects(old_db):
+    """Cenário do Change Reviewer: depois da virada o usuário desmarca um item, apaga uma sessão
+    e troca uma meta. Rodar a cópia de novo com o mesmo arquivo para sem gravar nada."""
+    path, meta = old_db
+    run(path)
+    with TestClient(main.app) as client:
+        assert client.put(f"/api/items/{meta['items'][0]}/status", json={"status": "pending"}).status_code == 200
+        assert client.delete("/api/sessions/1").status_code == 204
+        assert client.put("/api/settings", json={"goal_study_min": 300, "goal_work_min": 90}).status_code == 200
+    before = pg_snapshot()
+    with pytest.raises(CopyError) as exc:
+        run(path)
+    msg = str(exc.value)
+    assert "progress: 1 linha(s) com valor diferente" in msg
+    assert "sessions: 1 linha(s) do arquivo que não existem mais" in msg
+    assert "settings: 2 linha(s) com valor diferente" in msg
+    assert pg_snapshot() == before
+
+
+@pytest.mark.parametrize(
+    ("change", "expected"),
+    [
+        ("UPDATE progress SET status = 'pending', completed_at = NULL WHERE status = 'done'", "progress: 1 linha(s) com valor diferente"),
+        ("DELETE FROM progress WHERE status = 'in_progress'", "progress: 1 linha(s) do arquivo que não existem mais"),
+        ("UPDATE sessions SET minutes = 30 WHERE id = 2", "sessions: 1 linha(s) com valor diferente"),
+        ("DELETE FROM sessions WHERE id = 3", "sessions: 1 linha(s) do arquivo que não existem mais"),
+        ("UPDATE settings SET value = '45' WHERE key = 'goal_work_min'", "settings: 1 linha(s) com valor diferente"),
+        ("DELETE FROM settings WHERE key = 'goal_work_min'", "settings: 1 linha(s) do arquivo que não existem mais"),
+    ],
+)
+def test_rerun_stops_on_each_kind_of_conflict(old_db, change, expected):
+    path, _ = old_db
+    run(path)
+    with connect_direct() as conn:
+        conn.execute(change)
+    before = pg_snapshot()
+    with pytest.raises(CopyError, match=expected.replace("(", r"\(").replace(")", r"\)")):
+        run(path)
+    assert pg_snapshot() == before
+
+
+def test_first_copy_replaces_default_goals(old_db):
+    """Primeira cópia (Postgres sem progress nem sessions): as metas do arquivo valem, mesmo que
+    o start do app já tenha gravado as metas padrão."""
+    path, _ = old_db
+    with sqlite3.connect(path) as src:
+        src.execute("UPDATE settings SET value = '90' WHERE key = 'goal_work_min'")
+    with connect_direct() as conn:
+        conn.execute("UPDATE settings SET value = '120' WHERE key = 'goal_work_min'")
+    run(path)
+    with connect_direct() as conn:
+        assert conn.execute("SELECT value FROM settings WHERE key = 'goal_work_min'").fetchone()["value"] == "90"
+
+
+# ---------------------------------------------------------------- trava de start (deploy sem cópia)
+
+
+def _empty_user_tables():
+    with connect_direct() as conn:
+        conn.execute("DELETE FROM progress")
+        conn.execute("DELETE FROM sessions")
+
+
+def _file_bytes(path):
+    return path.read_bytes()
+
+
+def test_app_refuses_to_start_with_legacy_data_and_empty_postgres(old_db, monkeypatch):
+    path, _ = old_db
+    monkeypatch.setenv("LEGACY_SQLITE_PATH", str(path))
+    _empty_user_tables()
+    original = _file_bytes(path)
+    with pytest.raises(RuntimeError) as exc, TestClient(main.app):
+        pass
+    msg = str(exc.value)
+    assert f"python -m app.migrate_sqlite {path}" in msg
+    assert "8 linha(s) de progresso/sessões" in msg  # 3 progressos + 5 sessões
+    assert _file_bytes(path) == original  # só leitura
+    with connect_direct() as conn:
+        assert conn.execute("SELECT count(*) AS n FROM progress").fetchone()["n"] == 0
+
+
+def test_app_starts_after_copy(old_db, monkeypatch):
+    path, _ = old_db
+    monkeypatch.setenv("LEGACY_SQLITE_PATH", str(path))
+    run(path)
+    with TestClient(main.app) as client:
+        assert client.get("/api/summary").json()["total_studied_min"] == 600 * STREAK_DAYS
+
+
+def test_app_starts_when_legacy_file_has_no_user_data(old_db, monkeypatch):
+    path, _ = old_db
+    with sqlite3.connect(path) as src:
+        src.execute("DELETE FROM progress")
+        src.execute("DELETE FROM sessions")
+    monkeypatch.setenv("LEGACY_SQLITE_PATH", str(path))
+    _empty_user_tables()
+    with TestClient(main.app) as client:
+        assert client.get("/api/health").status_code == 200
+
+
+def test_app_starts_when_told_to_ignore_legacy_file(old_db, monkeypatch):
+    path, _ = old_db
+    monkeypatch.setenv("LEGACY_SQLITE_PATH", str(path))
+    monkeypatch.setenv("OMR_IGNORE_LEGACY_SQLITE", "1")
+    _empty_user_tables()
+    with TestClient(main.app) as client:
+        assert client.get("/api/health").status_code == 200
+
+
+def test_app_refuses_to_start_when_legacy_file_is_unreadable(tmp_path, monkeypatch):
+    bad = tmp_path / "roadmap.db"
+    bad.write_bytes(b"isto nao e um sqlite")
+    monkeypatch.setenv("LEGACY_SQLITE_PATH", str(bad))
+    with connect_direct() as conn:
+        if conn.execute("SELECT to_regclass('progress') AS r").fetchone()["r"]:
+            conn.execute("DELETE FROM progress")
+            conn.execute("DELETE FROM sessions")
+    with pytest.raises(RuntimeError, match="não consegui ler"), TestClient(main.app):
+        pass

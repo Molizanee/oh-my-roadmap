@@ -34,6 +34,8 @@ jobs:
       OMR_DB_PASSWORD: ci-app
       DATABASE_URL: postgresql://omr_app:ci-app@localhost:5432/omr?sslmode=disable
       OMR_TEST_PROBE_URL: postgresql://omr_probe:ci-probe@localhost:5432/omr?sslmode=disable
+      # Só para provar que a migração recusa superuser.
+      OMR_TEST_ADMIN_URL: postgresql://postgres:ci-admin@localhost:5432/omr?sslmode=disable
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

@@ -5,10 +5,13 @@
 - `prepare_threshold=None` sempre: funciona igual em Postgres local, no pooler do Supabase
   (5432 e 6543) e no Neon pooled.
 - Banco fora da máquina/compose exige sslmode=require (ou verify-ca/verify-full).
+- No start, recusa subir com Postgres vazio se o SQLite antigo ainda guarda o progresso.
 """
 import ipaddress
 import os
+import sqlite3
 from contextlib import contextmanager
+from pathlib import Path
 
 import psycopg
 from psycopg.conninfo import conninfo_to_dict
@@ -21,6 +24,8 @@ from .migrate import migrate
 
 SECURE_SSLMODES = {"require", "verify-ca", "verify-full"}
 CONN_KWARGS = {"prepare_threshold": None, "row_factory": dict_row}
+# Arquivo do app antigo (volume roadmap-data). Só é lido, nunca alterado.
+LEGACY_SQLITE_DEFAULT = "/data/roadmap.db"
 
 _pool: ConnectionPool | None = None
 
@@ -98,6 +103,49 @@ def connect_direct() -> psycopg.Connection:
     return psycopg.connect(database_url(), **CONN_KWARGS)
 
 
+def legacy_sqlite_path() -> Path:
+    return Path(os.environ.get("LEGACY_SQLITE_PATH", LEGACY_SQLITE_DEFAULT))
+
+
+def _legacy_user_rows(path: Path) -> int | None:
+    """Linhas de progress + sessions no SQLite antigo (só leitura). None se não der para ler."""
+    try:
+        src = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        try:
+            return sum(src.execute(f"SELECT count(*) FROM {t}").fetchone()[0] for t in ("progress", "sessions"))
+        finally:
+            src.close()
+    except sqlite3.Error:
+        return None
+
+
+def check_legacy_sqlite(conn) -> None:
+    """Recusa subir com o Postgres vazio se o SQLite antigo ainda tem o progresso do usuário.
+
+    Evita o deploy "normal" que sobe um Postgres novo e mostra 0 de 134 sem avisar. Para
+    começar do zero de propósito: OMR_IGNORE_LEGACY_SQLITE=1.
+    """
+    if os.environ.get("OMR_IGNORE_LEGACY_SQLITE") == "1":
+        return
+    path = legacy_sqlite_path()
+    if not path.is_file():
+        return
+    pg_rows = conn.execute(
+        "SELECT (SELECT count(*) FROM progress) + (SELECT count(*) FROM sessions) AS n"
+    ).fetchone()["n"]
+    if pg_rows:
+        return
+    legacy = _legacy_user_rows(path)
+    if legacy == 0:
+        return  # o arquivo antigo também não tem dado do usuário: nada a perder
+    found = "não consegui ler o arquivo para conferir" if legacy is None else f"tem {legacy} linha(s) de progresso/sessões"
+    raise RuntimeError(
+        f"O SQLite antigo em {path} existe ({found}), mas progress e sessions do Postgres estão vazias. "
+        f"Copie os dados antes de subir o app: python -m app.migrate_sqlite {path} "
+        "(README, seção 'Migrar do SQLite'). Para começar do zero de propósito, defina OMR_IGNORE_LEGACY_SQLITE=1."
+    )
+
+
 def init_db() -> None:
     """Aplica as migrações e sincroniza o conteúdo do seed sem perder progresso.
 
@@ -106,6 +154,9 @@ def init_db() -> None:
     """
     with get_conn() as conn:
         migrate(conn)
+
+    with get_conn() as conn:
+        check_legacy_sqlite(conn)
 
     with get_conn() as conn:
         conn.execute("DELETE FROM sections")
