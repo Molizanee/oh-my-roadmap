@@ -1,13 +1,52 @@
 # Oh My Roadmap
 
-Roadmap pessoal de estudos para devs, numa linha do tempo horizontal de dias e semanas, no estilo
-do roadmap.sh. O app roda no seu computador, sem conta e sem login. Os dados ficam num Postgres:
-local (padrão, sobe junto com o app) ou na nuvem (Supabase ou Neon), à sua escolha.
-O conteúdo de exemplo é o roadmap AI Engineer do autor.
+A self-hosted study planner for developers. You list what you want to learn, set the dates you have, and set how many hours you can study on each kind of day. The app tells you what to study each day, tracks what you finished, and shows whether you will finish on time.
 
-- Frontend: React + Vite (JS puro), visual baseado no `DESIGN.md` (ElevenLabs).
-- Backend: FastAPI + Postgres (psycopg 3 com pool). Guarda status dos tópicos, sessões de estudo, o plano e as metas por tipo de dia.
-- Monolito: o FastAPI serve a API em `/api` e o build do React em `/`. Uma imagem, um serviço.
+![Main screen: plan dates, today's goal, progress, day streak and projected finish](docs/screenshots/screenshot-main.png)
+
+![Calendar with each day's goal, and daily goals by day type](docs/screenshots/screenshot-calendar-goals.png)
+
+Screenshots use sample data.
+
+## Who it is for
+
+Developers who study on their own, with a deadline, around a schedule that changes: work days, college days, vacations, and days with no study at all.
+
+## The problem
+
+Learning roadmaps list topics, but they do not say what to study today, whether your daily goal fits your calendar, or when you will actually finish. A single fixed daily goal also breaks as soon as your week changes. Oh My Roadmap connects the roadmap to your calendar, with a goal for each kind of day.
+
+## What it does today
+
+- **Study roadmap.** Tracks, topics and items with estimated hours. Mark each item as pending, in progress, done or skipped. Progress shows topics done out of the total.
+- **Plan with dates.** Set a start date, an end date and a time zone. A plan can be up to 3 years long.
+- **Day types with goals.** Four day types: work and college, work without college, work vacation, and off. Each type has its own goal for Monday to Friday, Saturday and Sunday, chosen from 1h, 2h, 3h, 4h, 6h or 8h. Off days have no goal.
+- **Periods.** Mark a date range as vacation or off. When periods overlap, the most specific one wins. Changing a goal applies from today on and does not rewrite past days.
+- **Calendar.** Every day of the plan with its type, its goal and the minutes you studied.
+- **Study sessions.** Log the minutes you studied, optionally linked to a roadmap item.
+- **Pace and projected finish.** The app spreads the remaining work over the goals of the coming days. It shows the projected finish date, whether you are on track, the hours left, and how many goal hours fit before the end date.
+- **Day streak.** Counts the days in a row on which you met the goal. Off days and days outside the plan do not break it.
+- **Your data, your database.** Runs on your machine with Docker, with no account and no login. Data lives in Postgres: a local one by default, or a cloud database on Supabase or Neon.
+
+The interface is in Brazilian Portuguese. The example content is an AI Engineer roadmap. The layout is inspired by roadmap.sh, but the project is not affiliated with it.
+
+## Next steps
+
+These are planned and not built yet:
+
+- **Horizontal timeline as the main screen.** Days and weeks view, a row with the type of each day, a row with each day's goal, and a strip with the full plan.
+- **Today card.** The topic and items for today, the day's goal, and how much is done.
+- **Timer per item.** Start a session with the item's estimated time. It rings an alarm at zero and saves the minutes when the session ends.
+- **New streak rules.** A day counts only when its goal is met.
+- **Streak shield.** Every 3 goals met earn 1 shield. A shield is used automatically on a missed study day, so the streak does not break.
+
+## Stack
+
+- Frontend: React and Vite.
+- Backend: FastAPI and Postgres (psycopg 3).
+- One Docker image: FastAPI serves the API under `/api` and the React build under `/`.
+
+Setup and development docs below are in Brazilian Portuguese.
 
 ## Rodar
 
