@@ -34,11 +34,15 @@ export default function Settings({ plan, onSaved }) {
       const changed = types.filter(
         (t) => t.goals && CLASSES.some(([c]) => goals[t.id][c] !== t.goals[c]),
       )
-      await Promise.all(changed.map((t) => api.saveGoal(t.id, goals[t.id])))
+      // allSettled: espera todas as gravações antes de recarregar, para a grade mostrar o que ficou no banco.
+      const results = await Promise.allSettled(changed.map((t) => api.saveGoal(t.id, goals[t.id])))
+      const failed = results.find((r) => r.status === 'rejected')
+      if (failed) throw failed.reason
       setMsg(changed.length ? 'Metas salvas. Os dias que já passaram continuam com a meta antiga.' : 'Nada mudou.')
       onSaved()
     } catch (err) {
-      setMsg(err.message)
+      setMsg(`${err.message} A grade mostra as metas que ficaram salvas.`)
+      onSaved()
     } finally {
       setSaving(false)
     }
