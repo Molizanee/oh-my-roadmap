@@ -20,7 +20,8 @@ jobs:
         with:
           python-version: "3.13"
       # Versões travadas com hash (requirements-dev.lock, gerado por pip-compile) e só wheels.
-      - run: pip install --only-binary :all: --require-hashes -r requirements-dev.lock
+      - run: |
+          pip install --only-binary :all: --require-hashes -r requirements-dev.lock
       - run: python -m pytest -q
 
   frontend:
