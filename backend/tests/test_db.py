@@ -36,6 +36,17 @@ def test_failed_migration_rolls_back_whole_file(tmp_path, monkeypatch):
         assert not conn.execute("SELECT 1 FROM schema_migrations WHERE version = 9999").fetchone()
 
 
+def test_migrate_stops_at_target(tmp_path, monkeypatch):
+    for v, name, path in mig.available():
+        (tmp_path / path.name).write_text(path.read_text())
+    (tmp_path / "9998_depois_do_alvo.sql").write_text("CREATE TABLE tabela_depois_do_alvo (id int);")
+    monkeypatch.setattr(mig, "MIGRATIONS_DIR", tmp_path)
+    with connect_direct() as conn:
+        mig.migrate(conn, target=9997)
+        assert conn.execute("SELECT to_regclass('tabela_depois_do_alvo') AS t").fetchone()["t"] is None
+        assert not conn.execute("SELECT 1 FROM schema_migrations WHERE version = 9998").fetchone()
+
+
 def test_rls_enabled_on_every_table():
     with connect_direct() as conn:
         mig.migrate(conn)

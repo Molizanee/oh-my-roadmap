@@ -1,6 +1,11 @@
 import { useEffect, useRef } from 'react'
 import { fmtDate, fmtMin, weekday } from '../api.js'
 
+function goalText(d) {
+  if (d.goal_min) return fmtMin(d.goal_min)
+  return d.kind === 'outside' ? '—' : 'off'
+}
+
 export default function CalendarStrip({ calendar, onPickDay }) {
   const ref = useRef(null)
 
@@ -16,9 +21,10 @@ export default function CalendarStrip({ calendar, onPickDay }) {
         <span className="caption-upper">Calendário</span>
         <h2 className="display-lg">Meta de cada dia</h2>
         <div className="legend caption">
-          <span><i className="sw sw-study" /> Férias do trabalho: estudo o dia todo</span>
-          <span><i className="sw sw-off" /> Viagem (off)</span>
-          <span><i className="sw sw-work" /> Dia de trabalho</span>
+          <span><i className="sw sw-work_vacation" /> Férias do trabalho</span>
+          <span><i className="sw sw-work_only" /> Trabalho sem faculdade</span>
+          <span><i className="sw sw-work_college" /> Trabalho e faculdade</span>
+          <span><i className="sw sw-off" /> Off</span>
           <span><i className="sw sw-met" /> Meta batida</span>
         </div>
       </div>
@@ -31,15 +37,15 @@ export default function CalendarStrip({ calendar, onPickDay }) {
             return (
               <button
                 key={d.day}
-                className={`day day-${d.kind} ${d.day === calendar.today ? 'today' : ''} ${past ? 'past' : ''} ${met ? 'met' : ''} ${d.day > calendar.end ? 'after' : ''}`}
+                className={`day day-${d.kind} ${d.day === calendar.today ? 'today' : ''} ${past ? 'past' : ''} ${met ? 'met' : ''} ${d.kind === 'outside' ? 'after' : ''}`}
                 onClick={() => onPickDay(d.day)}
-                title={`${d.label} · meta ${d.goal_min ? fmtMin(d.goal_min) : 'off'} · estudado ${fmtMin(d.studied_min)}`}
+                title={`${d.label} · meta ${goalText(d)} · estudado ${fmtMin(d.studied_min)}`}
               >
                 <span className="day-wd">{weekday(d.day)}</span>
                 <span className="day-date">{fmtDate(d.day)}</span>
                 <span className="day-meter"><span style={{ height: `${pct}%` }} /></span>
                 <span className="day-goal">
-                  {met ? '✓' : d.goal_min ? fmtMin(d.goal_min) : 'off'}
+                  {met ? '✓' : goalText(d)}
                 </span>
               </button>
             )

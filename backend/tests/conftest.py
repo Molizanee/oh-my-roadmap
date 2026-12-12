@@ -22,6 +22,7 @@ if not os.environ.get("DATABASE_URL"):
 
 
 def drop_all_tables() -> None:
+    """Apaga tabelas e funções do schema do role (as funções vêm das migrações, ex.: create_plan)."""
     from app.db import connect_direct
 
     with connect_direct() as conn:
@@ -30,6 +31,12 @@ def drop_all_tables() -> None:
         ).fetchall()
         for r in rows:
             conn.execute(f'DROP TABLE IF EXISTS "{r["tablename"]}" CASCADE')
+        funcs = conn.execute(
+            """SELECT p.proname, pg_get_function_identity_arguments(p.oid) AS args FROM pg_proc p
+               WHERE p.pronamespace = current_schema()::regnamespace"""
+        ).fetchall()
+        for f in funcs:
+            conn.execute(f'DROP FUNCTION IF EXISTS "{f["proname"]}"({f["args"]}) CASCADE')
 
 
 @pytest.fixture(scope="session", autouse=True)

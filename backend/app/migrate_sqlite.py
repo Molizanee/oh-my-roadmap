@@ -13,6 +13,9 @@ Uso: python -m app.migrate_sqlite <arquivo.db>
     (ex.: item desmarcado, meta trocada) ou sumiu do Postgres (ex.: sessão apagada). Assim,
     rodar de novo depois da virada nunca sobrescreve nem ressuscita dado.
 - No fim confere as contagens por tabela e acerta a sequência de sessions.id.
+- Plano (MOL-77, migração 0002): na primeira cópia (destino sem progress nem sessions), o
+  roadmap é recriado a partir dos períodos do arquivo, com as metas iniciais. Depois da virada
+  (destino com dado do usuário) o plano não é tocado.
 """
 import json
 import sqlite3
@@ -23,6 +26,7 @@ from pathlib import Path
 
 from psycopg.types.json import Jsonb
 
+from . import seed
 from .db import connect_direct
 from .migrate import migrate
 
@@ -39,6 +43,8 @@ COLUMNS = {
 }
 MIRROR = {"sections", "nodes", "items", "periods"}  # conteúdo do seed: o destino fica igual à origem
 USER_TABLES = ["progress", "sessions", "settings"]  # dados do usuário: nunca sobrescritos
+# Plano real (mesmas datas da 0002): início, fim e fim das férias da faculdade.
+PLAN_START, PLAN_END, COLLEGE_BREAK_END = date(2026, 12, 13), date(2027, 2, 28), date(2027, 2, 14)
 
 
 class CopyError(RuntimeError):
@@ -120,6 +126,12 @@ def _sample(keys) -> str:
     return ", ".join(str(k) for k in keys[:5]) + more
 
 
+def has_user_data(conn) -> bool:
+    return conn.execute(
+        "SELECT EXISTS (SELECT 1 FROM progress) OR EXISTS (SELECT 1 FROM sessions) AS e"
+    ).fetchone()["e"]
+
+
 def check_user_data(conn, data: dict[str, list[dict]]) -> None:
     """Para antes de gravar se a cópia fosse sobrescrever, apagar ou ressuscitar dado do usuário.
 
@@ -127,9 +139,7 @@ def check_user_data(conn, data: dict[str, list[dict]]) -> None:
     que o start do app preenche com o padrão). Destino já com dado do usuário = depois da
     virada: o arquivo só passa se for idêntico ao Postgres nessas três tabelas.
     """
-    has_user_data = conn.execute(
-        "SELECT EXISTS (SELECT 1 FROM progress) OR EXISTS (SELECT 1 FROM sessions) AS e"
-    ).fetchone()["e"]
+    first_copy = not has_user_data(conn)
     problems = []
     for table in USER_TABLES:
         key, cols = COLUMNS[table]
@@ -139,7 +149,7 @@ def check_user_data(conn, data: dict[str, list[dict]]) -> None:
         extra = dst.keys() - src.keys()
         if extra:
             problems.append(f"{table}: {len(extra)} linha(s) no Postgres que não estão no arquivo ({_sample(extra)})")
-        if not has_user_data:
+        if first_copy:
             continue
         changed = [k for k in src.keys() & dst.keys() if any(src[k][c] != dst[k][c] for c in cols)]
         missing = src.keys() - dst.keys()
@@ -162,12 +172,20 @@ def copy(conn, data: dict[str, list[dict]]) -> dict[str, tuple[int, int]]:
     # Ninguém grava nessas tabelas entre a conferência e a cópia (ex.: app ainda ligado).
     conn.execute(f"LOCK TABLE {', '.join(USER_TABLES)} IN SHARE ROW EXCLUSIVE MODE")
     check_user_data(conn, data)
+    first_copy = not has_user_data(conn)
     for table in TABLES:
         key, _ = COLUMNS[table]
         if table in MIRROR:
             keys = [r[key] for r in data[table]]
             conn.execute(f'DELETE FROM {table} WHERE "{key}" <> ALL(%s)', (keys,))
         _upsert(conn, table, data[table])
+
+    if first_copy:
+        # O plano sai dos períodos do arquivo, nunca do roadmap de exemplo do start do app.
+        conn.execute("DELETE FROM roadmaps")
+        conn.execute(
+            "SELECT create_plan(%s, %s, %s, %s)", (PLAN_START, PLAN_END, COLLEGE_BREAK_END, seed.OBJECTIVE)
+        )
 
     conn.execute(
         """SELECT setval(pg_get_serial_sequence('sessions', 'id'),

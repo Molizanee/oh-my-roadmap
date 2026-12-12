@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 from app import main, seed
 from app.db import connect_direct
+from app.migrate import migrate
 from app.migrate_sqlite import CopyError, read_sqlite, run, sqlite_readonly_uri
 
 # Schema da versão SQLite (MOL-76, backend/app/db.py), congelado para o teste.
@@ -43,6 +44,23 @@ CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 """
 
 STREAK_DAYS = 5
+# Relógio fixo: sábado 20/02/2027, 12h em São Paulo. As sessões dos 5 dias anteriores (15 a 19/02)
+# caem em "Trabalho e faculdade" (meta 60), dentro do plano.
+NOW = datetime(2027, 2, 20, 15, 0, tzinfo=timezone.utc)
+TODAY = date(2027, 2, 20)
+# Períodos sintéticos no formato antigo (nenhuma data real de viagem).
+OLD_PERIODS = [
+    ("p-estudo-1", "2027-01-04", "2027-01-06", "study", "Férias do trabalho: estudo"),
+    ("p-off-1", "2027-01-07", "2027-01-08", "off", "Off"),
+    ("p-estudo-2", "2027-02-01", "2027-02-03", "study", "Férias do trabalho: estudo"),
+    ("p-off-2", "2027-02-04", "2027-02-05", "off", "Off"),
+]
+OLD_SETTINGS = [("goal_study_min", "360"), ("goal_work_min", "120")]
+
+
+@pytest.fixture(autouse=True)
+def frozen_clock(monkeypatch):
+    monkeypatch.setattr(main, "clock", lambda: NOW)
 
 
 def build_old_db(path) -> dict:
@@ -58,17 +76,15 @@ def build_old_db(path) -> dict:
         )
         for ipos, it in enumerate(n["items"]):
             conn.execute("INSERT INTO items VALUES (?,?,?,?,?)", (it["id"], n["id"], it["title"], it["hours"], ipos))
-    for p in seed.PERIODS:
-        conn.execute("INSERT INTO periods VALUES (?,?,?,?,?)", (p["id"], p["start"], p["end"], p["kind"], p["label"]))
-    for k, v in seed.DEFAULT_SETTINGS.items():
-        conn.execute("INSERT INTO settings VALUES (?,?)", (k, v))
+    conn.executemany("INSERT INTO periods VALUES (?,?,?,?,?)", OLD_PERIODS)
+    conn.executemany("INSERT INTO settings VALUES (?,?)", OLD_SETTINGS)
 
     items = [it["id"] for n in seed.NODES for it in n["items"]]
     conn.execute("INSERT INTO progress VALUES (?, 'done', '2026-12-12 15:14:31', '2026-12-12T12:14:31-03:00')", (items[0],))
     conn.execute("INSERT INTO progress VALUES (?, 'in_progress', '2026-12-12 15:16:46', NULL)", (items[1],))
     conn.execute("INSERT INTO progress VALUES (?, 'pending', '2026-12-12 15:22:21', NULL)", (items[2],))
 
-    t = main.today()
+    t = TODAY
     for i in range(1, STREAK_DAYS + 1):
         conn.execute(
             "INSERT INTO sessions (day, minutes, node_id, note, created_at) VALUES (?, 600, ?, 'estudo', '2026-12-12 10:00:00')",
@@ -77,19 +93,6 @@ def build_old_db(path) -> dict:
     conn.commit()
     conn.close()
     return {"items": items[:3]}
-
-
-def expected_streak() -> int:
-    """Calculado direto das regras: dias com meta > 0, de ontem para trás, até o início do plano."""
-    periods = [dict(p) for p in seed.PERIODS]
-    settings = dict(seed.DEFAULT_SETTINGS)
-    t, start = main.today(), date.fromisoformat(seed.PLAN_START)
-    n = 0
-    for i in range(1, STREAK_DAYS + 1):
-        d = t - timedelta(days=i)
-        if d >= start and main.day_info(d, periods, settings)["goal_min"] > 0:
-            n += 1
-    return n
 
 
 def pg_snapshot():
@@ -134,7 +137,7 @@ def test_copy_keeps_progress_sessions_and_streak(old_db):
     with TestClient(main.app) as client:
         summary = client.get("/api/summary").json()
         assert summary["total_studied_min"] == 600 * STREAK_DAYS
-        assert summary["streak_days"] == expected_streak()
+        assert summary["streak_days"] == STREAK_DAYS
         statuses = {it["id"]: it["status"] for n in client.get("/api/roadmap").json()["nodes"] for it in n["items"]}
         assert [statuses[i] for i in meta["items"]] == ["done", "in_progress", "pending"]
         # Sequência ajustada: a próxima sessão ganha o id seguinte, sem colidir.
@@ -173,7 +176,9 @@ def test_rerun_after_cutover_never_overwrites_nor_resurrects(old_db):
     with TestClient(main.app) as client:
         assert client.put(f"/api/items/{meta['items'][0]}/status", json={"status": "pending"}).status_code == 200
         assert client.delete("/api/sessions/1").status_code == 204
-        assert client.put("/api/settings", json={"goal_study_min": 300, "goal_work_min": 90}).status_code == 200
+    with connect_direct() as conn:  # a tabela antiga settings não tem mais rota; muda por SQL
+        conn.execute("UPDATE settings SET value = '300' WHERE key = 'goal_study_min'")
+        conn.execute("UPDATE settings SET value = '90' WHERE key = 'goal_work_min'")
     before = pg_snapshot()
     with pytest.raises(CopyError) as exc:
         run(path)
@@ -207,16 +212,47 @@ def test_rerun_stops_on_each_kind_of_conflict(old_db, change, expected):
 
 
 def test_first_copy_replaces_default_goals(old_db):
-    """Primeira cópia (Postgres sem progress nem sessions): as metas do arquivo valem, mesmo que
-    o start do app já tenha gravado as metas padrão."""
+    """Primeira cópia (Postgres sem progress nem sessions): as settings do arquivo valem, mesmo
+    que o Postgres já tenha outra (ex.: de um teste manual antes da cópia)."""
     path, _ = old_db
     with sqlite3.connect(path) as src:
         src.execute("UPDATE settings SET value = '90' WHERE key = 'goal_work_min'")
     with connect_direct() as conn:
-        conn.execute("UPDATE settings SET value = '120' WHERE key = 'goal_work_min'")
+        migrate(conn)
+        conn.execute(
+            "INSERT INTO settings VALUES ('goal_work_min', '120') ON CONFLICT (key) DO UPDATE SET value = '120'"
+        )
     run(path)
     with connect_direct() as conn:
         assert conn.execute("SELECT value FROM settings WHERE key = 'goal_work_min'").fetchone()["value"] == "90"
+
+
+def _plan():
+    with connect_direct() as conn:
+        return {
+            t: conn.execute(f"SELECT * FROM {t} ORDER BY 1, 2").fetchall()
+            for t in ("roadmaps", "day_types", "day_type_goals", "plan_periods")
+        }
+
+
+def test_first_copy_rebuilds_plan_from_file_periods(old_db):
+    """M6: o start do app já criou um plano (ex.: o de exemplo). Na primeira cópia o plano é
+    refeito com as datas do plano e os períodos do arquivo; numa cópia seguinte nada muda."""
+    path, _ = old_db
+    with connect_direct() as conn:
+        migrate(conn)
+        conn.execute("UPDATE day_type_goals SET minutes = 480")
+    run(path)
+    plan = _plan()
+    (roadmap,) = plan["roadmaps"]
+    assert (roadmap["start_date"], roadmap["end_date"]) == (date(2026, 12, 13), date(2027, 2, 28))
+    assert {g["minutes"] for g in plan["day_type_goals"]} == {60, 180, 360}
+    with sqlite3.connect(path) as src:
+        file_periods = {r[0] for r in src.execute("SELECT id FROM periods")}
+    assert {p["id"] for p in plan["plan_periods"]} == file_periods | {"ferias-faculdade"}
+
+    run(path)
+    assert _plan() == plan
 
 
 # ---------------------------------------------------------------- trava de start (deploy sem cópia)

@@ -10,7 +10,6 @@ RUN npm run build
 FROM python:3.13-slim
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    APP_TZ=America/Sao_Paulo \
     STATIC_DIR=/app/static
 WORKDIR /app
 COPY backend/requirements.txt .

@@ -280,9 +280,10 @@ p.caption { margin: 8px 0 0; }
 .legend { display: flex; flex-wrap: wrap; gap: 20px; margin-top: 16px; color: var(--color-muted); }
 .legend span { display: inline-flex; align-items: center; gap: 8px; }
 .sw { width: 14px; height: 14px; border-radius: var(--radius-xs); display: inline-block; border: 1px solid var(--color-hairline-strong); }
-.sw-study { background: var(--surface-dark); border-color: var(--surface-dark); }
+.sw-work_vacation { background: var(--surface-dark); border-color: var(--surface-dark); }
+.sw-work_only { background: var(--color-surface-strong); }
+.sw-work_college { background: var(--color-surface); }
 .sw-off { background: repeating-linear-gradient(135deg, var(--color-hairline) 0 3px, transparent 3px 6px); }
-.sw-work { background: var(--color-surface); }
 .sw-met { background: var(--color-success); border-color: var(--color-success); }
 
 .calendar-scroll { overflow-x: auto; padding: 28px 0 8px; }
@@ -298,11 +299,16 @@ p.caption { margin: 8px 0 0; }
 .day-meter { flex: 1; width: 8px; border-radius: var(--radius-pill); background: var(--color-surface-strong); display: flex; align-items: flex-end; overflow: hidden; }
 .day-meter span { width: 100%; background: var(--color-primary); }
 .day-goal { font-size: 13px; font-weight: 500; color: var(--body-strong); }
-.day-study { background: var(--surface-dark); border-color: var(--surface-dark); }
-.day-study .day-date, .day-study .day-goal { color: var(--on-dark); }
-.day-study .day-wd { color: var(--on-dark-soft); }
-.day-study .day-meter { background: var(--surface-dark-elevated); }
-.day-study .day-meter span { background: var(--on-dark); }
+.day-work_vacation { background: var(--surface-dark); border-color: var(--surface-dark); }
+.day-work_vacation .day-date, .day-work_vacation .day-goal { color: var(--on-dark); }
+.day-work_vacation .day-wd { color: var(--on-dark-soft); }
+.day-work_vacation .day-meter { background: var(--surface-dark-elevated); }
+.day-work_vacation .day-meter span { background: var(--on-dark); }
+.day-work_only { background: var(--color-surface-strong); }
+.day-work_only .day-meter { background: var(--color-surface); }
+.day-outside { background: var(--color-canvas); }
+.day-outside .day-meter { visibility: hidden; }
+.day-outside .day-goal { color: var(--color-muted); }
 .day-off { background: repeating-linear-gradient(135deg, var(--hairline-soft) 0 6px, var(--color-canvas) 6px 12px); }
 .day-off .day-meter { visibility: hidden; }
 .day-off .day-goal { color: var(--color-muted); }
@@ -340,6 +346,10 @@ p.caption { margin: 8px 0 0; }
 
 .modal { width: min(520px, 100%); padding: 28px 32px 32px; background: var(--color-surface); }
 .field { display: flex; flex-direction: column; gap: 6px; margin-top: 16px; }
+.goal-grid { width: 100%; border-collapse: collapse; }
+.goal-grid th, .goal-grid td { padding: 6px 4px; text-align: left; vertical-align: middle; }
+.goal-grid tbody th { font-weight: 500; color: var(--body-strong); }
+.goal-grid select { width: 100%; }
 .input {
   height: 44px; padding: 10px 14px; border-radius: var(--radius-md);
   border: 1px solid var(--color-hairline-strong); background: var(--color-surface); color: var(--color-ink);

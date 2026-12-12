@@ -3,7 +3,7 @@ import { api, fmtDate, fmtMin } from '../api.js'
 
 const PRESETS = [30, 60, 90, 120, 180, 240]
 
-export default function SessionModal({ initialDay, initialNodeId, nodes, onClose, onChanged }) {
+export default function SessionModal({ initialDay, today, initialNodeId, nodes, onClose, onChanged }) {
   const [day, setDay] = useState(initialDay)
   const [minutes, setMinutes] = useState(60)
   const [nodeId, setNodeId] = useState(initialNodeId || '')
@@ -60,7 +60,7 @@ export default function SessionModal({ initialDay, initialNodeId, nodes, onClose
 
         <label className="field">
           <span className="caption">Dia</span>
-          <input className="input" type="date" value={day} onChange={(e) => setDay(e.target.value)} required />
+          <input className="input" type="date" value={day} max={today} onChange={(e) => setDay(e.target.value)} required />
         </label>
 
         <div className="field">
