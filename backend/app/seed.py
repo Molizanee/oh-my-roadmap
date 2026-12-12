@@ -22,7 +22,7 @@ EXAMPLE_PLAN = {"weeks": 12}
 
 SECTIONS = [
     {"id": "swe", "title": "SWE", "subtitle": "Python sênior e algoritmos fundamentais"},
-    {"id": "de", "title": "DE", "subtitle": "Fundamentos e conceitos de data engineering"},
+    {"id": "de", "title": "DE", "subtitle": "Fundamentos de data engineering para projetos de IA"},
     {"id": "ai", "title": "AI", "subtitle": "AI Engineering, evals, RAG e escolha de modelos"},
 ]
 
@@ -78,16 +78,6 @@ NODES = [
         ]),
     },
     {
-        "id": "fluent-python", "section": "swe", "title": "Fluent Python",
-        "description": "Leitura completa para chegar ao nível sênior em Python.",
-        "materials": ["Livro: Fluent Python"],
-        "items": _items("fluent-python", [
-            (1, "Parte I: Estruturas de dados", 8), (2, "Parte II: Funções como objetos", 7),
-            (3, "Parte III: Classes e protocolos", 10), (4, "Parte IV: Controle de fluxo", 10),
-            (5, "Parte V: Metaprogramação", 7),
-        ]),
-    },
-    {
         "id": "py-backend", "section": "swe", "title": "Backend com Python",
         "description": "Construir e colocar no ar APIs de produção.",
         "materials": ["Real Python: trilha de Backend"],
@@ -114,9 +104,7 @@ NODES = [
         "materials": [],
         "items": _items("databases", [
             (1, "Modelagem relacional e normalização", 2), (2, "SQL avançado: joins, CTEs e window functions", 3),
-            (3, "Índices e planos de execução", 2), (4, "Transações e ACID", 1),
-            (5, "OLTP vs OLAP", 1), (6, "Modelagem dimensional (star schema)", 2),
-            (7, "Data warehouse, data lake e lakehouse", 2), (8, "NoSQL: documento, chave-valor e colunar", 2),
+            (5, "OLTP vs OLAP", 1), (7, "Data warehouse, data lake e lakehouse", 2),
         ]),
     },
     {
@@ -124,8 +112,7 @@ NODES = [
         "description": "Serviços de nuvem mais usados em pipelines de dados.",
         "materials": [],
         "items": _items("aws", [
-            (1, "IAM", 1.5), (2, "S3", 1.5), (3, "EC2 e VPC básico", 2), (4, "Lambda", 1.5),
-            (5, "Glue e Athena", 2), (6, "Redshift", 1.5), (7, "RDS", 1),
+            (1, "IAM", 1.5), (2, "S3", 1.5), (5, "Glue e Athena", 2),
         ]),
     },
     {
@@ -133,9 +120,7 @@ NODES = [
         "description": "Orquestração de pipelines.",
         "materials": [],
         "items": _items("airflow", [
-            (1, "DAGs, tasks e operators", 2), (2, "Scheduling e backfill", 1),
-            (3, "XComs e dependências", 1), (4, "Sensors e hooks", 1),
-            (5, "Airflow local com Docker", 2), (6, "Boas práticas: idempotência e retries", 1),
+            (1, "DAGs, tasks e operators", 2), (6, "Boas práticas: idempotência e retries", 1),
         ]),
     },
     {
@@ -143,9 +128,7 @@ NODES = [
         "description": "Streaming de eventos.",
         "materials": [],
         "items": _items("kafka", [
-            (1, "Tópicos, partições e offsets", 1.5), (2, "Produtores e consumidores", 1.5),
-            (3, "Consumer groups", 1), (4, "Garantias de entrega", 1.5),
-            (5, "Kafka Connect", 1), (6, "Streaming vs batch", 1.5),
+            (6, "Streaming vs batch", 1.5),
         ]),
     },
     {
@@ -153,17 +136,7 @@ NODES = [
         "description": "Processamento distribuído.",
         "materials": [],
         "items": _items("spark", [
-            (1, "Arquitetura: driver e executors", 1.5), (2, "DataFrames e Spark SQL", 2),
-            (3, "Lazy evaluation e DAG", 1), (4, "Particionamento e shuffle", 2),
-            (5, "PySpark na prática", 2), (6, "Formatos: Parquet e Delta", 1.5),
-        ]),
-    },
-    {
-        "id": "redash", "section": "de", "title": "Redash",
-        "description": "Consultas e dashboards em cima dos dados.",
-        "materials": [],
-        "items": _items("redash", [
-            (1, "Data sources e queries", 1), (2, "Visualizações e dashboards", 1), (3, "Parâmetros e alertas", 1),
+            (1, "Arquitetura: driver e executors", 1.5), (6, "Formatos: Parquet e Delta", 1.5),
         ]),
     },
     {
@@ -171,9 +144,7 @@ NODES = [
         "description": "Semantic layer entre os dados e quem consome.",
         "materials": [],
         "items": _items("cube", [
-            (1, "O que é uma semantic layer", 1), (2, "Cubes, measures e dimensions", 1.5),
-            (3, "Joins e data modeling", 1.5), (4, "Pre-aggregations e cache", 1),
-            (5, "APIs: REST, SQL e GraphQL", 1),
+            (1, "O que é uma semantic layer", 1),
         ]),
     },
     # ---------------- AI ----------------

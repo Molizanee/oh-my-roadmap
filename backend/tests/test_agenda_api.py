@@ -7,6 +7,7 @@ trabalho) 6h = 8 itens; 15/12 (terça, trabalho sem faculdade) 3h = 4 itens; 11/
 """
 from datetime import datetime
 
+from app import seed
 from test_plan_api import client, set_now  # noqa: F401 (fixture)
 
 
@@ -21,7 +22,7 @@ def item_ids(day: dict) -> list[str]:
 def test_today_before_the_plan_is_outside(client):
     ag = client.get("/api/agenda").json()
     assert (ag["today"], ag["from"], ag["to"], ag["item_min"]) == ("2026-12-12", "2026-12-12", "2026-12-12", 45)
-    assert (ag["topics_total"], ag["topics_done"], ag["unscheduled_items"]) == (19, 0, 0)
+    assert (ag["topics_total"], ag["topics_done"], ag["unscheduled_items"]) == (len(seed.NODES), 0, 0)
     (day,) = ag["days"]
     assert (day["when"], day["in_plan"], day["kind"], day["goal_min"], day["items"]) == (
         "today", False, "outside", None, [])
