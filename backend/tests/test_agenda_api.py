@@ -30,7 +30,8 @@ def test_today_before_the_plan_is_outside_and_the_rest_does_not_fit(client):
     assert plan_of(day) == [("py-beginner-01", 0)]
     # O seed tem mais horas do que o plano: o que sobra vai para unscheduled e não há data de fim.
     assert ag["finish_date"] is None
-    assert ag["unscheduled_items"] > 0 and 0 < ag["unscheduled_min"] < ag["left_min"]
+    assert ag["unscheduled_items"] > 0
+    assert 0 < ag["unscheduled_min"] < ag["left_min"]
 
 
 def test_first_days_fill_the_goal_with_item_hours_and_split_items(client):
@@ -75,7 +76,7 @@ def test_partly_studied_item_enters_with_what_is_left(client, monkeypatch):
     assert (done["studied_min"], done["left_min"], done["continued"]) == (90, 90, False)
     assert (today["studied_min"], today["planned_min"]) == (90, 180)
     assert plan_of(tomorrow)[:2] == [("py-beginner-02", 30), ("py-beginner-03", 90)]
-    assert tomorrow["items"][1]["continued"] and tomorrow["items"][1]["finishes"]
+    assert (tomorrow["items"][1]["continued"], tomorrow["items"][1]["finishes"]) == (True, True)
 
 
 def test_day_closes_at_midnight_in_sao_paulo(client, monkeypatch):
@@ -102,7 +103,7 @@ def test_agenda_matches_the_projected_finish(client, monkeypatch):
     summary = client.get("/api/summary").json()
     ag = client.get("/api/agenda").json()
     assert round(ag["left_min"] / 60, 1) == summary["hours_left"]
-    assert ag["finish_date"] is None and summary["pace"] == "atrasado"
+    assert (ag["finish_date"], summary["pace"]) == (None, "atrasado")
     # Com um plano longo o bastante, o último minuto da agenda cai na data da previsão.
     assert client.put("/api/plan", json={"end_date": "2028-12-31"}).status_code == 200
     ag = client.get("/api/agenda").json()

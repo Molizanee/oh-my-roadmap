@@ -101,7 +101,8 @@ def test_what_was_studied_today_comes_off_todays_goal_and_stays_in_the_day():
     assert (today.minutes, today.studied_min, today.continued, today.finishes) == (55, 45, False, False)
     assert plan_of(ag, day(1)) == [("a-1", 60)]
     assert plan_of(ag, day(2)) == [("a-1", 5)]
-    assert ag.by_day[day(2)][0].finishes and ag.finish == day(2)
+    assert ag.by_day[day(2)][0].finishes
+    assert ag.finish == day(2)
 
 
 def test_goal_met_today_plans_nothing_more_today():
@@ -249,10 +250,12 @@ def test_agenda_and_projection_use_the_same_hours():
         plan = make_plan(MON, day(200), periods)
         ag = agenda.build(plan, nodes, MON, logged_by_day, studied_today)
         _, finish = engine.project(as_engine_nodes(nodes), plan, {MON.isoformat(): studied_today}, MON, logged)
-        assert ag.finish is not None and ag.finish.isoformat() == finish
+        assert ag.finish is not None
+        assert ag.finish.isoformat() == finish
         assert sum(ag.left.values()) == sum(engine.remaining_min(n["items"], logged) for n in as_engine_nodes(nodes))
         # Plano curto: a agenda para no fim, a previsão passa dele; o que sobra é o mesmo total.
         short = make_plan(MON, day(10), periods)
         ag = agenda.build(short, nodes, MON, logged_by_day, studied_today)
         scheduled = sum(s.minutes - s.studied_min for slots in ag.by_day.values() for s in slots)
-        assert ag.finish is None and scheduled + ag.unscheduled_min == sum(ag.left.values())
+        assert ag.finish is None
+        assert scheduled + ag.unscheduled_min == sum(ag.left.values())
