@@ -1,6 +1,8 @@
-# my own roadmap.sh
+# Oh My Roadmap
 
-Roadmap pessoal de estudos para virar AI Engineer, no estilo roadmap.sh, em linha horizontal.
+Roadmap pessoal de estudos para devs, numa linha do tempo horizontal de dias e semanas, no estilo
+do roadmap.sh. Roda no seu computador, sem conta e sem login: os dados ficam num arquivo SQLite local.
+O conteúdo de exemplo é o roadmap AI Engineer do autor.
 
 - Frontend: React + Vite (JS puro), visual baseado no `DESIGN.md` (ElevenLabs).
 - Backend: FastAPI + SQLite. Guarda status dos tópicos, sessões de estudo e metas diárias.
@@ -12,7 +14,11 @@ Roadmap pessoal de estudos para virar AI Engineer, no estilo roadmap.sh, em linh
 docker compose up -d --build
 ```
 
-App em `http://127.0.0.1:3333`. O banco fica no volume `roadmap-data` (`/data/roadmap.db`).
+App em `http://127.0.0.1:3333`.
+
+**Onde ficam os dados:** num volume do Docker, `my-own-roadmap-sh_roadmap-data`, no arquivo
+`/data/roadmap.db`. Reiniciar ou reconstruir o app não apaga nada. O nome do projeto do compose é
+fixo (`name: my-own-roadmap-sh`) para o volume continuar o mesmo mesmo se a pasta mudar de nome.
 
 Para acessar de outra máquina pela tailnet:
 
@@ -56,6 +62,14 @@ docker cp my-own-roadmap-sh:/tmp/roadmap-backup.db ./roadmap-$(date +%F).db
 docker exec my-own-roadmap-sh rm -f /tmp/roadmap-backup.db
 ```
 
+### Testes
+
+```bash
+cd backend && pip install -r requirements-dev.txt && python -m pytest -q
+```
+
+O CI (GitHub Actions) roda esses testes e o build do front em cada PR.
+
 ### Sem Docker
 
 ```bash
@@ -88,3 +102,7 @@ Ao reiniciar, o seed é sincronizado por id sem apagar o progresso dos itens que
 | GET | `/api/summary` | Números do topo (hoje, progresso, sequência, previsão) |
 | GET/POST/DELETE | `/api/sessions` | Sessões de estudo |
 | PUT | `/api/settings` | Metas x e y em minutos |
+
+## Licença
+
+[MIT](LICENSE).

@@ -1,3 +1,7 @@
+# Nome do projeto fixo: o volume real é `my-own-roadmap-sh_roadmap-data`. Sem isto, o Docker usa o
+# nome da pasta, e renomear a pasta para `oh-my-roadmap` subiria o app com um volume novo e vazio.
+name: my-own-roadmap-sh
+
 services:
   app:
     build: .

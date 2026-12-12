@@ -55,15 +55,31 @@ export default function App() {
     <>
       <header className="top-nav">
         <div className="container nav-inner">
-          <a className="wordmark" href="#top">my own roadmap.sh</a>
-          <nav className="nav-links">
-            <a href="#roadmap">Roadmap</a>
-            <a href="#calendario">Calendário</a>
-            <a href="#metas">Metas</a>
+          <a className="wordmark" href="#top">
+            Oh My <em>Roadmap</em>
+          </a>
+          <nav className="nav-links" aria-label="Principal">
+            <a href="#roadmap" aria-current="page">Roadmaps</a>
+            <a href="#calendario">Hoje</a>
+            <a href="#top">Progresso</a>
+            <a aria-disabled="true" title="Em breve">Explorar</a>
           </nav>
-          <button className="btn btn-primary" onClick={() => openSession()} disabled={!summary}>
-            Registrar estudo
-          </button>
+          <div className="nav-actions">
+            {/* Importar (MOL-81) e Novo roadmap (MOL-78) ainda não têm fluxo: ficam visíveis, sem ação. */}
+            <button className="btn btn-outline" type="button" aria-disabled="true" title="Em breve">
+              Importar do roadmap.sh
+            </button>
+            <button className="btn btn-primary" type="button" aria-disabled="true" title="Em breve">
+              Novo roadmap
+            </button>
+            <a className="btn-icon" href="#metas" aria-label="Configurações" title="Configurações">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="3" />
+                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+              </svg>
+            </a>
+          </div>
         </div>
       </header>
 
