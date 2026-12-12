@@ -1,0 +1,218 @@
+"""MOL-77: rotas do plano sobre um banco migrado da 0001 (E9, E10, M8, M9, M10 e rotas novas).
+
+Banco de partida: o mesmo do test_migration_0002 (períodos sintéticos, sessões em 11 e 12/12,
+um item feito em 12/12). Relógio fixo, trocado por teste quando precisa.
+"""
+from datetime import date, datetime
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app import main
+from app.db import connect_direct
+from conftest import drop_all_tables
+from test_migration_0002 import legacy_db
+
+BEFORE_START = datetime.fromisoformat("2026-12-12T15:00:00+00:00")  # 12/12, 12h em São Paulo
+SATURDAY = datetime.fromisoformat("2026-12-19T15:00:00+00:00")  # sábado, férias da faculdade, sem período
+WORK_ONLY = "ai-engineer-work-only"
+
+
+@pytest.fixture
+def client(monkeypatch):
+    legacy_db()
+    with connect_direct() as conn:
+        before = {
+            "total_studied_min": conn.execute("SELECT sum(minutes) AS m FROM sessions").fetchone()["m"],
+            "items_done": conn.execute("SELECT count(*) AS n FROM progress WHERE status = 'done'").fetchone()["n"],
+        }
+    monkeypatch.setattr(main, "clock", lambda: BEFORE_START)
+    with TestClient(main.app) as c:
+        c.before = before
+        yield c
+    drop_all_tables()
+
+
+def set_now(monkeypatch, when: datetime):
+    monkeypatch.setattr(main, "clock", lambda: when)
+
+
+def test_get_plan(client):
+    plan = client.get("/api/plan").json()
+    assert (plan["start_date"], plan["end_date"], plan["today"]) == ("2026-12-13", "2027-02-28", "2026-12-12")
+    assert plan["timezone"] == "America/Sao_Paulo"
+    assert plan["goal_options"] == [60, 120, 180, 240, 360, 480]
+    types = {t["id"]: t for t in plan["day_types"]}
+    assert types[WORK_ONLY]["goals"] == {"weekday": 180, "saturday": 360, "sunday": 180}
+    assert types[WORK_ONLY]["goal_history"] == [
+        {"valid_from": "2026-12-13", "weekday": 180, "saturday": 360, "sunday": 180}]
+    assert types["ai-engineer-work-college"]["goal_min"] == 60  # E15 pela API
+    assert (types["ai-engineer-off"]["goal_min"], types["ai-engineer-off"]["goals"]) == (None, None)
+    assert len(plan["periods"]) == 5
+    totals = plan["totals"]
+    assert (totals["days"], totals["off_days"], totals["study_days"]) == (78, 10, 68)
+    assert totals["total_min"] == sum(r["minutes"] for r in totals["by_day_type"])
+    assert plan["pace"] in {"no_ritmo", "atrasado", "sem_previsao"}
+
+
+def test_m8_m9_summary_keeps_totals_and_days_before_start_are_outside(client, monkeypatch):
+    summary = client.get("/api/summary").json()
+    assert summary["total_studied_min"] == client.before["total_studied_min"] == 210
+    assert summary["items_done"] == client.before["items_done"] == 1
+    assert (summary["today_kind"], summary["today_goal_min"]) == ("outside", 0)
+    assert summary["plan_start"] == "2026-12-13"
+    assert "settings" not in summary
+
+    days = client.get("/api/days", params={"from": "2026-12-11", "to": "2026-12-13"}).json()
+    assert [(d["date"], d["in_plan"], d["goal_min"], d["studied_min"]) for d in days] == [
+        ("2026-12-11", False, None, 120),
+        ("2026-12-12", False, None, 90),
+        ("2026-12-13", True, 180, 0),  # domingo, Trabalho sem faculdade
+    ]
+
+    set_now(monkeypatch, SATURDAY)
+    summary = client.get("/api/summary").json()
+    assert (summary["today_kind"], summary["today_goal_min"]) == ("work_only", 360)
+
+
+def test_m10_item_done_before_start_is_not_planned_again(client):
+    nodes = client.get("/api/roadmap").json()["nodes"]
+    items = [it for n in nodes for it in n["items"]]
+    done = [it for it in items if it["status"] == "done"]
+    assert len(done) == 1
+    expected = sum(it["hours"] for it in items if it["status"] == "pending") + sum(
+        it["hours"] / 2 for it in items if it["status"] == "in_progress")
+    assert client.get("/api/summary").json()["hours_left"] == round(expected, 1)
+    # Nenhum tópico cai antes do início do plano.
+    assert all(n["projected_end"] is None or n["projected_end"] >= "2026-12-13" for n in nodes)
+
+
+def test_e9_off_has_no_goal(client):
+    r = client.put("/api/day-types/ai-engineer-off/goal", json={"weekday": 60, "saturday": 60, "sunday": 60})
+    assert r.status_code == 422
+
+
+@pytest.mark.parametrize("bad", [90, 300, 600, 0])
+def test_e10_goal_must_be_one_of_the_options(client, bad):
+    for cls in ("weekday", "saturday", "sunday"):
+        body = {"weekday": 60, "saturday": 60, "sunday": 60, cls: bad}
+        assert client.put(f"/api/day-types/{WORK_ONLY}/goal", json=body).status_code == 422
+
+
+def test_e10_goal_needs_all_three_classes(client):
+    r = client.put(f"/api/day-types/{WORK_ONLY}/goal", json={"weekday": 60, "saturday": 60})
+    assert r.status_code == 422
+
+
+def test_goal_of_unknown_day_type_is_404(client):
+    r = client.put("/api/day-types/nao-existe/goal", json={"weekday": 60, "saturday": 60, "sunday": 60})
+    assert r.status_code == 404
+
+
+def test_goal_change_keeps_past_days(client, monkeypatch):
+    # Antes do início: a troca vale desde o início (sobrescreve as metas iniciais).
+    r = client.put(f"/api/day-types/{WORK_ONLY}/goal", json={"weekday": 240, "saturday": 480, "sunday": 240})
+    assert r.status_code == 200
+    assert r.json()["goal_history"] == [
+        {"valid_from": "2026-12-13", "weekday": 240, "saturday": 480, "sunday": 240}]
+
+    # Depois do início: vale a partir de hoje; ontem continua com a meta antiga.
+    set_now(monkeypatch, SATURDAY)
+    client.put(f"/api/day-types/{WORK_ONLY}/goal", json={"weekday": 120, "saturday": 120, "sunday": 120})
+    r = client.put(f"/api/day-types/{WORK_ONLY}/goal", json={"weekday": 180, "saturday": 180, "sunday": 180})
+    body = r.json()
+    assert [h["valid_from"] for h in body["goal_history"]] == ["2026-12-13", "2026-12-19"]  # upsert no mesmo dia
+    assert body["goals"] == {"weekday": 180, "saturday": 180, "sunday": 180}
+    days = client.get("/api/days", params={"from": "2026-12-18", "to": "2026-12-19"}).json()
+    assert [d["goal_min"] for d in days] == [240, 180]
+
+
+def test_periods_crud(client):
+    body = {"day_type_id": "ai-engineer-off", "start_date": "2027-02-20", "end_date": "2027-02-21", "label": " Folga "}
+    r = client.post("/api/periods", json=body)
+    assert r.status_code == 201
+    created = r.json()
+    assert created["label"] == "Folga"
+    assert created["id"].startswith("p-")
+    days = client.get("/api/days", params={"from": "2027-02-20", "to": "2027-02-21"}).json()
+    assert [(d["kind"], d["goal_min"], d["label"]) for d in days] == [("off", None, "Folga")] * 2
+
+    pid = created["id"]
+    r = client.put(f"/api/periods/{pid}", json={**body, "day_type_id": "ai-engineer-work-vacation"})
+    assert r.status_code == 200
+    assert r.json()["day_type_id"] == "ai-engineer-work-vacation"
+    assert pid in {p["id"] for p in client.get("/api/periods").json()}
+
+    assert client.delete(f"/api/periods/{pid}").status_code == 204
+    assert client.delete(f"/api/periods/{pid}").status_code == 404
+    assert client.put(f"/api/periods/{pid}", json=body).status_code == 404
+    assert len(client.get("/api/periods").json()) == 5
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"end_date": "2027-02-19"}, {"day_type_id": "nao-existe"}, {"start_date": "2027-13-01"}],
+)
+def test_period_validation(client, change):
+    body = {"day_type_id": "ai-engineer-off", "start_date": "2027-02-20", "end_date": "2027-02-21", **change}
+    assert client.post("/api/periods", json=body).status_code == 422
+
+
+def test_days_range_and_limit(client):
+    days = client.get("/api/days").json()
+    assert len(days) == 78
+    assert (days[0]["date"], days[-1]["date"]) == ("2026-12-13", "2027-02-28")
+    assert days[0]["weekday"] == 7
+    ok = client.get("/api/days", params={"from": "2027-01-01", "to": "2028-02-04"})  # 400 dias
+    assert ok.status_code == 200
+    assert len(ok.json()) == 400
+    assert client.get("/api/days", params={"from": "2027-01-01", "to": "2028-02-05"}).status_code == 422
+    assert client.get("/api/days", params={"from": "2027-01-02", "to": "2027-01-01"}).status_code == 422
+
+
+def test_calendar_covers_today_and_marks_outside_days(client):
+    cal = client.get("/api/calendar").json()
+    assert (cal["start"], cal["end"], cal["today"]) == ("2026-12-13", "2027-02-28", "2026-12-12")
+    first = cal["days"][0]
+    assert (first["day"], first["kind"], first["goal_min"], first["studied_min"]) == ("2026-12-12", "outside", 0, 90)
+    assert cal["days"][-1]["day"] == "2027-02-28"
+    assert {d["kind"] for d in cal["days"]} >= {"outside", "work_only", "off", "work_vacation", "work_college"}
+
+
+def test_sessions_default_to_today_and_refuse_future_days(client):
+    r = client.post("/api/sessions", json={"minutes": 15})
+    assert r.status_code == 201
+    assert r.json()["day"] == "2026-12-12"
+    assert client.post("/api/sessions", json={"day": "2026-12-13", "minutes": 15}).status_code == 422
+    assert client.post("/api/sessions", json={"day": "2026-12-01", "minutes": 15}).status_code == 201
+
+
+def test_sessions_with_item_fill_the_topic(client):
+    node = client.get("/api/roadmap").json()["nodes"][0]
+    item = node["items"][0]["id"]
+    r = client.post("/api/sessions", json={"minutes": 25, "item_id": item})
+    assert r.status_code == 201
+    assert (r.json()["item_id"], r.json()["node_id"]) == (item, node["id"])
+    assert client.post("/api/sessions", json={"minutes": 25, "item_id": "nao-existe"}).status_code == 404
+
+
+def test_put_plan(client):
+    assert client.put("/api/plan", json={"end_date": "2026-12-01"}).status_code == 422
+    assert client.put("/api/plan", json={"timezone": "Marte/Base"}).status_code == 422
+    r = client.put("/api/plan", json={"end_date": "2027-03-07", "timezone": "UTC"})
+    assert r.status_code == 200
+    assert (r.json()["end_date"], r.json()["timezone"], r.json()["totals"]["days"]) == ("2027-03-07", "UTC", 85)
+    with connect_direct() as conn:
+        assert conn.execute("SELECT count(*) AS n FROM sessions").fetchone()["n"] == 2
+
+
+def test_old_settings_route_is_gone(client):
+    assert client.put("/api/settings", json={"goal_study_min": 1, "goal_work_min": 1}).status_code in {404, 405}
+
+
+def test_today_uses_roadmap_timezone_for_sessions(client, monkeypatch):
+    # 02:30 UTC de 13/12 ainda é 12/12 em São Paulo: 13/12 é amanhã e a sessão é recusada.
+    set_now(monkeypatch, datetime.fromisoformat("2026-12-13T02:30:00+00:00"))
+    assert client.get("/api/plan").json()["today"] == "2026-12-12"
+    assert client.post("/api/sessions", json={"day": "2026-12-13", "minutes": 5}).status_code == 422
+    assert date.fromisoformat(client.post("/api/sessions", json={"minutes": 5}).json()["day"]) == date(2026, 12, 12)

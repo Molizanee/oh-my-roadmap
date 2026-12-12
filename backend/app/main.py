@@ -1,12 +1,13 @@
 import os
+import secrets
 from collections.abc import Callable
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Literal
-from zoneinfo import ZoneInfo
+from typing import Annotated, Literal
+from zoneinfo import ZoneInfo, available_timezones
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -16,6 +17,8 @@ from .db import close_pool, get_conn, init_db, open_pool
 STATIC_DIR = Path(os.environ.get("STATIC_DIR", Path(__file__).resolve().parent.parent / "static"))
 
 Status = Literal["pending", "in_progress", "done", "skipped"]
+GoalMin = Literal[60, 120, 180, 240, 360, 480]  # as 6 opções (engine.GOAL_OPTIONS)
+MAX_DAYS = 400  # limite do /api/days por chamada
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
@@ -127,6 +130,43 @@ def streak_days(plan: engine.Plan, studied: dict[str, int], t: date) -> int:
     return streak
 
 
+def day_type_out(plan: engine.Plan, t: dict, d: date) -> dict:
+    """Tipo de dia no formato do /api/plan: metas que valem em `d` e o histórico de metas."""
+    off = t["kind"] == "off"
+    history = sorted({vf for (tid, _), rows in plan.goals.items() if tid == t["id"] for vf, _ in rows})
+    return {
+        "id": t["id"],
+        "kind": t["kind"],
+        "name": t["name"],
+        "topics_per_day": t.get("topics_per_day"),
+        "goal_min": None if off else engine.goal_on(plan, t["id"], d),
+        "goals": None if off else {c: engine.goal_on(plan, t["id"], d, c) for c in engine.DAY_CLASSES},
+        "goal_history": [
+            {"valid_from": vf.isoformat(), **{c: engine.goal_on(plan, t["id"], vf, c) for c in engine.DAY_CLASSES}}
+            for vf in history
+        ],
+    }
+
+
+def period_out(p: dict) -> dict:
+    return {
+        "id": p["id"],
+        "day_type_id": p["day_type_id"],
+        "start_date": p["start_date"].isoformat(),
+        "end_date": p["end_date"].isoformat(),
+        "label": p["label"],
+    }
+
+
+def check_day_type(conn, roadmap: dict, day_type_id: str) -> dict:
+    row = conn.execute(
+        "SELECT * FROM day_types WHERE id = %s AND roadmap_id = %s", (day_type_id, roadmap["id"])
+    ).fetchone()
+    if row is None:
+        raise HTTPException(422, "Tipo de dia não existe neste plano")
+    return row
+
+
 # ---------------------------------------------------------------- schemas
 
 class StatusIn(BaseModel):
@@ -134,10 +174,30 @@ class StatusIn(BaseModel):
 
 
 class SessionIn(BaseModel):
-    day: date
+    day: date | None = None  # padrão: hoje no fuso do roadmap
     minutes: int = Field(gt=0, le=24 * 60)
     node_id: str | None = None
+    item_id: str | None = None
     note: str = Field(default="", max_length=500)
+
+
+class PlanIn(BaseModel):
+    start_date: date | None = None
+    end_date: date | None = None
+    timezone: str | None = Field(default=None, max_length=64)
+
+
+class GoalsIn(BaseModel):
+    weekday: GoalMin
+    saturday: GoalMin
+    sunday: GoalMin
+
+
+class PeriodIn(BaseModel):
+    day_type_id: str = Field(max_length=100)
+    start_date: date
+    end_date: date
+    label: str = Field(default="", max_length=200)
 
 
 # ---------------------------------------------------------------- routes
@@ -234,6 +294,146 @@ def get_summary():
     }
 
 
+@app.get("/api/plan")
+def get_plan():
+    with get_conn() as conn:
+        roadmap = load_roadmap(conn)
+        plan = load_plan(conn, roadmap)
+        nodes = roadmap_rows(conn)
+        studied = studied_by_day(conn)
+    t = today(roadmap["timezone"])
+    _, finish = engine.project(nodes, plan, studied, t)
+    return {
+        "id": roadmap["id"],
+        "title": roadmap["title"],
+        "objective": roadmap["objective"],
+        "start_date": plan.start.isoformat(),
+        "end_date": plan.end.isoformat(),
+        "timezone": roadmap["timezone"],
+        "today": t.isoformat(),
+        "goal_options": list(engine.GOAL_OPTIONS),
+        "default_day_type_id": plan.default_day_type_id,
+        "day_types": [day_type_out(plan, dt, t) for dt in plan.day_types.values()],
+        "periods": [period_out(p) for p in plan.periods],
+        "totals": engine.totals(plan),
+        "projected_finish": finish,
+        "pace": engine.pace(finish, plan.end),
+    }
+
+
+@app.put("/api/plan")
+def put_plan(body: PlanIn):
+    with get_conn() as conn:
+        roadmap = load_roadmap(conn)
+        start = body.start_date or roadmap["start_date"]
+        end = body.end_date or roadmap["end_date"]
+        tz = body.timezone or roadmap["timezone"]
+        if end < start:
+            raise HTTPException(422, "O fim do plano não pode ser antes do início")
+        if tz not in available_timezones():
+            raise HTTPException(422, "Fuso horário desconhecido")
+        conn.execute(
+            "UPDATE roadmaps SET start_date = %s, end_date = %s, timezone = %s WHERE id = %s",
+            (start, end, tz, roadmap["id"]),
+        )
+    return get_plan()
+
+
+@app.put("/api/day-types/{day_type_id}/goal")
+def put_goal(day_type_id: str, body: GoalsIn):
+    """Grava as 3 metas do tipo a partir de hoje (ou do início do plano, se ele ainda não
+    começou). Os dias anteriores continuam com a meta antiga. Duas trocas no mesmo dia: vale a
+    última (upsert)."""
+    with get_conn() as conn:
+        roadmap = load_roadmap(conn)
+        t = conn.execute(
+            "SELECT * FROM day_types WHERE id = %s AND roadmap_id = %s", (day_type_id, roadmap["id"])
+        ).fetchone()
+        if t is None:
+            raise HTTPException(404, "Tipo de dia não encontrado")
+        if t["kind"] == "off":
+            raise HTTPException(422, "Off não tem meta")
+        valid_from = max(today(roadmap["timezone"]), roadmap["start_date"])
+        for cls, minutes in body.model_dump().items():
+            conn.execute(
+                """INSERT INTO day_type_goals (day_type_id, day_class, valid_from, minutes)
+                   VALUES (%s, %s, %s, %s)
+                   ON CONFLICT (day_type_id, day_class, valid_from) DO UPDATE SET minutes = excluded.minutes""",
+                (day_type_id, cls, valid_from, minutes),
+            )
+        plan = load_plan(conn, roadmap)
+    return day_type_out(plan, plan.day_types[day_type_id], today(roadmap["timezone"]))
+
+
+@app.get("/api/periods")
+def list_periods():
+    with get_conn() as conn:
+        plan = load_plan(conn, load_roadmap(conn))
+    return [period_out(p) for p in plan.periods]
+
+
+def _check_period(conn, roadmap: dict, body: PeriodIn) -> None:
+    if body.end_date < body.start_date:
+        raise HTTPException(422, "O fim do período não pode ser antes do início")
+    check_day_type(conn, roadmap, body.day_type_id)
+
+
+@app.post("/api/periods", status_code=201)
+def add_period(body: PeriodIn):
+    with get_conn() as conn:
+        roadmap = load_roadmap(conn)
+        _check_period(conn, roadmap, body)
+        row = conn.execute(
+            """INSERT INTO plan_periods (id, roadmap_id, day_type_id, start_date, end_date, label)
+               VALUES (%s, %s, %s, %s, %s, %s) RETURNING *""",
+            (f"p-{secrets.token_hex(6)}", roadmap["id"], body.day_type_id, body.start_date, body.end_date,
+             body.label.strip()),
+        ).fetchone()
+    return period_out(row)
+
+
+@app.put("/api/periods/{period_id}")
+def update_period(period_id: str, body: PeriodIn):
+    with get_conn() as conn:
+        roadmap = load_roadmap(conn)
+        _check_period(conn, roadmap, body)
+        row = conn.execute(
+            """UPDATE plan_periods SET day_type_id = %s, start_date = %s, end_date = %s, label = %s
+               WHERE id = %s AND roadmap_id = %s RETURNING *""",
+            (body.day_type_id, body.start_date, body.end_date, body.label.strip(), period_id, roadmap["id"]),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(404, "Período não encontrado")
+    return period_out(row)
+
+
+@app.delete("/api/periods/{period_id}", status_code=204)
+def delete_period(period_id: str):
+    with get_conn() as conn:
+        roadmap = load_roadmap(conn)
+        deleted = conn.execute(
+            "DELETE FROM plan_periods WHERE id = %s AND roadmap_id = %s RETURNING id", (period_id, roadmap["id"])
+        ).fetchone()
+        if deleted is None:
+            raise HTTPException(404, "Período não encontrado")
+
+
+@app.get("/api/days")
+def get_days(
+    start: Annotated[date | None, Query(alias="from")] = None,
+    end: Annotated[date | None, Query(alias="to")] = None,
+):
+    with get_conn() as conn:
+        plan = load_plan(conn, load_roadmap(conn))
+        studied = studied_by_day(conn)
+    start, end = start or plan.start, end or plan.end
+    if end < start:
+        raise HTTPException(422, "'to' não pode ser antes de 'from'")
+    if (end - start).days + 1 > MAX_DAYS:
+        raise HTTPException(422, f"No máximo {MAX_DAYS} dias por chamada")
+    return [{**info, "studied_min": studied.get(info["date"], 0)} for info in engine.days(plan, start, end)]
+
+
 @app.get("/api/sessions")
 def list_sessions(day: date | None = None):
     with get_conn() as conn:
@@ -247,11 +447,21 @@ def list_sessions(day: date | None = None):
 @app.post("/api/sessions", status_code=201)
 def add_session(body: SessionIn):
     with get_conn() as conn:
-        if body.node_id and not conn.execute("SELECT 1 FROM nodes WHERE id = %s", (body.node_id,)).fetchone():
+        t = today(load_roadmap(conn)["timezone"])
+        day = body.day or t
+        if day > t:
+            raise HTTPException(422, "A sessão não pode ser num dia depois de hoje")
+        node_id = body.node_id
+        if body.item_id:
+            item = conn.execute("SELECT node_id FROM items WHERE id = %s", (body.item_id,)).fetchone()
+            if item is None:
+                raise HTTPException(404, "Item não encontrado")
+            node_id = node_id or item["node_id"]
+        if node_id and not conn.execute("SELECT 1 FROM nodes WHERE id = %s", (node_id,)).fetchone():
             raise HTTPException(404, "Tópico não encontrado")
         return conn.execute(
-            "INSERT INTO sessions (day, minutes, node_id, note) VALUES (%s,%s,%s,%s) RETURNING *",
-            (body.day, body.minutes, body.node_id, body.note.strip()),
+            "INSERT INTO sessions (day, minutes, node_id, item_id, note) VALUES (%s,%s,%s,%s,%s) RETURNING *",
+            (day, body.minutes, node_id, body.item_id, body.note.strip()),
         ).fetchone()
 
 

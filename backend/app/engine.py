@@ -47,9 +47,10 @@ def day_class(d: date) -> str:
     return "weekday"
 
 
-def goal_on(plan: Plan, day_type_id: str, d: date) -> int | None:
-    """Meta do tipo na data (sem olhar se é Off nem se está no plano)."""
-    rows = plan.goals.get((day_type_id, day_class(d)))
+def goal_on(plan: Plan, day_type_id: str, d: date, cls: str | None = None) -> int | None:
+    """Meta do tipo na data (sem olhar se é Off nem se está no plano). `cls` troca a classe do
+    dia (ex.: a meta de sábado que vale numa segunda), para mostrar as 3 metas de uma data."""
+    rows = plan.goals.get((day_type_id, cls or day_class(d)))
     if not rows:
         return None
     chosen = rows[0][1]
