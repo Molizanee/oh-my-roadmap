@@ -11,7 +11,6 @@ FROM python:3.13-slim
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     APP_TZ=America/Sao_Paulo \
-    DB_PATH=/data/roadmap.db \
     STATIC_DIR=/app/static
 WORKDIR /app
 COPY backend/requirements.txt .

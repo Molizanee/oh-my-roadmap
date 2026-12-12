@@ -1,71 +1,117 @@
-import json
+"""Camada de banco: Postgres via psycopg 3 + pool (MOL-82).
+
+- A URL vem só da variável de ambiente DATABASE_URL (local, Supabase ou Neon). Nunca é
+  impressa nem logada.
+- `prepare_threshold=None` sempre: funciona igual em Postgres local, no pooler do Supabase
+  (5432 e 6543) e no Neon pooled.
+- Banco fora da máquina/compose exige sslmode=require (ou verify-ca/verify-full).
+"""
+import ipaddress
 import os
-import sqlite3
 from contextlib import contextmanager
 
+import psycopg
+from psycopg.conninfo import conninfo_to_dict
+from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
+from psycopg_pool import ConnectionPool
+
 from . import seed
+from .migrate import migrate
 
-DB_PATH = os.environ.get("DB_PATH", "roadmap.db")
+SECURE_SSLMODES = {"require", "verify-ca", "verify-full"}
+CONN_KWARGS = {"prepare_threshold": None, "row_factory": dict_row}
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS sections (
-    id TEXT PRIMARY KEY, title TEXT NOT NULL, subtitle TEXT NOT NULL, position INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS nodes (
-    id TEXT PRIMARY KEY, section_id TEXT NOT NULL, title TEXT NOT NULL,
-    description TEXT NOT NULL, materials TEXT NOT NULL, position INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS items (
-    id TEXT PRIMARY KEY, node_id TEXT NOT NULL, title TEXT NOT NULL,
-    hours REAL NOT NULL, position INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS progress (
-    item_id TEXT PRIMARY KEY,
-    status TEXT NOT NULL CHECK (status IN ('pending','in_progress','done','skipped')),
-    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
-    completed_at TEXT
-);
-CREATE TABLE IF NOT EXISTS sessions (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    day TEXT NOT NULL, minutes INTEGER NOT NULL CHECK (minutes > 0),
-    node_id TEXT, note TEXT NOT NULL DEFAULT '',
-    created_at TEXT NOT NULL DEFAULT (datetime('now'))
-);
-CREATE INDEX IF NOT EXISTS sessions_day ON sessions(day);
-CREATE TABLE IF NOT EXISTS periods (
-    id TEXT PRIMARY KEY, start TEXT NOT NULL, end TEXT NOT NULL, kind TEXT NOT NULL, label TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-"""
+_pool: ConnectionPool | None = None
 
 
-def connect() -> sqlite3.Connection:
-    conn = sqlite3.connect(DB_PATH)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON")
-    conn.execute("PRAGMA journal_mode = WAL")
-    return conn
+def database_url() -> str:
+    url = os.environ.get("DATABASE_URL", "").strip()
+    if not url:
+        raise RuntimeError(
+            "DATABASE_URL não definida. O app só usa Postgres: veja o README (local, Supabase ou Neon)."
+        )
+    check_database_url(url)
+    return url
+
+
+def check_database_url(url: str) -> None:
+    """Valida a URL sem nunca incluir o valor dela na mensagem de erro."""
+    try:
+        params = conninfo_to_dict(url)
+    except psycopg.ProgrammingError:
+        raise RuntimeError("DATABASE_URL inválida (formato não reconhecido).") from None
+    sslmode = params.get("sslmode")
+    if not sslmode:
+        raise RuntimeError("DATABASE_URL precisa dizer o sslmode (ex.: sslmode=require; disable só em banco local).")
+    hosts = [h for h in str(params.get("host", "")).split(",") if h] or ["localhost"]
+    if any(not _is_local_host(h) for h in hosts) and sslmode not in SECURE_SSLMODES:
+        raise RuntimeError("Banco fora desta máquina exige sslmode=require, verify-ca ou verify-full.")
+
+
+def _is_local_host(host: str) -> bool:
+    """Local = socket Unix, IP de loopback/rede privada, ou nome sem ponto (serviço do compose,
+    container, localhost). Qualquer nome com domínio (Supabase, Neon, etc.) é remoto."""
+    if host.startswith("/"):
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return "." not in host
+    return ip.is_loopback or ip.is_private
+
+
+def open_pool() -> ConnectionPool:
+    global _pool
+    if _pool is None:
+        _pool = ConnectionPool(
+            database_url(),
+            open=False,
+            min_size=1,
+            max_size=5,
+            check=ConnectionPool.check_connection,
+            max_idle=300,
+            max_lifetime=1800,
+            reconnect_timeout=60,
+            kwargs=CONN_KWARGS,
+        )
+        _pool.open(wait=True, timeout=30)
+    return _pool
+
+
+def close_pool() -> None:
+    global _pool
+    if _pool is not None:
+        _pool.close()
+        _pool = None
 
 
 @contextmanager
 def get_conn():
-    conn = connect()
-    try:
+    """Uma transação por bloco: commit no fim, rollback se der erro."""
+    with open_pool().connection() as conn:
         yield conn
-        conn.commit()
-    finally:
-        conn.close()
+
+
+def connect_direct() -> psycopg.Connection:
+    """Conexão avulsa, fora do pool (scripts de linha de comando)."""
+    return psycopg.connect(database_url(), **CONN_KWARGS)
 
 
 def init_db() -> None:
-    """Cria o schema e sincroniza o conteúdo do seed sem perder progresso."""
-    with get_conn() as conn:
-        conn.executescript(SCHEMA)
+    """Aplica as migrações e sincroniza o conteúdo do seed sem perder progresso.
 
+    Comportamento 1:1 com a versão SQLite. A MOL-77 troca isso pelo modelo novo
+    (sem apagar seções e períodos a cada start).
+    """
+    with get_conn() as conn:
+        migrate(conn)
+
+    with get_conn() as conn:
         conn.execute("DELETE FROM sections")
         for pos, s in enumerate(seed.SECTIONS):
             conn.execute(
-                "INSERT INTO sections (id, title, subtitle, position) VALUES (?,?,?,?)",
+                "INSERT INTO sections (id, title, subtitle, position) VALUES (%s,%s,%s,%s)",
                 (s["id"], s["title"], s["subtitle"], pos),
             )
 
@@ -74,30 +120,32 @@ def init_db() -> None:
             node_ids.append(n["id"])
             conn.execute(
                 """INSERT INTO nodes (id, section_id, title, description, materials, position)
-                   VALUES (?,?,?,?,?,?)
-                   ON CONFLICT(id) DO UPDATE SET section_id=excluded.section_id, title=excluded.title,
+                   VALUES (%s,%s,%s,%s,%s,%s)
+                   ON CONFLICT (id) DO UPDATE SET section_id=excluded.section_id, title=excluded.title,
                    description=excluded.description, materials=excluded.materials, position=excluded.position""",
-                (n["id"], n["section"], n["title"], n["description"], json.dumps(n["materials"], ensure_ascii=False), npos),
+                (n["id"], n["section"], n["title"], n["description"], Jsonb(n["materials"]), npos),
             )
             for ipos, it in enumerate(n["items"]):
                 item_ids.append(it["id"])
                 conn.execute(
-                    """INSERT INTO items (id, node_id, title, hours, position) VALUES (?,?,?,?,?)
-                       ON CONFLICT(id) DO UPDATE SET node_id=excluded.node_id, title=excluded.title,
+                    """INSERT INTO items (id, node_id, title, hours, position) VALUES (%s,%s,%s,%s,%s)
+                       ON CONFLICT (id) DO UPDATE SET node_id=excluded.node_id, title=excluded.title,
                        hours=excluded.hours, position=excluded.position""",
                     (it["id"], n["id"], it["title"], it["hours"], ipos),
                 )
 
         # Remove do mapa o que saiu do seed (o progresso antigo fica guardado em `progress`).
-        conn.execute(f"DELETE FROM items WHERE id NOT IN ({','.join('?' * len(item_ids))})", item_ids)
-        conn.execute(f"DELETE FROM nodes WHERE id NOT IN ({','.join('?' * len(node_ids))})", node_ids)
+        conn.execute("DELETE FROM items WHERE id <> ALL(%s)", (item_ids,))
+        conn.execute("DELETE FROM nodes WHERE id <> ALL(%s)", (node_ids,))
 
         conn.execute("DELETE FROM periods")
         for p in seed.PERIODS:
             conn.execute(
-                "INSERT INTO periods (id, start, end, kind, label) VALUES (?,?,?,?,?)",
+                'INSERT INTO periods (id, start, "end", kind, label) VALUES (%s,%s,%s,%s,%s)',
                 (p["id"], p["start"], p["end"], p["kind"], p["label"]),
             )
 
         for k, v in seed.DEFAULT_SETTINGS.items():
-            conn.execute("INSERT OR IGNORE INTO settings (key, value) VALUES (?,?)", (k, v))
+            conn.execute(
+                "INSERT INTO settings (key, value) VALUES (%s,%s) ON CONFLICT (key) DO NOTHING", (k, v)
+            )

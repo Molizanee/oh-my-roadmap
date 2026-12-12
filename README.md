@@ -1,17 +1,20 @@
 # Oh My Roadmap
 
 Roadmap pessoal de estudos para devs, numa linha do tempo horizontal de dias e semanas, no estilo
-do roadmap.sh. Roda no seu computador, sem conta e sem login: os dados ficam num arquivo SQLite local.
+do roadmap.sh. O app roda no seu computador, sem conta e sem login. Os dados ficam num Postgres:
+local (padrão, sobe junto com o app) ou na nuvem (Supabase ou Neon), à sua escolha.
 O conteúdo de exemplo é o roadmap AI Engineer do autor.
 
 - Frontend: React + Vite (JS puro), visual baseado no `DESIGN.md` (ElevenLabs).
-- Backend: FastAPI + SQLite. Guarda status dos tópicos, sessões de estudo e metas diárias.
+- Backend: FastAPI + Postgres (psycopg 3 com pool). Guarda status dos tópicos, sessões de estudo e metas diárias.
 - Monolito: o FastAPI serve a API em `/api` e o build do React em `/`. Uma imagem, um serviço.
 
 ## Rodar
 
-O banco é Postgres (migração do SQLite em andamento, MOL-82). O app lê a conexão da variável
-`DATABASE_URL`. Três jeitos de rodar, todos com o mesmo `docker-compose.yml`:
+O banco é Postgres. O app lê a conexão só da variável `DATABASE_URL` e não sobe sem ela.
+A URL precisa dizer o `sslmode`: `disable` só vale para banco local (serviço do compose,
+`localhost` ou IP privado); banco na nuvem exige `require`, `verify-ca` ou `verify-full`.
+Três jeitos de rodar, todos com o mesmo `docker-compose.yml`:
 
 | Jeito | Precisa de internet | Postgres local sobe | O que definir |
 |---|---|---|---|
@@ -105,8 +108,13 @@ mkdir -p .dev-seed && cp /caminho/do/backup/roadmap-AAAA-MM-DD.db .dev-seed/road
 docker compose -f docker-compose.dev.yml up -d --build
 ```
 
-App de teste em `http://127.0.0.1:3334`. Sem `.dev-seed/roadmap.db`, o app cria um banco novo
-a partir do seed. A cópia só é usada quando o volume de teste está vazio.
+App de teste em `http://127.0.0.1:3334`, já em Postgres. No start o app aplica as migrações e o
+seed. Para trazer o progresso de uma cópia de backup do SQLite (`.dev-seed/roadmap.db`, que o
+serviço `seed` coloca em `/data/roadmap.db` do volume de teste):
+
+```bash
+docker compose -f docker-compose.dev.yml exec app python -m app.migrate_sqlite /data/roadmap.db
+```
 
 ```bash
 docker compose -f docker-compose.dev.yml logs -f app   # logs
@@ -116,9 +124,31 @@ docker compose -f docker-compose.dev.yml down -v       # derrubar e apagar o ban
 
 `.dev-seed/` e qualquer `.db` ficam fora do git e da imagem.
 
-### Backup do banco real
+### Migrar do SQLite (app antigo) para o Postgres
 
-O banco usa WAL. Faça o backup pela API do SQLite, nunca copiando só o `.db`:
+`python -m app.migrate_sqlite <arquivo.db>` copia um backup do SQLite para o Postgres de
+`DATABASE_URL`:
+
+- abre o arquivo só para leitura (use sempre uma cópia do backup, nunca o volume do app real);
+- aplica as migrações antes, então funciona com um banco vazio;
+- faz tudo numa transação e confere a contagem de cada tabela; se algo não bater, nada é gravado;
+- acerta a sequência de `sessions.id`;
+- rodar de novo com o mesmo arquivo não muda nada. Se o Postgres já tiver progresso, sessão ou meta
+  que não está no arquivo, ele para sem gravar, para não apagar dado novo.
+
+O passo a passo da virada do app real está no runbook da MOL-82 (fora do repo).
+
+### Migrações do schema
+
+Arquivos SQL numerados em `backend/app/migrations/` (`0001_init.sql`, ...). O app aplica as
+pendentes no start, uma transação por arquivo, registradas em `schema_migrations`; rodar de novo
+não tem efeito. Para aplicar à mão: `python -m app.migrate`. Nunca edite um arquivo já aplicado:
+mudança nova é arquivo novo. Toda tabela nova leva `ENABLE ROW LEVEL SECURITY` (sem policies: só o
+role do app, dono das tabelas, acessa).
+
+### Backup do SQLite antigo
+
+O banco antigo usa WAL. Faça o backup pela API do SQLite, nunca copiando só o `.db`:
 
 ```bash
 docker exec my-own-roadmap-sh python -c "import sqlite3; s=sqlite3.connect('file:/data/roadmap.db?mode=ro', uri=True); d=sqlite3.connect('/tmp/roadmap-backup.db'); s.backup(d); d.close()"
@@ -128,18 +158,29 @@ docker exec my-own-roadmap-sh rm -f /tmp/roadmap-backup.db
 
 ### Testes
 
+Os testes precisam de um Postgres **descartável**: eles apagam as tabelas do schema no início.
+Nunca aponte para o banco real nem para o do 3334. Um jeito rápido com Docker:
+
 ```bash
-cd backend && pip install -r requirements-dev.txt && python -m pytest -q
+docker run -d --name omr-test-pg -e POSTGRES_PASSWORD=admin -e POSTGRES_DB=omr \
+  -e OMR_DB_PASSWORD=test -v "$PWD/deploy/postgres/initdb:/docker-entrypoint-initdb.d:ro" \
+  -p 127.0.0.1:55432:5432 postgres:17-alpine
+cd backend && pip install -r requirements-dev.txt
+DATABASE_URL='postgresql://omr_app:test@localhost:55432/omr?sslmode=disable' python -m pytest -q
+docker rm -f omr-test-pg
 ```
 
-O CI (GitHub Actions) roda esses testes e o build do front em cada PR.
+O teste de RLS com um segundo role só roda com `OMR_TEST_PROBE_URL` (o CI define). O CI (GitHub
+Actions) sobe um `postgres:17-alpine` como service container, roda os testes e o build do front em
+cada PR.
 
 ### Sem Docker
 
 ```bash
 # backend
 cd backend && pip install -r requirements.txt
-DB_PATH=./roadmap.db uvicorn app.main:app --reload --port 8000
+DATABASE_URL='postgresql://omr_app:<senha>@localhost:5432/omr?sslmode=disable' \
+  uvicorn app.main:app --reload --port 8000
 
 # frontend (proxy de /api para :8000)
 cd frontend && npm install && npm run dev

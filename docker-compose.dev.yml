@@ -71,7 +71,7 @@ services:
     ports:
       - "127.0.0.1:3334:8000"
     volumes:
-      - dev-data:/data # SQLite de teste, enquanto o backend não migra para Postgres
+      - dev-data:/data # cópia SQLite de teste: fonte do `python -m app.migrate_sqlite /data/roadmap.db`
     cpus: 0.3
     mem_limit: 256m
 
