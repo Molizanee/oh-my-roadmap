@@ -19,7 +19,14 @@ export const api = {
     request(`/items/${itemId}/status`, { method: 'PUT', body: JSON.stringify({ status }) }),
   addSession: (payload) => request('/sessions', { method: 'POST', body: JSON.stringify(payload) }),
   deleteSession: (id) => request(`/sessions/${id}`, { method: 'DELETE' }),
-  saveSettings: (payload) => request('/settings', { method: 'PUT', body: JSON.stringify(payload) }),
+  plan: () => request('/plan'),
+  saveGoal: (dayTypeId, goals) =>
+    request(`/day-types/${encodeURIComponent(dayTypeId)}/goal`, { method: 'PUT', body: JSON.stringify(goals) }),
+  periods: () => request('/periods'),
+  addPeriod: (payload) => request('/periods', { method: 'POST', body: JSON.stringify(payload) }),
+  updatePeriod: (id, payload) =>
+    request(`/periods/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(payload) }),
+  deletePeriod: (id) => request(`/periods/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 }
 
 export function fmtMin(min) {

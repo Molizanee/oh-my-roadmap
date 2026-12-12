@@ -11,16 +11,18 @@ export default function App() {
   const [roadmap, setRoadmap] = useState(null)
   const [summary, setSummary] = useState(null)
   const [calendar, setCalendar] = useState(null)
+  const [plan, setPlan] = useState(null)
   const [error, setError] = useState('')
   const [openNodeId, setOpenNodeId] = useState(null)
   const [session, setSession] = useState(null) // { day, nodeId } quando o modal está aberto
 
   const reload = useCallback(async () => {
     try {
-      const [r, s, c] = await Promise.all([api.roadmap(), api.summary(), api.calendar()])
+      const [r, s, c, p] = await Promise.all([api.roadmap(), api.summary(), api.calendar(), api.plan()])
       setRoadmap(r)
       setSummary(s)
       setCalendar(c)
+      setPlan(p)
       setError('')
     } catch (e) {
       setError(e.message)
@@ -94,7 +96,7 @@ export default function App() {
           <Roadmap roadmap={roadmap} onOpenNode={setOpenNodeId} onToggleItem={setStatus} />
         )}
         {calendar && <CalendarStrip calendar={calendar} onPickDay={(day) => openSession({ day })} />}
-        {summary && <Settings summary={summary} onSaved={reload} />}
+        {plan && <Settings plan={plan} onSaved={reload} />}
         <footer className="footer">
           <div className="container">Objetivo: {summary?.objective}</div>
         </footer>
@@ -112,6 +114,7 @@ export default function App() {
       {session && roadmap && (
         <SessionModal
           initialDay={session.day}
+          today={summary?.today}
           initialNodeId={session.nodeId}
           nodes={roadmap.nodes}
           onClose={() => setSession(null)}
