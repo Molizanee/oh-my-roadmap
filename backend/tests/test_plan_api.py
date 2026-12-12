@@ -80,8 +80,8 @@ def test_m10_item_done_before_start_is_not_planned_again(client):
     items = [it for n in nodes for it in n["items"]]
     done = [it for it in items if it["status"] == "done"]
     assert len(done) == 1
-    expected = sum(it["hours"] for it in items if it["status"] == "pending") + sum(
-        it["hours"] / 2 for it in items if it["status"] == "in_progress")
+    # Sem sessões com item: o que falta é a estimativa inteira dos itens não concluídos.
+    expected = sum(it["hours"] for it in items if it["status"] in ("pending", "in_progress"))
     assert client.get("/api/summary").json()["hours_left"] == round(expected, 1)
     # Nenhum tópico cai antes do início do plano.
     assert all(n["projected_end"] is None or n["projected_end"] >= "2026-12-13" for n in nodes)

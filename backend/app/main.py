@@ -96,6 +96,27 @@ def studied_by_day(conn) -> dict[str, int]:
     return {r["day"].isoformat(): int(r["m"]) for r in rows}
 
 
+def item_minutes_by_day(conn) -> dict[date, dict[str, int]]:
+    """Minutos registrados em cada item, por dia (só sessões com item_id)."""
+    rows = conn.execute(
+        """SELECT day, item_id, SUM(minutes) AS m FROM sessions
+           WHERE item_id IS NOT NULL GROUP BY day, item_id"""
+    ).fetchall()
+    out: dict[date, dict[str, int]] = {}
+    for r in rows:
+        out.setdefault(r["day"], {})[r["item_id"]] = int(r["m"])
+    return out
+
+
+def logged_by_item(per_day: dict[date, dict[str, int]]) -> dict[str, int]:
+    """Total de minutos registrados por item, em todos os dias."""
+    total: dict[str, int] = {}
+    for per_item in per_day.values():
+        for item_id, minutes in per_item.items():
+            total[item_id] = total.get(item_id, 0) + minutes
+    return total
+
+
 def roadmap_rows(conn):
     nodes = [dict(r) for r in conn.execute("SELECT * FROM nodes ORDER BY position")]
     items = [
@@ -232,8 +253,9 @@ def get_roadmap():
         plan = load_plan(conn, roadmap)
         nodes = roadmap_rows(conn)
         studied = studied_by_day(conn)
+        logged = logged_by_item(item_minutes_by_day(conn))
         sections = [dict(r) for r in conn.execute("SELECT * FROM sections ORDER BY position")]
-    projection, _ = engine.project(nodes, plan, studied, today(roadmap["timezone"]))
+    projection, _ = engine.project(nodes, plan, studied, today(roadmap["timezone"]), logged)
     for n in nodes:
         n["projected_end"] = projection[n["id"]]
     return {"objective": roadmap["objective"], "sections": sections, "nodes": nodes}
@@ -276,12 +298,13 @@ def get_summary():
         plan = load_plan(conn, roadmap)
         nodes = roadmap_rows(conn)
         studied = studied_by_day(conn)
+        logged = logged_by_item(item_minutes_by_day(conn))
     t = today(roadmap["timezone"])
     info = calendar_day(plan, t, studied)
     items = [it for n in nodes for it in n["items"]]
     counted = [it for it in items if it["status"] != "skipped"]
     hours_total = sum(it["hours"] for it in counted)
-    hours_left = sum(engine.remaining_hours(n["items"]) for n in nodes)
+    hours_left = sum(engine.remaining_hours(n["items"], logged) for n in nodes)
 
     capacity_min = 0
     d = max(t, plan.start)
@@ -290,7 +313,7 @@ def get_summary():
         capacity_min += max(g - studied.get(d.isoformat(), 0), 0) if d == t else g
         d += timedelta(days=1)
 
-    _, finish = engine.project(nodes, plan, studied, t)
+    _, finish = engine.project(nodes, plan, studied, t, logged)
     s = streak.compute(plan, studied, t)
     return {
         "objective": roadmap["objective"],
@@ -357,8 +380,9 @@ def get_plan():
         plan = load_plan(conn, roadmap)
         nodes = roadmap_rows(conn)
         studied = studied_by_day(conn)
+        logged = logged_by_item(item_minutes_by_day(conn))
     t = today(roadmap["timezone"])
-    _, finish = engine.project(nodes, plan, studied, t)
+    _, finish = engine.project(nodes, plan, studied, t, logged)
     return {
         "id": roadmap["id"],
         "title": roadmap["title"],
