@@ -34,7 +34,7 @@ export default function Settings({ plan, onSaved }) {
       const changed = types.filter(
         (t) => t.goals && CLASSES.some(([c]) => goals[t.id][c] !== t.goals[c]),
       )
-      for (const t of changed) await api.saveGoal(t.id, goals[t.id])
+      await Promise.all(changed.map((t) => api.saveGoal(t.id, goals[t.id])))
       setMsg(changed.length ? 'Metas salvas. Os dias que já passaram continuam com a meta antiga.' : 'Nada mudou.')
       onSaved()
     } catch (err) {
@@ -100,7 +100,7 @@ export default function Settings({ plan, onSaved }) {
               </tbody>
             </table>
             <div className="hero-ctas">
-              <button className="btn btn-primary" disabled={saving}>Salvar metas</button>
+              <button type="submit" className="btn btn-primary" disabled={saving}>Salvar metas</button>
               {msg && <span className="caption muted">{msg}</span>}
             </div>
           </form>

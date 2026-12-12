@@ -19,6 +19,17 @@ STATIC_DIR = Path(os.environ.get("STATIC_DIR", Path(__file__).resolve().parent.p
 Status = Literal["pending", "in_progress", "done", "skipped"]
 GoalMin = Literal[60, 120, 180, 240, 360, 480]  # as 6 opções (engine.GOAL_OPTIONS)
 MAX_DAYS = 400  # limite do /api/days por chamada
+_ERRORS = {
+    404: "Não encontrado",
+    422: "Dado inválido (datas, tipo de dia, meta ou período)",
+    503: "Plano ainda não criado no banco",
+}
+
+
+def errors(*codes: int) -> dict:
+    """Erros possíveis da rota, para o OpenAPI (/docs)."""
+    return {c: {"description": _ERRORS[c]} for c in codes}
+
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
@@ -207,7 +218,7 @@ def health():
     return {"ok": True}
 
 
-@app.get("/api/roadmap")
+@app.get("/api/roadmap", responses=errors(503))
 def get_roadmap():
     with get_conn() as conn:
         roadmap = load_roadmap(conn)
@@ -221,7 +232,7 @@ def get_roadmap():
     return {"objective": roadmap["objective"], "sections": sections, "nodes": nodes}
 
 
-@app.put("/api/items/{item_id}/status")
+@app.put("/api/items/{item_id}/status", responses=errors(404))
 def set_status(item_id: str, body: StatusIn):
     with get_conn() as conn:
         if not conn.execute("SELECT 1 FROM items WHERE id = %s", (item_id,)).fetchone():
@@ -236,7 +247,7 @@ def set_status(item_id: str, body: StatusIn):
     return {"id": item_id, "status": body.status}
 
 
-@app.get("/api/calendar")
+@app.get("/api/calendar", responses=errors(503))
 def get_calendar():
     with get_conn() as conn:
         roadmap = load_roadmap(conn)
@@ -251,7 +262,7 @@ def get_calendar():
     return {"start": plan.start.isoformat(), "end": plan.end.isoformat(), "today": t.isoformat(), "days": days}
 
 
-@app.get("/api/summary")
+@app.get("/api/summary", responses=errors(503))
 def get_summary():
     with get_conn() as conn:
         roadmap = load_roadmap(conn)
@@ -294,7 +305,7 @@ def get_summary():
     }
 
 
-@app.get("/api/plan")
+@app.get("/api/plan", responses=errors(503))
 def get_plan():
     with get_conn() as conn:
         roadmap = load_roadmap(conn)
@@ -321,7 +332,7 @@ def get_plan():
     }
 
 
-@app.put("/api/plan")
+@app.put("/api/plan", responses=errors(422, 503))
 def put_plan(body: PlanIn):
     with get_conn() as conn:
         roadmap = load_roadmap(conn)
@@ -339,7 +350,7 @@ def put_plan(body: PlanIn):
     return get_plan()
 
 
-@app.put("/api/day-types/{day_type_id}/goal")
+@app.put("/api/day-types/{day_type_id}/goal", responses=errors(404, 422, 503))
 def put_goal(day_type_id: str, body: GoalsIn):
     """Grava as 3 metas do tipo a partir de hoje (ou do início do plano, se ele ainda não
     começou). Os dias anteriores continuam com a meta antiga. Duas trocas no mesmo dia: vale a
@@ -365,7 +376,7 @@ def put_goal(day_type_id: str, body: GoalsIn):
     return day_type_out(plan, plan.day_types[day_type_id], today(roadmap["timezone"]))
 
 
-@app.get("/api/periods")
+@app.get("/api/periods", responses=errors(503))
 def list_periods():
     with get_conn() as conn:
         plan = load_plan(conn, load_roadmap(conn))
@@ -378,7 +389,7 @@ def _check_period(conn, roadmap: dict, body: PeriodIn) -> None:
     check_day_type(conn, roadmap, body.day_type_id)
 
 
-@app.post("/api/periods", status_code=201)
+@app.post("/api/periods", status_code=201, responses=errors(422, 503))
 def add_period(body: PeriodIn):
     with get_conn() as conn:
         roadmap = load_roadmap(conn)
@@ -392,7 +403,7 @@ def add_period(body: PeriodIn):
     return period_out(row)
 
 
-@app.put("/api/periods/{period_id}")
+@app.put("/api/periods/{period_id}", responses=errors(404, 422, 503))
 def update_period(period_id: str, body: PeriodIn):
     with get_conn() as conn:
         roadmap = load_roadmap(conn)
@@ -407,7 +418,7 @@ def update_period(period_id: str, body: PeriodIn):
     return period_out(row)
 
 
-@app.delete("/api/periods/{period_id}", status_code=204)
+@app.delete("/api/periods/{period_id}", status_code=204, responses=errors(404, 503))
 def delete_period(period_id: str):
     with get_conn() as conn:
         roadmap = load_roadmap(conn)
@@ -418,7 +429,7 @@ def delete_period(period_id: str):
             raise HTTPException(404, "Período não encontrado")
 
 
-@app.get("/api/days")
+@app.get("/api/days", responses=errors(422, 503))
 def get_days(
     start: Annotated[date | None, Query(alias="from")] = None,
     end: Annotated[date | None, Query(alias="to")] = None,
@@ -444,7 +455,7 @@ def list_sessions(day: date | None = None):
         return [dict(r) for r in rows]
 
 
-@app.post("/api/sessions", status_code=201)
+@app.post("/api/sessions", status_code=201, responses=errors(404, 422, 503))
 def add_session(body: SessionIn):
     with get_conn() as conn:
         t = today(load_roadmap(conn)["timezone"])

@@ -88,12 +88,13 @@ BEGIN
 
     -- Metas iniciais (decisão do Molizane, 12/12): seg a sex / sábado / domingo, em minutos.
     INSERT INTO day_type_goals (day_type_id, day_class, valid_from, minutes)
-    SELECT rid || '-' || g.suffix, g.day_class, p_start, g.minutes
+    SELECT rid || '-' || g.suffix, c.day_class, p_start, g.minutes[c.pos]
     FROM (VALUES
-        ('work-only', 'weekday', 180), ('work-only', 'saturday', 360), ('work-only', 'sunday', 180),
-        ('work-college', 'weekday', 60), ('work-college', 'saturday', 60), ('work-college', 'sunday', 60),
-        ('work-vacation', 'weekday', 360), ('work-vacation', 'saturday', 360), ('work-vacation', 'sunday', 180)
-    ) AS g (suffix, day_class, minutes);
+        ('work-only', ARRAY[180, 360, 180]),
+        ('work-college', ARRAY[60, 60, 60]),
+        ('work-vacation', ARRAY[360, 360, 180])
+    ) AS g (suffix, minutes)
+    CROSS JOIN unnest(ARRAY['weekday', 'saturday', 'sunday']) WITH ORDINALITY AS c (day_class, pos);
 
     expected_periods := (SELECT count(*) FROM periods);
     IF p_college_break_end IS NOT NULL AND p_college_break_end >= p_start THEN
