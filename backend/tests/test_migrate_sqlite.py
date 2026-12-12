@@ -292,8 +292,11 @@ def test_sqlite_path_with_uri_characters_is_encoded_and_read_only(tmp_path):
     path = tmp_path / "back up?mode=rw&cache=shared#x%41.db"
     build_old_db(path)
     uri = sqlite_readonly_uri(path)
-    assert uri.startswith("file:/") and uri.endswith("?mode=ro")
-    assert uri.count("?") == 1 and "#" not in uri and "&" not in uri
+    assert uri.startswith("file:/")
+    assert uri.endswith("?mode=ro")
+    assert uri.count("?") == 1
+    assert "#" not in uri
+    assert "&" not in uri
     data = read_sqlite(path)
     assert len(data["items"]) == sum(len(n["items"]) for n in seed.NODES)
     conn = sqlite3.connect(uri, uri=True)
