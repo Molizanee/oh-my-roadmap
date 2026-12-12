@@ -1,18 +1,89 @@
-# Nome do projeto fixo: o volume real é `my-own-roadmap-sh_roadmap-data`. Sem isto, o Docker usa o
-# nome da pasta, e renomear a pasta para `oh-my-roadmap` subiria o app com um volume novo e vazio.
+# Um comando, sem internet depois do build: app + Postgres local.
+#   docker compose up -d --build        -> http://127.0.0.1:3333
+#
+# Banco na nuvem (Supabase ou Neon): o Postgres local não sobe.
+#   OMR_LOCAL_DB=0 DATABASE_URL='postgresql://...' docker compose up -d --build
+#   (ou as duas variáveis no .env, fora do git, chmod 600). Detalhes no README.
+#
+# Nunca rode `down -v` aqui: apaga os dados locais.
 name: my-own-roadmap-sh
 
 services:
+  # Gera as senhas do Postgres local no primeiro start e guarda no volume db-secrets.
+  # Nenhuma senha fica no repo nem no .env. Roda de novo a cada `up` sem trocar o que já existe.
+  secrets:
+    image: postgres:17-alpine
+    scale: ${OMR_LOCAL_DB:-1}
+    restart: "no"
+    user: "0"
+    network_mode: none
+    entrypoint: ["sh", "/omr-secrets.sh"]
+    configs:
+      - source: omr-secrets
+        target: /omr-secrets.sh
+        mode: 0555
+    volumes:
+      - db-secrets:/secrets
+    deploy:
+      resources:
+        limits:
+          cpus: "0.1"
+          memory: 32M
+
+  # Postgres local (padrão). Sem porta no host: só o app alcança.
+  # OMR_LOCAL_DB=0 desliga este serviço.
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    scale: ${OMR_LOCAL_DB:-1}
+    depends_on:
+      secrets:
+        condition: service_completed_successfully
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD_FILE: /run/omr-secrets/db-admin-password
+      POSTGRES_DB: omr
+      OMR_DB_PASSWORD_FILE: /run/omr-secrets/db-app-password
+    command: ["postgres", "-c", "shared_buffers=64MB", "-c", "max_connections=20"]
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+      - db-secrets:/run/omr-secrets:ro
+    configs:
+      - source: omr-bootstrap
+        target: /docker-entrypoint-initdb.d/01-omr-bootstrap.sh
+        mode: 0555
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U omr_app -d omr -h 127.0.0.1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+    deploy:
+      resources:
+        limits:
+          cpus: "0.25"
+          memory: 256M
+
   app:
     build: .
     image: my-own-roadmap-sh:latest
     container_name: my-own-roadmap-sh
     restart: unless-stopped
-    # Só no loopback: o acesso de fora entra pelo Tailscale (serve/funnel -> 127.0.0.1:3333).
+    depends_on:
+      db:
+        condition: service_healthy
+        required: false # com OMR_LOCAL_DB=0 o db não existe e o app sobe mesmo assim
+    environment:
+      # Segredo só no backend: nunca com prefixo VITE_ (iria para o bundle do front).
+      # Postgres local: sem senha na URL; o libpq lê do pgpass gerado pelo serviço `secrets`.
+      DATABASE_URL: ${DATABASE_URL:-postgresql://omr_app@db:5432/omr?sslmode=disable}
+      PGPASSFILE: /run/omr-secrets/pgpass
     ports:
       - "127.0.0.1:3333:8000"
     volumes:
-      - roadmap-data:/data
+      - roadmap-data:/data # SQLite atual: fica intocado e serve de rollback na virada
+      - ./deploy/certs:/etc/omr/certs:ro # CA do provedor para sslmode=verify-full (público, fora do git)
+      - db-secrets:/run/omr-secrets:ro
     deploy:
       resources:
         limits:
@@ -21,3 +92,38 @@ services:
 
 volumes:
   roadmap-data:
+  pg-data:
+  db-secrets: # senhas do Postgres local (geradas no primeiro start)
+
+configs:
+  # Senhas aleatórias (48 hex) só se ainda não existirem. Donos: postgres (uid 70) lê as do banco;
+  # o app (uid 10001) lê o pgpass, que o libpq usa quando a DATABASE_URL não traz senha.
+  omr-secrets:
+    content: |
+      #!/bin/sh
+      set -eu
+      umask 077
+      cd /secrets
+      gen() { od -An -tx1 -N24 /dev/urandom | tr -d ' \n'; }
+      [ -s db-admin-password ] || { gen > db-admin-password.tmp && mv db-admin-password.tmp db-admin-password; }
+      [ -s db-app-password ] || { gen > db-app-password.tmp && mv db-app-password.tmp db-app-password; }
+      printf 'db:5432:omr:omr_app:%s\n' "$$(cat db-app-password)" > pgpass.tmp && mv pgpass.tmp pgpass
+      chown 70:70 db-admin-password db-app-password && chmod 400 db-admin-password db-app-password
+      chown 10001:10001 pgpass && chmod 600 pgpass
+      echo "omr secrets: senhas do Postgres local prontas"
+  # Bootstrap do Postgres local: roda só no primeiro start de um volume vazio.
+  # Vai embutido (e não como pasta montada) para funcionar com qualquer umask no clone.
+  # Mesmo SQL de deploy/postgres/initdb/01-omr-bootstrap.sh: mantenha os dois iguais.
+  omr-bootstrap:
+    content: |
+      #!/bin/sh
+      set -eu
+      if [ -n "$${OMR_DB_PASSWORD_FILE:-}" ]; then OMR_DB_PASSWORD="$$(cat "$$OMR_DB_PASSWORD_FILE")"; fi
+      : "$${OMR_DB_PASSWORD:?defina OMR_DB_PASSWORD ou OMR_DB_PASSWORD_FILE}"
+      psql -v ON_ERROR_STOP=1 -v pw="$$OMR_DB_PASSWORD" --username "$$POSTGRES_USER" --dbname "$$POSTGRES_DB" <<'SQL'
+      CREATE ROLE omr_app LOGIN PASSWORD :'pw' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
+      CREATE SCHEMA omr AUTHORIZATION omr_app;
+      ALTER ROLE omr_app SET search_path = omr;
+      REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+      SQL
+      echo "omr bootstrap: role omr_app e schema omr criados"

@@ -1,4 +1,3 @@
-import json
 import os
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta
@@ -11,7 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import seed
-from .db import get_conn, init_db
+from .db import close_pool, get_conn, init_db, open_pool
 
 TZ = ZoneInfo(os.environ.get("APP_TZ", "America/Sao_Paulo"))
 STATIC_DIR = Path(os.environ.get("STATIC_DIR", Path(__file__).resolve().parent.parent / "static"))
@@ -20,8 +19,12 @@ Status = Literal["pending", "in_progress", "done", "skipped"]
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    init_db()
-    yield
+    open_pool()
+    try:
+        init_db()
+        yield
+    finally:
+        close_pool()
 
 
 app = FastAPI(title="Oh My Roadmap", lifespan=lifespan)
@@ -38,7 +41,9 @@ def load_settings(conn) -> dict:
 
 
 def load_periods(conn) -> list[dict]:
-    return [dict(r) for r in conn.execute("SELECT * FROM periods ORDER BY start")]
+    # O motor compara datas ISO em texto (igual à versão SQLite); o banco guarda `date`.
+    rows = conn.execute('SELECT id, start, "end", kind, label FROM periods ORDER BY start').fetchall()
+    return [{**r, "start": r["start"].isoformat(), "end": r["end"].isoformat()} for r in rows]
 
 
 def day_info(d: date, periods: list[dict], settings: dict) -> dict:
@@ -51,7 +56,8 @@ def day_info(d: date, periods: list[dict], settings: dict) -> dict:
 
 
 def studied_by_day(conn) -> dict[str, int]:
-    return {r["day"]: r["m"] for r in conn.execute("SELECT day, SUM(minutes) AS m FROM sessions GROUP BY day")}
+    rows = conn.execute("SELECT day, SUM(minutes) AS m FROM sessions GROUP BY day").fetchall()
+    return {r["day"].isoformat(): int(r["m"]) for r in rows}
 
 
 def roadmap_rows(conn):
@@ -67,7 +73,6 @@ def roadmap_rows(conn):
     for it in items:
         by_node.setdefault(it["node_id"], []).append(it)
     for n in nodes:
-        n["materials"] = json.loads(n["materials"])
         n["items"] = by_node.get(n["id"], [])
     return nodes
 
@@ -142,11 +147,11 @@ def get_roadmap():
 @app.put("/api/items/{item_id}/status")
 def set_status(item_id: str, body: StatusIn):
     with get_conn() as conn:
-        if not conn.execute("SELECT 1 FROM items WHERE id = ?", (item_id,)).fetchone():
+        if not conn.execute("SELECT 1 FROM items WHERE id = %s", (item_id,)).fetchone():
             raise HTTPException(404, "Item não encontrado")
-        completed = datetime.now(TZ).isoformat(timespec="seconds") if body.status == "done" else None
+        completed = datetime.now(TZ).replace(microsecond=0) if body.status == "done" else None
         conn.execute(
-            """INSERT INTO progress (item_id, status, updated_at, completed_at) VALUES (?, ?, datetime('now'), ?)
+            """INSERT INTO progress (item_id, status, updated_at, completed_at) VALUES (%s, %s, now(), %s)
                ON CONFLICT(item_id) DO UPDATE SET status = excluded.status, updated_at = excluded.updated_at,
                completed_at = excluded.completed_at""",
             (item_id, body.status, completed),
@@ -227,7 +232,7 @@ def get_summary():
 def list_sessions(day: date | None = None):
     with get_conn() as conn:
         if day:
-            rows = conn.execute("SELECT * FROM sessions WHERE day = ? ORDER BY id DESC", (day.isoformat(),))
+            rows = conn.execute("SELECT * FROM sessions WHERE day = %s ORDER BY id DESC", (day,))
         else:
             rows = conn.execute("SELECT * FROM sessions ORDER BY day DESC, id DESC LIMIT 100")
         return [dict(r) for r in rows]
@@ -236,26 +241,25 @@ def list_sessions(day: date | None = None):
 @app.post("/api/sessions", status_code=201)
 def add_session(body: SessionIn):
     with get_conn() as conn:
-        if body.node_id and not conn.execute("SELECT 1 FROM nodes WHERE id = ?", (body.node_id,)).fetchone():
+        if body.node_id and not conn.execute("SELECT 1 FROM nodes WHERE id = %s", (body.node_id,)).fetchone():
             raise HTTPException(404, "Tópico não encontrado")
-        cur = conn.execute(
-            "INSERT INTO sessions (day, minutes, node_id, note) VALUES (?,?,?,?)",
-            (body.day.isoformat(), body.minutes, body.node_id, body.note.strip()),
-        )
-        return dict(conn.execute("SELECT * FROM sessions WHERE id = ?", (cur.lastrowid,)).fetchone())
+        return conn.execute(
+            "INSERT INTO sessions (day, minutes, node_id, note) VALUES (%s,%s,%s,%s) RETURNING *",
+            (body.day, body.minutes, body.node_id, body.note.strip()),
+        ).fetchone()
 
 
 @app.delete("/api/sessions/{session_id}", status_code=204)
 def delete_session(session_id: int):
     with get_conn() as conn:
-        conn.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
+        conn.execute("DELETE FROM sessions WHERE id = %s", (session_id,))
 
 
 @app.put("/api/settings")
 def put_settings(body: SettingsIn):
     with get_conn() as conn:
         for k, v in body.model_dump().items():
-            conn.execute("UPDATE settings SET value = ? WHERE key = ?", (str(v), k))
+            conn.execute("UPDATE settings SET value = %s WHERE key = %s", (str(v), k))
         return {k: int(v) for k, v in load_settings(conn).items()}
 
 

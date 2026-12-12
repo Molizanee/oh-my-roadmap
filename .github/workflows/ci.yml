@@ -11,18 +11,61 @@ permissions:
 jobs:
   backend:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: backend
+    # Postgres de teste descartável (só existe durante o job). As senhas são geradas a cada execução,
+    # mascaradas no log e lidas pelo libpq de um pgpass temporário: nenhuma senha no repo nem em segredo.
+    env:
+      PGHOST: localhost
+      POSTGRES_USER: postgres
+      POSTGRES_DB: omr
+      DATABASE_URL: postgresql://omr_app@localhost:5432/omr?sslmode=disable
+      OMR_TEST_PROBE_URL: postgresql://omr_probe@localhost:5432/omr?sslmode=disable
+      # Só para provar que a migração recusa superuser.
+      OMR_TEST_ADMIN_URL: postgresql://postgres@localhost:5432/omr?sslmode=disable
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
+      - name: Gerar senhas do Postgres de teste
+        run: |
+          umask 077
+          PGPASSFILE="$RUNNER_TEMP/pgpass"
+          echo "PGPASSFILE=$PGPASSFILE" >> "$GITHUB_ENV"
+          for v in OMR_CI_ADMIN_PASSWORD OMR_DB_PASSWORD OMR_PROBE_PASSWORD; do
+            pw="$(openssl rand -hex 24)"
+            echo "::add-mask::$pw"
+            echo "$v=$pw" >> "$GITHUB_ENV"
+            printf -v "$v" '%s' "$pw"
+          done
+          {
+            echo "localhost:5432:omr:postgres:$OMR_CI_ADMIN_PASSWORD"
+            echo "localhost:5432:omr:omr_app:$OMR_DB_PASSWORD"
+            echo "localhost:5432:omr:omr_probe:$OMR_PROBE_PASSWORD"
+          } > "$PGPASSFILE"
+          chmod 600 "$PGPASSFILE"
+      - name: Subir Postgres de teste
+        run: |
+          docker run -d --name omr-ci-pg -e POSTGRES_USER -e POSTGRES_DB \
+            -e POSTGRES_PASSWORD="$OMR_CI_ADMIN_PASSWORD" -p 127.0.0.1:5432:5432 postgres:17-alpine
+          for _ in $(seq 1 30); do
+            docker exec omr-ci-pg pg_isready -U postgres -d omr -h 127.0.0.1 && exit 0
+            sleep 2
+          done
+          docker logs omr-ci-pg
+          exit 1
+      # Mesmo bootstrap do compose: role omr_app (sem superuser/BYPASSRLS) e schema omr.
+      - run: sh deploy/postgres/initdb/01-omr-bootstrap.sh
+      # Role sem privilégios para provar o RLS (default-deny). A senha vai por variável do psql, via stdin.
+      - run: |
+          psql -U postgres -d omr -v ON_ERROR_STOP=1 -v pw="$OMR_PROBE_PASSWORD" <<'SQL'
+          CREATE ROLE omr_probe LOGIN PASSWORD :'pw' NOSUPERUSER NOBYPASSRLS;
+          SQL
       # Versões travadas com hash (requirements-dev.lock, gerado por pip-compile) e só wheels.
       - run: |
           pip install --only-binary :all: --require-hashes -r requirements-dev.lock
+        working-directory: backend
       - run: python -m pytest -q
+        working-directory: backend
 
   frontend:
     runs-on: ubuntu-latest

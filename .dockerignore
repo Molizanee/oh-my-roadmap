@@ -4,3 +4,6 @@
 **/*.db
 .git
 .dev-seed
+.env
+.env.*
+!.env.example
