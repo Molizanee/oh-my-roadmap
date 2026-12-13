@@ -913,7 +913,7 @@ def list_sessions(day: date | None = None, include_all: Annotated[bool, Query(al
         return [dict(r) for r in rows]
 
 
-@app.post("/api/sessions", status_code=201, responses=errors(404, 422, 503))
+@app.post("/api/sessions", status_code=201, responses=errors(404, 409, 422, 503))
 def add_session(body: SessionIn, response: Response):
     """Grava a sessão no roadmap ativo; item ou tópico de outro roadmap dá 404."""
     with get_conn() as conn:
@@ -944,8 +944,12 @@ def add_session(body: SessionIn, response: Response):
             # A mesma sessão já foi gravada (outra aba ou um novo envio): devolve a que existe, sem erro.
             response.status_code = 200
             row = conn.execute(
-                f"SELECT {SESSION_COLS} FROM sessions WHERE started_at = %s", (body.started_at,)
+                f"SELECT {SESSION_COLS} FROM sessions WHERE started_at = %s AND roadmap_id = %s",
+                (body.started_at, rid),
             ).fetchone()
+            if row is None:
+                # Gravada antes de outra aba trocar o roadmap ativo: fica no roadmap em que entrou.
+                raise HTTPException(409, "Esta sessão já foi gravada em outro roadmap")
         return row
 
 

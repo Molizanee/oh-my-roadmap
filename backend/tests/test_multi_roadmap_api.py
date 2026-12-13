@@ -191,6 +191,22 @@ def test_delete_session_of_paused_roadmap_keeps_it(client):
     assert sid not in [s["id"] for s in client.get("/api/sessions", params={"all": 1}).json()]
 
 
+def test_duplicate_session_from_other_roadmap_is_409(client):
+    """Timer gravado numa aba e reenviado em outra depois da troca do ativo: a sessão fica onde entrou."""
+    add_other_roadmap()
+    started = "2027-01-21T12:00:00+00:00"
+    first = client.post("/api/sessions", json={"minutes": 30, "started_at": started})
+    assert first.status_code == 201
+    switch(client, "outro")
+    before = counts()
+    r = client.post("/api/sessions", json={"minutes": 30, "started_at": started})
+    assert r.status_code == 409
+    assert counts() == before
+    switch(client, "ai-engineer")
+    again = client.post("/api/sessions", json={"minutes": 30, "started_at": started})
+    assert (again.status_code, again.json()) == (200, first.json())
+
+
 def test_session_and_status_go_to_the_active_roadmap(client):
     add_other_roadmap()
     switch(client, "outro")
