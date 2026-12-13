@@ -8,11 +8,11 @@
 -- sem roadmap_id; o trigger fill_roadmap_id preenche a coluna nesses casos. O código novo sempre
 -- manda o roadmap_id; o trigger é só a rede de segurança e sai numa migração seguinte.
 
--- 1. Roadmap ativo. `seed_sync`: o roadmap que o seed.py sincroniza no start (só um).
+-- 1. Roadmap ativo (`active`; os outros ficam pausados, sem apagar nada). `seed_sync`: o roadmap que o seed.py sincroniza no start (só um).
 ALTER TABLE roadmaps
-    ADD COLUMN status text NOT NULL DEFAULT 'paused' CHECK (status IN ('active', 'paused')),
+    ADD COLUMN active boolean NOT NULL DEFAULT false,
     ADD COLUMN seed_sync boolean NOT NULL DEFAULT false;
-CREATE UNIQUE INDEX roadmaps_one_active ON roadmaps ((true)) WHERE status = 'active';
+CREATE UNIQUE INDEX roadmaps_one_active ON roadmaps ((true)) WHERE active;
 CREATE UNIQUE INDEX roadmaps_one_seed_sync ON roadmaps ((true)) WHERE seed_sync;
 
 -- 2. Qual roadmap era o ativo a partir de cada dia. O streak é da pessoa e usa a meta do roadmap
@@ -76,7 +76,7 @@ BEGIN
 
     before_fp := omr_0005_fingerprint();
 
-    UPDATE roadmaps SET status = 'active', seed_sync = true WHERE id = rid;
+    UPDATE roadmaps SET active = true, seed_sync = true WHERE id = rid;
     -- Primeira ativação: o menor entre o início do plano e a primeira sessão, para nenhum dia já
     -- estudado ficar sem roadmap.
     INSERT INTO roadmap_activations (active_from, roadmap_id)
@@ -84,11 +84,11 @@ BEGIN
     FROM roadmaps r WHERE r.id = rid;
 
     -- Todas as linhas são do único roadmap, inclusive progresso e sessões de itens que saíram do seed.
-    UPDATE sections SET roadmap_id = rid;
-    UPDATE nodes SET roadmap_id = rid;
-    UPDATE items SET roadmap_id = rid;
-    UPDATE progress SET roadmap_id = rid;
-    UPDATE sessions SET roadmap_id = rid;
+    UPDATE sections SET roadmap_id = rid WHERE roadmap_id IS NULL;
+    UPDATE nodes SET roadmap_id = rid WHERE roadmap_id IS NULL;
+    UPDATE items SET roadmap_id = rid WHERE roadmap_id IS NULL;
+    UPDATE progress SET roadmap_id = rid WHERE roadmap_id IS NULL;
+    UPDATE sessions SET roadmap_id = rid WHERE roadmap_id IS NULL;
 
     -- Conferências: se alguma falhar, a transação inteira volta.
     IF omr_0005_fingerprint() IS DISTINCT FROM before_fp THEN
@@ -99,7 +99,7 @@ BEGIN
        OR EXISTS (SELECT 1 FROM sessions WHERE roadmap_id IS NULL) THEN
         RAISE EXCEPTION '0005: linha sem roadmap_id';
     END IF;
-    IF (SELECT count(*) FROM roadmaps WHERE status = 'active') <> 1
+    IF (SELECT count(*) FROM roadmaps WHERE active) <> 1
        OR (SELECT count(*) FROM roadmap_activations) <> 1 THEN
         RAISE EXCEPTION '0005: esperava 1 roadmap ativo e 1 ativação';
     END IF;
@@ -139,7 +139,7 @@ BEGIN
                                        (SELECT roadmap_id FROM nodes WHERE id = NEW.node_id));
         END IF;
         IF NEW.roadmap_id IS NULL THEN
-            NEW.roadmap_id := (SELECT id FROM roadmaps WHERE status = 'active');
+            NEW.roadmap_id := (SELECT id FROM roadmaps WHERE active);
         END IF;
     END IF;
     RETURN NEW;
@@ -198,8 +198,8 @@ BEGIN
            p.start, p."end", p.label
     FROM periods p;
 
-    IF NOT EXISTS (SELECT 1 FROM roadmaps WHERE status = 'active') THEN
-        UPDATE roadmaps SET status = 'active' WHERE id = rid;
+    IF NOT EXISTS (SELECT 1 FROM roadmaps WHERE active) THEN
+        UPDATE roadmaps SET active = true WHERE id = rid;
         INSERT INTO roadmap_activations (active_from, roadmap_id) VALUES (p_start, rid)
         ON CONFLICT (active_from) DO UPDATE SET roadmap_id = excluded.roadmap_id;
     END IF;

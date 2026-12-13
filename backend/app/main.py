@@ -67,7 +67,7 @@ def today(tz: str) -> date:
     return clock().astimezone(ZoneInfo(tz)).date()
 
 
-ROADMAP_COLS = "id, title, objective, start_date, end_date, timezone, default_day_type_id, created_at, status"
+ROADMAP_COLS = "id, title, objective, start_date, end_date, timezone, default_day_type_id, created_at, active"
 # Colunas de cada tabela nas respostas da API, sem o roadmap_id (MOL-92): o formato não muda.
 SECTION_COLS = "id, title, subtitle, position"
 NODE_COLS = "id, section_id, title, description, materials, position"
@@ -76,7 +76,7 @@ SESSION_COLS = "id, day, minutes, node_id, note, created_at, item_id, started_at
 
 def load_roadmap(conn) -> dict:
     """O roadmap ativo (MOL-92). Todas as rotas que existiam operam nele."""
-    row = conn.execute(f"SELECT {ROADMAP_COLS} FROM roadmaps WHERE status = 'active'").fetchone()
+    row = conn.execute(f"SELECT {ROADMAP_COLS} FROM roadmaps WHERE active").fetchone()
     if row is None:
         raise HTTPException(503, "Plano ainda não criado")
     return row
@@ -769,7 +769,7 @@ def save_plan_edit(body: PlanEditIn):
         # Dois "Salvar" ao mesmo tempo: o segundo espera o primeiro e valida sobre o resultado dele.
         # Se outra aba trocou o roadmap ativo nesse meio tempo, a tela está velha: 409.
         locked = conn.execute(
-            "SELECT id FROM roadmaps WHERE id = %s AND status = 'active' FOR UPDATE", (roadmap["id"],)
+            "SELECT id FROM roadmaps WHERE id = %s AND active FOR UPDATE", (roadmap["id"],)
         ).fetchone()
         if locked is None:
             raise HTTPException(409, PERIODS_CHANGED)
@@ -972,7 +972,7 @@ def roadmap_out(conn, roadmap: dict, studied: dict[str, int]) -> dict:
     return {
         "id": rid,
         "title": roadmap["title"],
-        "status": roadmap["status"],
+        "status": "active" if roadmap["active"] else "paused",
         "start_date": plan.start.isoformat(),
         "end_date": plan.end.isoformat(),
         "items_total": len(counted),
@@ -988,7 +988,7 @@ def list_roadmaps():
     """Todos os roadmaps, o ativo primeiro e depois pela ordem de criação."""
     with get_conn() as conn:
         rows = conn.execute(
-            f"SELECT {ROADMAP_COLS} FROM roadmaps ORDER BY status = 'active' DESC, created_at, id"
+            f"SELECT {ROADMAP_COLS} FROM roadmaps ORDER BY active DESC, created_at, id"
         ).fetchall()
         studied = studied_by_day(conn)
         return [roadmap_out(conn, r, studied) for r in rows]
@@ -1001,16 +1001,16 @@ def set_active_roadmap(body: ActiveIn):
     continuam com o plano de antes. Duas trocas no mesmo dia: vale a última."""
     with get_conn() as conn:
         # Trava todos os roadmaps: duas trocas ao mesmo tempo terminam com um ativo só.
-        rows = conn.execute("SELECT id, status, timezone FROM roadmaps ORDER BY id FOR UPDATE").fetchall()
+        rows = conn.execute("SELECT id, active, timezone FROM roadmaps ORDER BY id FOR UPDATE").fetchall()
         target = next((r for r in rows if r["id"] == body.roadmap_id), None)
         if target is None:
             raise HTTPException(404, "Roadmap não encontrado")
-        if target["status"] != "active":
-            current = next((r for r in rows if r["status"] == "active"), target)
+        if not target["active"]:
+            current = next((r for r in rows if r["active"]), target)
             t = today(current["timezone"])  # o dia acaba no fuso que a pessoa usava até agora
             # Dois UPDATEs: o índice único de "um ativo" é conferido a cada linha.
-            conn.execute("UPDATE roadmaps SET status = 'paused' WHERE status = 'active'")
-            conn.execute("UPDATE roadmaps SET status = 'active' WHERE id = %s", (target["id"],))
+            conn.execute("UPDATE roadmaps SET active = false WHERE active")
+            conn.execute("UPDATE roadmaps SET active = true WHERE id = %s", (target["id"],))
             record_activation(conn, t, target["id"], current["id"])
     return list_roadmaps()
 

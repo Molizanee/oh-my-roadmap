@@ -137,8 +137,8 @@ def test_m1_real_like_database_keeps_every_row_and_gets_roadmap_id():
         for t in ROADMAP_TABLES:
             ids = conn.execute(f"SELECT DISTINCT roadmap_id FROM {t}").fetchall()
             assert [r["roadmap_id"] for r in ids] == ["ai-engineer"], t  # órfão incluído
-        r = conn.execute("SELECT status, seed_sync FROM roadmaps").fetchone()
-        assert (r["status"], r["seed_sync"]) == ("active", True)
+        r = conn.execute("SELECT active, seed_sync FROM roadmaps").fetchone()
+        assert (r["active"], r["seed_sync"]) == (True, True)
         acts = conn.execute("SELECT active_from, roadmap_id FROM roadmap_activations").fetchall()
         assert [(a["active_from"], a["roadmap_id"]) for a in acts] == [(min(start, SESSION_DAY), "ai-engineer")]
         assert conn.execute("SELECT sum(minutes) AS m FROM sessions").fetchone()["m"] == 90
@@ -169,8 +169,8 @@ def test_m2_empty_database_then_init_db_creates_active_example():
     with TestClient(main.app):
         pass
     with connect_direct() as conn:
-        r = conn.execute("SELECT id, status, seed_sync, start_date FROM roadmaps").fetchall()
-        assert [(x["status"], x["seed_sync"]) for x in r] == [("active", True)]
+        r = conn.execute("SELECT id, active, seed_sync, start_date FROM roadmaps").fetchall()
+        assert [(x["active"], x["seed_sync"]) for x in r] == [(True, True)]
         acts = conn.execute("SELECT active_from, roadmap_id FROM roadmap_activations").fetchall()
         assert [(a["active_from"], a["roadmap_id"]) for a in acts] == [(r[0]["start_date"], r[0]["id"])]
         n_items = sum(len(n["items"]) for n in seed.NODES)
@@ -191,7 +191,7 @@ def test_m3_two_roadmaps_fail_the_whole_migration():
             mig.migrate(conn)
         assert 5 not in mig.applied(conn)
         assert "roadmap_id" not in columns(conn, "sessions")
-        assert "status" not in columns(conn, "roadmaps")
+        assert "active" not in columns(conn, "roadmaps")
         assert conn.execute("SELECT to_regclass('roadmap_activations') AS r").fetchone()["r"] is None
         assert old_rows(conn) == before
 
@@ -305,8 +305,8 @@ def test_m6_sqlite_copy_on_0005_fills_roadmap_id(tmp_path):
         for t in ROADMAP_TABLES:
             ids = conn.execute(f"SELECT DISTINCT roadmap_id FROM {t}").fetchall()
             assert [r["roadmap_id"] for r in ids] == ["ai-engineer"], t
-        r = conn.execute("SELECT id, status, seed_sync FROM roadmaps").fetchall()
-        assert [(x["id"], x["status"], x["seed_sync"]) for x in r] == [("ai-engineer", "active", True)]
+        r = conn.execute("SELECT id, active, seed_sync FROM roadmaps").fetchall()
+        assert [(x["id"], x["active"], x["seed_sync"]) for x in r] == [("ai-engineer", True, True)]
         acts = conn.execute("SELECT active_from, roadmap_id FROM roadmap_activations").fetchall()
         assert [(a["active_from"], a["roadmap_id"]) for a in acts] == [(date(2026, 12, 13), "ai-engineer")]
     assert run(path) == counts  # de novo: nada muda
@@ -321,10 +321,7 @@ def test_m7_second_active_roadmap_is_refused():
         )
         conn.commit()
         with pytest.raises(psycopg.errors.UniqueViolation):
-            conn.execute("UPDATE roadmaps SET status = 'active' WHERE id = 'outro'")
-        conn.rollback()
-        with pytest.raises(psycopg.errors.CheckViolation):
-            conn.execute("UPDATE roadmaps SET status = 'archived' WHERE id = 'ai-engineer'")
+            conn.execute("UPDATE roadmaps SET active = true WHERE id = 'outro'")
         conn.rollback()
         with pytest.raises(psycopg.errors.UniqueViolation):
             conn.execute("UPDATE roadmaps SET seed_sync = true")

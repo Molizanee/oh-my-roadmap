@@ -27,8 +27,8 @@ def add_other_roadmap() -> None:
     """Segundo roadmap pausado, com tipo de dia, 3 metas, 1 trilha, 1 tópico e 2 itens."""
     with connect_direct() as conn:
         conn.execute(
-            """INSERT INTO roadmaps (id, title, objective, start_date, end_date, default_day_type_id, status, created_at)
-               VALUES ('outro', 'Outro', '', '2027-01-01', '2027-03-31', 'outro-wo', 'paused', '2027-01-05T12:00Z')"""
+            """INSERT INTO roadmaps (id, title, objective, start_date, end_date, default_day_type_id, active, created_at)
+               VALUES ('outro', 'Outro', '', '2027-01-01', '2027-03-31', 'outro-wo', false, '2027-01-05T12:00Z')"""
         )
         conn.execute("INSERT INTO day_types (id, roadmap_id, kind, name) VALUES ('outro-wo', 'outro', 'work_only', 'Trabalho')")
         for c in ("weekday", "saturday", "sunday"):
