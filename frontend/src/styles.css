@@ -539,6 +539,7 @@ p.caption { margin: 8px 0 0; }
 /* ---------- responsivo ---------- */
 @media (max-width: 1024px) {
   .stats { grid-template-columns: repeat(2, 1fr); }
+  .stats > .stat:nth-child(3) { grid-column: 1 / -1; }
   .today-card { flex-direction: column; gap: var(--spacing-lg); }
   .today-summary, .today-actions { width: auto; }
   .today-actions, .today-cta { align-items: flex-start; }

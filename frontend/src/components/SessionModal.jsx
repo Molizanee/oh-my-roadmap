@@ -34,6 +34,7 @@ export default function SessionModal({ initialDay, today, initialNodeId, nodes, 
       setNote('')
       await load(day)
       onChanged()
+      onClose()
     } catch (err) {
       setError(err.message)
     } finally {

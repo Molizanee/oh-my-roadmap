@@ -40,6 +40,7 @@ test('item mostra o tempo de hoje e o que falta', () => {
   assert.equal(itemMeta(item()), '1h30 hoje · faltam 3h')
   assert.equal(itemMeta(item({ minutes: 45, left_min: 45, finishes: true })), '45min hoje · termina hoje')
   assert.equal(itemMeta(item({ status: 'done', minutes: 60 })), '1h hoje · feito')
+  assert.equal(itemMeta(item({ status: 'done', minutes: 0 })), 'feito')
   assert.equal(itemMeta(item({ status: 'skipped' })), 'pulado')
 })
 

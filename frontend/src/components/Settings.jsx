@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { api, fmtDate, fmtMin } from '../api.js'
+import { api, fmtDate, fmtHours, fmtMin } from '../api.js'
 
 const CLASSES = [
   ['weekday', 'Seg a sex'],
@@ -64,7 +64,7 @@ export default function Settings({ plan, onSaved }) {
               <li>Cada dia tem um tipo. Sem período marcado, vale o tipo padrão do plano.</li>
               <li>Quando dois períodos se cruzam, vence o mais específico: Off, depois férias do trabalho, depois trabalho sem faculdade.</li>
               <li>A meta muda conforme o dia: de segunda a sexta, sábado ou domingo.</li>
-              <li>Total do plano com estas metas: <strong>{hours}h</strong> em {plan.totals.study_days} dias de estudo e {plan.totals.off_days} dias Off.</li>
+              <li>Total do plano com estas metas: <strong>{fmtHours(hours)}</strong> em {plan.totals.study_days} dias de estudo e {plan.totals.off_days} dias Off.</li>
             </ul>
           </div>
           <form className="card feature" onSubmit={save}>
