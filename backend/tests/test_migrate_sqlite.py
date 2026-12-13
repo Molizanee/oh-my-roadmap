@@ -122,8 +122,9 @@ def test_copy_keeps_progress_sessions_and_streak(old_db):
     path, meta = old_db
     counts = run(path)
     assert counts["sections"] == (3, 3)
-    assert counts["nodes"] == (19, 19)
-    assert counts["items"] == (134, 134)
+    n_items = sum(len(n["items"]) for n in seed.NODES)
+    assert counts["nodes"] == (len(seed.NODES), len(seed.NODES))
+    assert counts["items"] == (n_items, n_items)
     assert counts["progress"] == (3, 3)
     assert counts["sessions"] == (STREAK_DAYS, STREAK_DAYS)
     assert counts["periods"] == (4, 4)
