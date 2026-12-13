@@ -11,9 +11,12 @@ const timeline = src('components/Timeline.jsx')
 test('o menu tem Roadmaps, Hoje e Progresso, sem Explorar', () => {
   const nav = app.slice(app.indexOf('<nav className="nav-links"'), app.indexOf('</nav>'))
   const links = [...nav.matchAll(/<a href="(#[a-z]+)"[^>]*>([^<]+)<\/a>/g)].map((m) => [m[2], m[1]])
-  assert.deepEqual(links, [['Roadmaps', '#roadmap'], ['Hoje', '#hoje'], ['Progresso', '#top']])
+  assert.deepEqual(links, [['Roadmaps', '#roadmaps'], ['Hoje', '#hoje'], ['Progresso', '#top']])
   assert.doesNotMatch(nav, /Explorar/)
-  // Os atalhos levam a partes da tela principal: a timeline, o card "Estudo de hoje" e o topo.
+  // "Roadmaps" abre a lista (MOL-92) e fica marcado só nela.
+  assert.match(nav, /href="#roadmaps" aria-current=\{onList && !editing && !creating \? 'page' : undefined\}/)
+  assert.match(app, /const LIST_HASH = '#roadmaps'/)
+  // "Hoje" e "Progresso" levam a partes da tela principal: o card "Estudo de hoje" e o topo.
   assert.match(timeline, /<section className="timeline" id="roadmap"/)
   assert.match(src('components/TodayCard.jsx'), /id="hoje"/)
   assert.match(app, /<main id="top">/)

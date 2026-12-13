@@ -4,9 +4,34 @@ import {
   CLASSES, LABEL_MAX, OBJECTIVE_MAX, SCHEDULE_MAX, TITLE_MAX, distribution, draftFromPlan, forecast, goalText,
   errorText, hoursPerDay, hoursText, newPeriod, previewBody, saveBody, sortedTypes, summaryLine, validateDraft,
 } from '../roadmapForm.js'
+import { newPreviewBody, newRoadmapBody } from '../roadmaps.js'
 import './RoadmapForm.css'
 
 const PREVIEW_DELAY_MS = 400
+
+// "Editar roadmap" (o ativo) e "Novo roadmap" (MOL-92): o mesmo formulário, com textos e rotas próprios.
+const MODES = {
+  edit: {
+    back: '‹ Roadmap',
+    title: 'Editar roadmap',
+    lead: 'Ajuste o roadmap ativo: nome, datas, metas e períodos. A prévia ao lado mostra como fica antes de salvar.',
+    submit: 'Salvar',
+    busy: 'Salvando…',
+    failed: 'Não salvei',
+    goalsNote: ' Mudar uma meta vale de hoje em diante.',
+    previewNote: 'Dias off não geram atraso. Mudar uma meta vale de hoje em diante: os dias que já passaram não mudam.',
+  },
+  create: {
+    back: '‹ Roadmaps',
+    title: 'Novo roadmap',
+    lead: 'Monte o roteiro do zero: nome, datas e quanto tempo você tem por dia. Ele fica salvo em Roadmaps, e você escolhe se vira o ativo.',
+    submit: 'Gerar timeline',
+    busy: 'Gerando…',
+    failed: 'Não criei o roadmap',
+    goalsNote: '',
+    previewNote: 'Dias off não geram atraso.',
+  },
+}
 
 function Field({ id, label, hint, error, children }) {
   return (
@@ -25,7 +50,8 @@ function Swatch({ kind }) {
   return <span className={`rf-swatch rf-${kind}`} aria-hidden="true" />
 }
 
-function Preview({ preview, error, invalid, draft, dayTypes }) {
+function Preview({ preview, error, invalid, draft, dayTypes, creating, note }) {
+  if (invalid === 'end') return <p className="caption muted">Escolha a data de fim para ver a prévia.</p>
   if (invalid) return <p className="caption muted">Corrija os campos marcados para ver a prévia.</p>
   if (error) return <p className="rf-error">Não consegui calcular a prévia: {error}</p>
   if (!preview) return <p className="caption muted">Calculando…</p>
@@ -69,16 +95,22 @@ function Preview({ preview, error, invalid, draft, dayTypes }) {
           ))}
         </ul>
       </div>
-      <p className="rf-forecast">
-        {end.date ? <>Previsão de término: <strong>{end.date}</strong></> : end.note}
-        {end.date && end.note && <span className={preview.days_late ? 'rf-late' : 'ok'}> · {end.note}</span>}
-      </p>
-      <p className="caption muted">Dias off não geram atraso. Mudar uma meta vale de hoje em diante: os dias que já passaram não mudam.</p>
+      {creating ? (
+        <p className="rf-forecast">Sem itens ainda: a previsão de término aparece quando o roadmap tiver tópicos.</p>
+      ) : (
+        <p className="rf-forecast">
+          {end.date ? <>Previsão de término: <strong>{end.date}</strong></> : end.note}
+          {end.date && end.note && <span className={preview.days_late ? 'rf-late' : 'ok'}> · {end.note}</span>}
+        </p>
+      )}
+      <p className="caption muted">{note}</p>
     </>
   )
 }
 
-export default function RoadmapForm({ plan, onClose, onSaved }) {
+export default function RoadmapForm({ plan, mode = 'edit', onClose, onSaved, onCreated }) {
+  const creating = mode === 'create'
+  const text = MODES[mode]
   const [draft, setDraft] = useState(() => draftFromPlan(plan))
   const [preview, setPreview] = useState(null)
   const [previewError, setPreviewError] = useState('')
@@ -87,9 +119,13 @@ export default function RoadmapForm({ plan, onClose, onSaved }) {
   const [touched, setTouched] = useState(false)
 
   const types = useMemo(() => sortedTypes(plan.day_types), [plan.day_types])
-  const errors = useMemo(() => validateDraft(draft, plan.day_types), [draft, plan.day_types])
+  const errors = useMemo(
+    () => validateDraft(draft, plan.day_types, { requireEnd: creating }), [draft, plan.day_types, creating],
+  )
   const invalid = Object.keys(errors).length > 0
-  const body = useMemo(() => JSON.stringify(previewBody(plan, draft)), [plan, draft])
+  const body = useMemo(
+    () => JSON.stringify(creating ? newPreviewBody(plan, draft) : previewBody(plan, draft)), [plan, draft, creating],
+  )
 
   const titleRef = useRef(null)
   useEffect(() => {
@@ -111,7 +147,8 @@ export default function RoadmapForm({ plan, onClose, onSaved }) {
     const ctrl = new AbortController()
     const timer = setTimeout(async () => {
       try {
-        setPreview(await api.previewPlan(JSON.parse(body), ctrl.signal))
+        const run = creating ? api.previewNewRoadmap : api.previewPlan
+        setPreview(await run(JSON.parse(body), ctrl.signal))
         setPreviewError('')
       } catch (e) {
         if (e.name !== 'AbortError') setPreviewError(e.message)
@@ -121,7 +158,7 @@ export default function RoadmapForm({ plan, onClose, onSaved }) {
       clearTimeout(timer)
       ctrl.abort()
     }
-  }, [body, invalid])
+  }, [body, invalid, creating])
 
   const set = (key, value) => setDraft((d) => ({ ...d, [key]: value }))
   const setGoal = (typeId, cls, value) =>
@@ -142,26 +179,37 @@ export default function RoadmapForm({ plan, onClose, onSaved }) {
     }
     setSaving(true)
     setMsg('')
+    let created = null
     try {
-      await api.saveRoadmapEdit(saveBody(plan, draft))
+      if (creating) created = await api.createRoadmap(newRoadmapBody(plan, draft))
+      else await api.saveRoadmapEdit(saveBody(plan, draft))
     } catch (err) {
       setSaving(false)
-      setMsg(`Não salvei: ${errorText(err)}`)
+      setMsg(`${text.failed}: ${errorText(err)}`)
       return
     }
     setSaving(false)
+    if (creating) {
+      await onCreated(created)
+      return
+    }
     await onSaved()
     onClose()
   }
 
   const show = (key) => (touched || key.startsWith('period-') ? errors[key] : '')
+  const endError = errors.end_date || show('end_required')
+  // Só falta o fim (tela "Novo roadmap" recém-aberta): a prévia pede a data em vez de apontar erro.
+  const onlyEnd = Object.keys(errors).length === 1 && errors.end_required
+  let invalidKind = ''
+  if (invalid) invalidKind = onlyEnd ? 'end' : 'fields'
 
   return (
     <section className="rf" aria-labelledby="rf-title">
       <div className="container">
-        <button type="button" className="btn-text rf-back" onClick={onClose}>‹ Roadmap</button>
-        <h1 className="display-xl rf-title" id="rf-title" ref={titleRef} tabIndex={-1}>Editar roadmap</h1>
-        <p className="body-lead">Ajuste o roadmap ativo: nome, datas, metas e períodos. A prévia ao lado mostra como fica antes de salvar.</p>
+        <button type="button" className="btn-text rf-back" onClick={onClose}>{text.back}</button>
+        <h1 className="display-xl rf-title" id="rf-title" ref={titleRef} tabIndex={-1}>{text.title}</h1>
+        <p className="body-lead">{text.lead}</p>
 
         <form className="rf-grid" onSubmit={save} noValidate>
           <div className="rf-main">
@@ -178,11 +226,13 @@ export default function RoadmapForm({ plan, onClose, onSaved }) {
                 <input id="rf-inicio" type="date" className="input" value={draft.start_date}
                   aria-invalid={Boolean(show('start_date'))} onChange={(e) => set('start_date', e.target.value)} />
               </Field>
-              <Field id="rf-fim" label="Termina em" hint="(opcional)" error={errors.end_date}>
+              <Field id="rf-fim" label="Termina em" hint={creating ? '' : '(opcional)'} error={endError}>
                 <input id="rf-fim" type="date" className="input" value={draft.end_date} min={draft.start_date}
-                  aria-invalid={Boolean(errors.end_date)} aria-describedby="rf-fim-dica"
+                  aria-invalid={Boolean(endError)} aria-describedby={creating ? undefined : 'rf-fim-dica'}
                   onChange={(e) => set('end_date', e.target.value)} />
-                <p className="caption muted" id="rf-fim-dica">Vazio: o fim vira a previsão de término ao salvar.</p>
+                {!creating && (
+                  <p className="caption muted" id="rf-fim-dica">Vazio: o fim vira a previsão de término ao salvar.</p>
+                )}
               </Field>
             </div>
 
@@ -234,7 +284,7 @@ export default function RoadmapForm({ plan, onClose, onSaved }) {
                   </tbody>
                 </table>
               </div>
-              <p className="caption muted">Cada célula aceita só 1h, 2h, 3h, 4h, 6h ou 8h. O horário é só informativo, sem lembrete. Mudar uma meta vale de hoje em diante.</p>
+              <p className="caption muted">Cada célula aceita só 1h, 2h, 3h, 4h, 6h ou 8h. O horário é só informativo, sem lembrete.{text.goalsNote}</p>
             </div>
 
             <div className="rf-section">
@@ -277,13 +327,14 @@ export default function RoadmapForm({ plan, onClose, onSaved }) {
             <div className="rf-actions">
               {msg && <p className="rf-error" role="alert">{msg}</p>}
               <button type="button" className="btn btn-outline" onClick={onClose}>Cancelar</button>
-              <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? 'Salvando…' : 'Salvar'}</button>
+              <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? text.busy : text.submit}</button>
             </div>
           </div>
 
           <aside className="card rf-preview" aria-live="polite">
             <p className="caption-upper">Como vai ficar</p>
-            <Preview preview={preview} error={previewError} invalid={invalid} draft={draft} dayTypes={plan.day_types} />
+            <Preview preview={preview} error={previewError} invalid={invalidKind} draft={draft} dayTypes={plan.day_types}
+              creating={creating} note={text.previewNote} />
           </aside>
         </form>
       </div>

@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Literal, get_args
 from zoneinfo import ZoneInfo, available_timezones
 
 from fastapi import FastAPI, HTTPException, Query, Response
@@ -15,7 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import AwareDatetime, BaseModel, Field
 
 from . import agenda, engine, streak
-from .db import close_pool, get_conn, init_db, open_pool
+from .db import EXAMPLE_TZ, close_pool, get_conn, init_db, open_pool
 
 STATIC_DIR = Path(os.environ.get("STATIC_DIR", Path(__file__).resolve().parent.parent / "static"))
 
@@ -987,6 +987,8 @@ def roadmap_out(conn, roadmap: dict, studied: dict[str, int]) -> dict:
     logged = logged_by_item(item_minutes_by_day(conn, rid))
     counted = [it for n in nodes for it in n["items"] if it["status"] != "skipped"]
     _, finish = engine.project(nodes, plan, studied, today(roadmap["timezone"]), logged)
+    if not counted:
+        finish = None  # roadmap sem itens (recém-criado): "Sem previsão de fim", não "termina hoje"
     return {
         "id": rid,
         "title": roadmap["title"],
@@ -1051,6 +1053,118 @@ def record_activation(conn, t: date, roadmap_id: str, previous_id: str) -> None:
            ON CONFLICT (active_from) DO UPDATE SET roadmap_id = excluded.roadmap_id, created_at = now()""",
         (t, roadmap_id),
     )
+
+
+# ---------------------------------------------------------------- novo roadmap (MOL-92 PR B)
+
+MAX_ROADMAPS = 50  # só "ativo" e "pausado", sem excluir: um teto contra lista sem fim
+GoalKind = Literal["work_college", "work_only", "work_vacation"]
+Kind = Literal["work_college", "work_only", "work_vacation", "off"]
+# Os 4 tipos de dia de todo roadmap, como no create_plan (0005): sufixo do id e nome.
+NEW_DAY_TYPES = {
+    "work_college": ("work-college", "Trabalho e faculdade"),
+    "work_only": ("work-only", "Trabalho sem faculdade"),
+    "work_vacation": ("work-vacation", "Férias do trabalho"),
+    "off": ("off", "Off"),
+}
+
+
+class NewPeriodIn(BaseModel):
+    kind: Kind  # o roadmap ainda não existe: o período diz o tipo de dia pelo tipo, não pelo id
+    start_date: PlanDate
+    end_date: PlanDate
+    label: str = Field(default="", max_length=200)
+
+
+class NewDraftIn(BaseModel):
+    """Rascunho da tela "Novo roadmap": as 3 metas de cada tipo e os períodos, por tipo de dia."""
+    start_date: PlanDate
+    end_date: PlanDate  # sem itens ainda, não há previsão para calcular o fim
+    goals: dict[GoalKind, GoalsIn]
+    schedules: dict[Kind, Annotated[str, Field(max_length=60)]] = Field(default_factory=dict)
+    periods: list[NewPeriodIn] = Field(default_factory=list, max_length=PREVIEW_MAX_PERIODS)
+
+
+class NewRoadmapIn(NewDraftIn):
+    title: str = Field(max_length=120)
+    objective: str = Field(default="", max_length=500)
+
+
+def new_plan(rid: str, body: NewDraftIn) -> engine.Plan:
+    """O plano do roadmap novo, com as mesmas validações da tela "Editar roadmap"."""
+    check_plan_dates(body.start_date, body.end_date)
+    if set(body.goals) != set(get_args(GoalKind)):
+        raise HTTPException(422, "Informe as metas dos 3 tipos de dia com meta")
+    ids = {k: f"{rid}-{suffix}" for k, (suffix, _) in NEW_DAY_TYPES.items()}
+    types = {
+        ids[k]: {"id": ids[k], "kind": k, "name": name, "topics_per_day": None,
+                 "schedule": body.schedules.get(k, "").strip()}
+        for k, (_, name) in NEW_DAY_TYPES.items()
+    }
+    goals = engine.build_goals(
+        {"day_type_id": ids[k], "day_class": cls, "valid_from": body.start_date, "minutes": minutes}
+        for k, g in body.goals.items() for cls, minutes in g.model_dump().items()
+    )
+    plan = engine.Plan(start=body.start_date, end=body.end_date, default_day_type_id=ids["work_college"],
+                       day_types=types, goals=goals)
+    drafts = [DraftPeriodIn(day_type_id=ids[p.kind], start_date=p.start_date, end_date=p.end_date, label=p.label)
+              for p in body.periods]
+    return replace(plan, periods=draft_periods(plan, drafts))
+
+
+@app.post("/api/roadmaps/preview", responses=errors(422, 503))
+def preview_new_roadmap(body: NewDraftIn):
+    """Prévia "Como vai ficar" da tela "Novo roadmap", sem gravar nada. Sem itens, sem previsão."""
+    with get_conn() as conn:
+        t = today(load_roadmap(conn)["timezone"])
+    plan = new_plan("novo", body)
+    return {
+        "start_date": plan.start.isoformat(),
+        "end_date": plan.end.isoformat(),
+        "end_auto": False,
+        "today": t.isoformat(),
+        "totals": engine.totals(plan),
+        "segments": engine.segments(plan),
+        "projected_finish": None,
+        "pace": None,
+        "days_late": None,
+    }
+
+
+@app.post("/api/roadmaps", status_code=201, responses=errors(422))
+def create_roadmap(body: NewRoadmapIn):
+    """Cria um roadmap pausado, sem trilhas nem itens: o ativo não muda ("Tornar ativo" é o PUT
+    /api/roadmaps/active). O fuso vem do roadmap ativo."""
+    title = body.title.strip()
+    if not title:
+        raise HTTPException(422, "O roadmap precisa de um nome")
+    rid = f"r-{secrets.token_hex(6)}"
+    plan = new_plan(rid, body)
+    with get_conn() as conn:
+        # Trava os roadmaps, como a troca do ativo: dois "Gerar timeline" juntos não passam do teto.
+        rows = conn.execute("SELECT id, active, timezone FROM roadmaps ORDER BY id FOR UPDATE").fetchall()
+        if len(rows) >= MAX_ROADMAPS:
+            raise HTTPException(422, f"No máximo {MAX_ROADMAPS} roadmaps")
+        tz = next((r["timezone"] for r in rows if r["active"]), EXAMPLE_TZ)
+        conn.execute(
+            """INSERT INTO roadmaps (id, title, objective, start_date, end_date, timezone, default_day_type_id)
+               VALUES (%s, %s, %s, %s, %s, %s, %s)""",
+            (rid, title, body.objective.strip(), plan.start, plan.end, tz, plan.default_day_type_id),
+        )
+        for dt in plan.day_types.values():
+            conn.execute(
+                "INSERT INTO day_types (id, roadmap_id, kind, name, schedule) VALUES (%s, %s, %s, %s, %s)",
+                (dt["id"], rid, dt["kind"], dt["name"], dt["schedule"]),
+            )
+        for (tid, cls), history in plan.goals.items():
+            for valid_from, minutes in history:
+                conn.execute(
+                    "INSERT INTO day_type_goals (day_type_id, day_class, valid_from, minutes) VALUES (%s, %s, %s, %s)",
+                    (tid, cls, valid_from, minutes),
+                )
+        write_periods(conn, rid, [], plan.periods)
+        row = conn.execute(f"SELECT {ROADMAP_COLS} FROM roadmaps WHERE id = %s", (rid,)).fetchone()
+        return roadmap_out(conn, row, studied_by_day(conn))
 
 
 # Front-end (build do Vite) servido pelo próprio FastAPI: um monólito, uma porta.
