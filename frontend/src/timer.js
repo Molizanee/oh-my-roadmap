@@ -1,0 +1,253 @@
+// Regras do timer da sessão (MOL-87), sem React, para dar para testar com node --test.
+// Um timer só, ligado a um item. O estado fica no localStorage: recarregar a página não perde o timer.
+// Os tempos são em ms desde a época (Date.now()), então o timer não depende de o navegador rodar
+// setInterval em dia: em aba de segundo plano o relógio atrasa, mas o tempo vem sempre de `now`.
+import { fmtMin } from './api.js'
+
+export const SESSION_MAX_MIN = 45
+export const STORAGE_KEY = 'omr.session-timer.v1'
+const MIN_MS = 60000
+
+/** Minutos da sessão: 45, ou o que falta no item se for menos. 0 quando não há o que estudar. */
+export function sessionLength(item, minutes) {
+  const candidates = [SESSION_MAX_MIN, minutes, item?.session_min, item?.left_min]
+    .filter((v) => Number.isFinite(v))
+  return Math.max(0, Math.floor(Math.min(...candidates)))
+}
+
+/**
+ * Cria o timer já rodando.
+ * day: dia em que a sessão começou (fica nele, mesmo se acabar depois da meia-noite).
+ * legend: { section, position: { index, total } | null } para a legenda.
+ */
+export function createTimer({ item, minutes, day, section = '', position = null }, now) {
+  const length = sessionLength(item, minutes)
+  return {
+    itemId: item.id,
+    nodeId: item.node_id || null,
+    title: item.title,
+    section,
+    position,
+    day,
+    startedAt: now, // identifica a sessão entre abas e recargas
+    durationMs: length * MIN_MS,
+    leftBeforeMin: Number.isFinite(item.left_min) ? item.left_min : null,
+    elapsedMs: 0, // tempo rodado até o último pause
+    runningSince: now, // null quando pausado
+    pausedAt: null,
+    phase: 'running', // running | paused | finished
+    savedMinutes: null, // minutos que o fim grava (0 não grava nada)
+    saved: false, // true depois de gravar (ou de ver que não há o que gravar)
+  }
+}
+
+export function elapsed(t, now) {
+  const running = t.runningSince === null ? 0 : Math.max(0, now - t.runningSince)
+  return Math.min(t.durationMs, t.elapsedMs + running)
+}
+
+export function remaining(t, now) {
+  return Math.max(0, t.durationMs - elapsed(t, now))
+}
+
+export function isExpired(t, now) {
+  return t.phase !== 'finished' && remaining(t, now) === 0
+}
+
+export function pause(t, now) {
+  if (t.phase !== 'running') return t
+  return { ...t, elapsedMs: elapsed(t, now), runningSince: null, pausedAt: now, phase: 'paused' }
+}
+
+export function resume(t, now) {
+  if (t.phase !== 'paused') return t
+  return { ...t, runningSince: now, pausedAt: null, phase: 'running' }
+}
+
+/** Minutos inteiros que a sessão soma se terminar agora (12:46 soma 12). */
+export function wholeMinutes(t, now) {
+  return Math.floor(elapsed(t, now) / MIN_MS)
+}
+
+/** Fecha o timer: congela o tempo e guarda os minutos que vão ser gravados. */
+export function finish(t, now) {
+  const done = elapsed(t, now)
+  return { ...t, elapsedMs: done, runningSince: null, pausedAt: null, phase: 'finished', savedMinutes: Math.floor(done / MIN_MS) }
+}
+
+export function pausedFor(t, now) {
+  return t.phase === 'paused' && t.pausedAt !== null ? Math.max(0, now - t.pausedAt) : 0
+}
+
+/** 1925000 -> "32:05". Restante arredonda para cima (mostra 45:00 no começo e 00:00 só no fim). */
+export function clock(ms, roundUp = false) {
+  const total = roundUp ? Math.ceil(ms / 1000) : Math.floor(ms / 1000)
+  const m = Math.floor(total / 60)
+  const s = total % 60
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+}
+
+/** "Sessão · SWE · Item 2 de 8 do dia", "Sessão pausada · SWE · Adiantado", "Tempo esgotado · SWE · ...". */
+export function legend(t) {
+  let head = { running: 'Sessão', paused: 'Sessão pausada', finished: 'Tempo esgotado' }[t.phase]
+  if (t.phase === 'finished' && t.elapsedMs < t.durationMs) head = 'Sessão encerrada'
+  const where = t.position ? `Item ${t.position.index} de ${t.position.total} do dia` : 'Adiantado'
+  return [head, t.section, where].filter(Boolean).join(' · ')
+}
+
+/** O que falta no item depois desta sessão: "faltam 2h15 no item" ou "esta sessão fecha o item". */
+export function leftAfterText(t) {
+  if (t.leftBeforeMin === null) return ''
+  const left = t.leftBeforeMin - Math.round(t.durationMs / MIN_MS)
+  return left > 0 ? `faltam ${fmtMin(left)} no item` : 'esta sessão fecha o item'
+}
+
+// ------------------------------------------------------------------ persistência
+
+// O timer salvo passa sempre por cleanTimer, na leitura e na escrita: só campos conhecidos, com tipo e formato
+// conferidos. Dado de outra versão, editado à mão ou de outra aba com formato errado vira null.
+const PHASES = { running: 'running', paused: 'paused', finished: 'finished' }
+const ID_RE = /^[\w.:-]{1,200}$/
+const DAY_RE = /^(\d{4})-(\d{2})-(\d{2})$/
+
+const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null)
+const id = (v) => (typeof v === 'string' && ID_RE.test(v) ? v : null)
+const text = (v) => (typeof v === 'string' ? v.slice(0, 300) : '')
+
+function cleanDay(v) {
+  const m = typeof v === 'string' ? DAY_RE.exec(v) : null
+  return m ? `${m[1]}-${m[2]}-${m[3]}` : null
+}
+
+function cleanPosition(p) {
+  const index = num(p?.index)
+  const total = num(p?.total)
+  return index !== null && total !== null && index >= 1 && index <= total
+    ? { index: Math.floor(index), total: Math.floor(total) }
+    : null
+}
+
+/** Timer só com campos válidos, ou null. */
+export function cleanTimer(t) {
+  if (!t || typeof t !== 'object') return null
+  const out = {
+    itemId: id(t.itemId),
+    nodeId: id(t.nodeId),
+    title: text(t.title),
+    section: text(t.section),
+    position: cleanPosition(t.position),
+    day: cleanDay(t.day),
+    startedAt: num(t.startedAt),
+    durationMs: num(t.durationMs),
+    leftBeforeMin: num(t.leftBeforeMin),
+    elapsedMs: num(t.elapsedMs),
+    runningSince: num(t.runningSince),
+    pausedAt: num(t.pausedAt),
+    phase: Object.hasOwn(PHASES, t.phase) ? PHASES[t.phase] : null,
+    savedMinutes: num(t.savedMinutes),
+    saved: t.saved === true,
+  }
+  const ok = out.itemId && out.day && out.phase && out.startedAt !== null && out.elapsedMs !== null
+    && out.durationMs > 0 && (out.phase !== 'running' || out.runningSince !== null)
+  return ok ? out : null
+}
+
+/** Lê o timer salvo. Dado inválido ou de outra versão vira null (e não quebra a página). */
+export function loadTimer(storage) {
+  try {
+    const raw = storage.getItem(STORAGE_KEY)
+    return raw ? cleanTimer(JSON.parse(raw)) : null
+  } catch {
+    return null
+  }
+}
+
+export function saveTimer(storage, t) {
+  try {
+    const clean = t ? cleanTimer(t) : null
+    if (clean) storage.setItem(STORAGE_KEY, JSON.stringify(clean))
+    else storage.removeItem(STORAGE_KEY)
+  } catch {
+    // Sem localStorage (modo privado cheio, bloqueio): o timer segue só na memória.
+  }
+}
+
+function storageWorks(storage) {
+  try {
+    storage.setItem(`${STORAGE_KEY}.probe`, '1')
+    storage.removeItem(`${STORAGE_KEY}.probe`)
+    return true
+  } catch {
+    return false
+  }
+}
+
+export const LOCK_NAME = 'omr-session-timer'
+
+/**
+ * Encerra a sessão e grava os minutos inteiros com o item (POST /api/sessions). Sessão de 0 min não é gravada.
+ * Com o app aberto em duas abas, só uma grava: a gravação roda sob um Web Lock (quando o navegador tem) e
+ * confere no localStorage se esta sessão ainda é a atual e se outra aba já gravou.
+ * Sem Web Lock (http fora do localhost), duas abas podem mandar o POST juntas: o início da sessão vai como
+ * `started_at`, a chave de idempotência, e o banco grava a sessão uma vez só.
+ * Devolve o timer gravado, ou null quando a sessão já foi fechada em outra aba.
+ * Se o POST falhar, o timer fica salvo como encerrado e não gravado: tentar de novo grava os mesmos minutos.
+ */
+export async function finishAndSave(t, now, { storage, post, locks }) {
+  const run = async () => {
+    const shared = storageWorks(storage)
+    const stored = shared ? loadTimer(storage) : t
+    if (!stored || stored.startedAt !== t.startedAt) return null
+    if (stored.saved) return stored
+    const closed = stored.phase === 'finished' ? stored : finish(stored, now)
+    saveTimer(storage, closed)
+    if (closed.savedMinutes > 0) {
+      await post({
+        day: closed.day,
+        minutes: closed.savedMinutes,
+        item_id: closed.itemId,
+        note: '',
+        started_at: new Date(closed.startedAt).toISOString(),
+      })
+    }
+    const done = { ...closed, saved: true }
+    saveTimer(storage, done)
+    return done
+  }
+  return locks?.request ? locks.request(LOCK_NAME, run) : run()
+}
+
+// ------------------------------------------------------------------ notificação e data
+
+/**
+ * Estado da notificação do navegador:
+ * - unsupported: o navegador não tem a API, ou o endereço não é seguro (http fora do localhost);
+ * - default: ainda não perguntou; granted: liberada; denied: bloqueada nas configurações do site.
+ */
+export function notificationState(win) {
+  if (!win || !('Notification' in win) || win.isSecureContext === false) return 'unsupported'
+  const p = win.Notification.permission
+  return ['default', 'granted', 'denied'].includes(p) ? p : 'unsupported'
+}
+
+/** Data de hoje (ISO) no fuso do roadmap. Sem fuso válido, usa a data local do navegador. */
+export function zonedIso(now, timeZone) {
+  const dt = new Date(now)
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' })
+      .formatToParts(dt)
+    const get = (type) => parts.find((p) => p.type === type).value
+    return `${get('year')}-${get('month')}-${get('day')}`
+  } catch {
+    const p = (n) => String(n).padStart(2, '0')
+    return `${dt.getFullYear()}-${p(dt.getMonth() + 1)}-${p(dt.getDate())}`
+  }
+}
+
+/** Posição do item na agenda de hoje (Item x de y do dia), ou null quando é um item adiantado. */
+export function positionInToday(agenda, itemId) {
+  const today = agenda?.days?.find((d) => d.date === agenda.today)
+  const items = today?.items || []
+  const i = items.findIndex((it) => it.id === itemId)
+  return i < 0 ? null : { index: i + 1, total: items.length }
+}

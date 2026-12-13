@@ -5,7 +5,7 @@ import {
 } from '../today.js'
 
 // Card "Estudo de hoje" (MOL-86, Paper "Estudo de hoje: estados"): resumo do dia, itens da agenda e ação.
-// O timer da sessão é do MOL-87: aqui o card só escolhe o item e os minutos e chama onStart.
+// O card só escolhe o item e os minutos e chama onStart; o timer da sessão (MOL-87) fica no SessionTimer.
 
 function CheckIcon() {
   return (
