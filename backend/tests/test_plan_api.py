@@ -209,7 +209,8 @@ def test_m1_goal_saved_on_first_goal_day_keeps_past(client, monkeypatch, now, go
     assert statuses[:5] == ["met", "met", "met", "protected", "met"]
     assert all(s == "met" for s in statuses[5:])
     current, shields, _ = before["streak"]
-    assert current >= 6 and shields == 1
+    assert current == len(statuses) - 1  # o dia protegido não soma
+    assert shields == 1
 
     r = client.put(f"/api/day-types/{COLLEGE}/goal", json=new_goals)
     assert r.status_code == 200
