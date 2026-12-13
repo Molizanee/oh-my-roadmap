@@ -116,6 +116,48 @@ def totals(plan: Plan) -> dict:
             "by_day_type": list(by_type.values())}
 
 
+def apply_goal(
+    rows: list[tuple[date, int]], plan_start: date, valid_from: date, minutes: int,
+) -> list[tuple[date, int]]:
+    """A troca de meta de uma classe, em memória, com as mesmas regras do PUT da meta
+    (main.put_goal): a meta nova vale de `valid_from` em diante e nenhum dia antes dele muda.
+    Se as metas só começam em `valid_from` ou depois e o plano começou antes, a meta que o
+    passado usa fica fixada no início do plano. Linhas depois de `valid_from` saem."""
+    out = dict(rows)
+    if rows and rows[0][0] >= valid_from and plan_start < valid_from:
+        out.setdefault(plan_start, rows[0][1])
+    out = {vf: m for vf, m in out.items() if vf <= valid_from}
+    out[valid_from] = minutes
+    return sorted(out.items())
+
+
+def overlapping_period(
+    periods: list[dict], day_type_id: str, start: date, end: date, exclude_id: str | None = None,
+) -> dict | None:
+    """Primeiro período do mesmo tipo de dia que se cruza com [start, end]. Tipos diferentes
+    podem se cruzar: vale o mais específico (ver resolve)."""
+    for p in periods:
+        if p.get("id") is not None and p.get("id") == exclude_id:
+            continue
+        if p["day_type_id"] == day_type_id and p["start_date"] <= end and start <= p["end_date"]:
+            return p
+    return None
+
+
+def segments(plan: Plan) -> list[dict]:
+    """Dias seguidos do plano com o mesmo tipo e o mesmo rótulo (faixa da prévia)."""
+    out: list[dict] = []
+    for info in days(plan, plan.start, plan.end):
+        last = out[-1] if out else None
+        if last and last["day_type_id"] == info["day_type_id"] and last["label"] == info["label"]:
+            last["end_date"] = info["date"]
+            last["days"] += 1
+        else:
+            out.append({"start_date": info["date"], "end_date": info["date"], "days": 1,
+                        "day_type_id": info["day_type_id"], "kind": info["kind"], "label": info["label"]})
+    return out
+
+
 def capacity_on(plan: Plan, d: date) -> int:
     """Minutos de estudo previstos na data, para a projeção.
 

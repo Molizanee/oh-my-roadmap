@@ -260,13 +260,17 @@ def test_periods_are_capped_per_roadmap(client):
             (main.MAX_PERIODS - 1,),
         )
     assert count() == main.MAX_PERIODS - 1
-    body = {"day_type_id": "ai-engineer-off", "start_date": "2027-02-20", "end_date": "2027-02-21", "label": ""}
-    assert client.post("/api/periods", json=body).status_code == 201  # o 500º ainda entra
-    r = client.post("/api/periods", json=body)
+    # Datas livres a cada pedido: períodos do mesmo tipo não podem se cruzar (MOL-91).
+    def body(start, end):
+        return {"day_type_id": "ai-engineer-off", "start_date": start, "end_date": end, "label": ""}
+
+    assert client.post("/api/periods", json=body("2027-02-20", "2027-02-21")).status_code == 201  # o 500º ainda entra
+    r = client.post("/api/periods", json=body("2027-02-22", "2027-02-23"))
     assert r.status_code == 422
     assert r.json()["detail"] == "O roadmap pode ter no máximo 500 períodos"
     assert count() == main.MAX_PERIODS
-    assert client.put("/api/periods/cap-1", json=body).status_code == 200  # editar continua liberado
+    edit = client.put("/api/periods/cap-1", json=body("2027-02-24", "2027-02-25"))
+    assert edit.status_code == 200  # editar continua liberado
 
 
 @pytest.mark.parametrize(

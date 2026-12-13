@@ -1,0 +1,292 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { api } from '../api.js'
+import {
+  CLASSES, LABEL_MAX, OBJECTIVE_MAX, SCHEDULE_MAX, TITLE_MAX, distribution, draftFromPlan, forecast, goalText,
+  errorText, hoursPerDay, hoursText, newPeriod, previewBody, saveBody, sortedTypes, summaryLine, validateDraft,
+} from '../roadmapForm.js'
+import './RoadmapForm.css'
+
+const PREVIEW_DELAY_MS = 400
+
+function Field({ id, label, hint, error, children }) {
+  return (
+    <div className="rf-field">
+      <label className="rf-label" htmlFor={id}>
+        {label}
+        {hint && <span className="muted"> {hint}</span>}
+      </label>
+      {children}
+      {error && <p className="rf-error" id={`${id}-erro`}>{error}</p>}
+    </div>
+  )
+}
+
+function Swatch({ kind }) {
+  return <span className={`rf-swatch rf-${kind}`} aria-hidden="true" />
+}
+
+function Preview({ preview, error, invalid, draft, dayTypes }) {
+  if (invalid) return <p className="caption muted">Corrija os campos marcados para ver a prévia.</p>
+  if (error) return <p className="rf-error">Não consegui calcular a prévia: {error}</p>
+  if (!preview) return <p className="caption muted">Calculando…</p>
+  const total = preview.totals.days || 1
+  const end = forecast(preview)
+  return (
+    <>
+      <p className="rf-total">{hoursText(preview.totals.total_min)} de estudo</p>
+      <p className="caption muted rf-sub">{summaryLine(preview)}</p>
+      <div className="rf-strip" aria-hidden="true">
+        {preview.segments.map((s) => (
+          <span
+            key={s.start_date}
+            className={`rf-seg rf-${s.kind}`}
+            style={{ flexGrow: s.days, flexBasis: `${(s.days / total) * 100}%` }}
+            title={`${s.label || ''} ${s.start_date} a ${s.end_date}`.trim()}
+          />
+        ))}
+      </div>
+      <ul className="rf-dist">
+        {distribution(preview, dayTypes).map((r) => (
+          <li key={r.id}>
+            <Swatch kind={r.kind} />
+            <span className="rf-dist-name">{r.name}</span>
+            <span className="muted">{r.days} {r.days === 1 ? 'dia' : 'dias'}</span>
+            <strong>{hoursText(r.minutes)}</strong>
+          </li>
+        ))}
+      </ul>
+      <div className="rf-box">
+        <p className="caption-upper">Horas por dia</p>
+        <ul className="rf-hours">
+          {hoursPerDay(dayTypes, draft).map((h) => (
+            <li key={h.id}>
+              <Swatch kind={h.kind} />
+              <div>
+                <p className="rf-hours-name">{h.name}</p>
+                <p className="caption muted">{h.text}{h.schedule && `, ${h.schedule}`}</p>
+              </div>
+            </li>
+          ))}
+        </ul>
+      </div>
+      <p className="rf-forecast">
+        {end.date ? <>Previsão de término: <strong>{end.date}</strong></> : end.note}
+        {end.date && end.note && <span className={preview.days_late ? 'rf-late' : 'ok'}> · {end.note}</span>}
+      </p>
+      <p className="caption muted">Dias off não geram atraso. Mudar uma meta vale de hoje em diante: os dias que já passaram não mudam.</p>
+    </>
+  )
+}
+
+export default function RoadmapForm({ plan, onClose, onSaved }) {
+  const [draft, setDraft] = useState(() => draftFromPlan(plan))
+  const [preview, setPreview] = useState(null)
+  const [previewError, setPreviewError] = useState('')
+  const [msg, setMsg] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [touched, setTouched] = useState(false)
+
+  const types = useMemo(() => sortedTypes(plan.day_types), [plan.day_types])
+  const errors = useMemo(() => validateDraft(draft, plan.day_types), [draft, plan.day_types])
+  const invalid = Object.keys(errors).length > 0
+  const body = useMemo(() => JSON.stringify(previewBody(plan, draft)), [plan, draft])
+
+  const titleRef = useRef(null)
+  useEffect(() => {
+    titleRef.current?.focus()
+    const onKey = (e) => e.key === 'Escape' && onClose()
+    window.addEventListener('keydown', onKey)
+    // A tela de edição cobre a página: só ela rola enquanto está aberta.
+    const overflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      document.body.style.overflow = overflow
+    }
+  }, [onClose])
+
+  // Prévia "Como vai ficar": calculada no servidor sem gravar, um pouco depois da última mudança.
+  useEffect(() => {
+    if (invalid) return undefined
+    const ctrl = new AbortController()
+    const timer = setTimeout(async () => {
+      try {
+        setPreview(await api.previewPlan(JSON.parse(body), ctrl.signal))
+        setPreviewError('')
+      } catch (e) {
+        if (e.name !== 'AbortError') setPreviewError(e.message)
+      }
+    }, PREVIEW_DELAY_MS)
+    return () => {
+      clearTimeout(timer)
+      ctrl.abort()
+    }
+  }, [body, invalid])
+
+  const set = (key, value) => setDraft((d) => ({ ...d, [key]: value }))
+  const setGoal = (typeId, cls, value) =>
+    setDraft((d) => ({ ...d, goals: { ...d.goals, [typeId]: { ...d.goals[typeId], [cls]: Number(value) } } }))
+  const setSchedule = (typeId, value) => setDraft((d) => ({ ...d, schedules: { ...d.schedules, [typeId]: value } }))
+  const setPeriod = (key, field, value) =>
+    setDraft((d) => ({ ...d, periods: d.periods.map((p) => (p.key === key ? { ...p, [field]: value } : p)) }))
+  const removePeriod = (key) => setDraft((d) => ({ ...d, periods: d.periods.filter((p) => p.key !== key) }))
+  const addPeriod = () =>
+    setDraft((d) => ({ ...d, periods: [...d.periods, newPeriod(plan.today, plan.day_types)] }))
+
+  const save = async (e) => {
+    e.preventDefault()
+    setTouched(true)
+    if (invalid) {
+      setMsg('Corrija os campos marcados antes de salvar.')
+      return
+    }
+    setSaving(true)
+    setMsg('')
+    try {
+      await api.saveRoadmapEdit(saveBody(plan, draft))
+    } catch (err) {
+      setSaving(false)
+      setMsg(`Não salvei: ${errorText(err)}`)
+      return
+    }
+    setSaving(false)
+    await onSaved()
+    onClose()
+  }
+
+  const show = (key) => (touched || key.startsWith('period-') ? errors[key] : '')
+
+  return (
+    <section className="rf" aria-labelledby="rf-title">
+      <div className="container">
+        <button type="button" className="btn-text rf-back" onClick={onClose}>‹ Roadmap</button>
+        <h1 className="display-xl rf-title" id="rf-title" ref={titleRef} tabIndex={-1}>Editar roadmap</h1>
+        <p className="body-lead">Ajuste o roadmap ativo: nome, datas, metas e períodos. A prévia ao lado mostra como fica antes de salvar.</p>
+
+        <form className="rf-grid" onSubmit={save} noValidate>
+          <div className="rf-main">
+            <Field id="rf-nome" label="Nome do roadmap" error={show('title')}>
+              <input id="rf-nome" className="input rf-name" value={draft.title} maxLength={TITLE_MAX}
+                aria-invalid={Boolean(show('title'))} onChange={(e) => set('title', e.target.value)} />
+            </Field>
+            <Field id="rf-objetivo" label="Objetivo">
+              <input id="rf-objetivo" className="input" value={draft.objective} maxLength={OBJECTIVE_MAX}
+                onChange={(e) => set('objective', e.target.value)} />
+            </Field>
+            <div className="rf-row">
+              <Field id="rf-inicio" label="Começa em" error={show('start_date')}>
+                <input id="rf-inicio" type="date" className="input" value={draft.start_date}
+                  aria-invalid={Boolean(show('start_date'))} onChange={(e) => set('start_date', e.target.value)} />
+              </Field>
+              <Field id="rf-fim" label="Termina em" hint="(opcional)" error={errors.end_date}>
+                <input id="rf-fim" type="date" className="input" value={draft.end_date} min={draft.start_date}
+                  aria-invalid={Boolean(errors.end_date)} aria-describedby="rf-fim-dica"
+                  onChange={(e) => set('end_date', e.target.value)} />
+                <p className="caption muted" id="rf-fim-dica">Vazio: o fim vira a previsão de término ao salvar.</p>
+              </Field>
+            </div>
+
+            <div className="rf-section">
+              <div className="rf-section-head">
+                <h2 className="caption-upper">Meta diária por tipo de dia</h2>
+                <span className="caption muted">Por tipo de dia e dia da semana</span>
+              </div>
+              <div className="rf-card">
+                <table className="goal-grid rf-goals">
+                  <thead>
+                    <tr>
+                      <th scope="col"><span className="caption muted">Tipo de dia</span></th>
+                      {CLASSES.map(([c, label]) => (
+                        <th scope="col" key={c}><span className="caption muted">{label}</span></th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {types.map((t) => (
+                      <tr key={t.id}>
+                        <th scope="row">
+                          <div className="rf-type">
+                            <Swatch kind={t.kind} />
+                            <div>
+                              <span>{t.name}</span>
+                              {t.goals && (
+                                <input className="input rf-schedule" value={draft.schedules[t.id]} maxLength={SCHEDULE_MAX}
+                                  placeholder="Horário, ex.: 06:00 a 09:00" aria-label={`${t.name}, horário de estudo`}
+                                  onChange={(e) => setSchedule(t.id, e.target.value)} />
+                              )}
+                            </div>
+                          </div>
+                        </th>
+                        {t.goals ? (
+                          CLASSES.map(([c, label]) => (
+                            <td key={c}>
+                              <select className="input" aria-label={`${t.name}, ${label}`} value={draft.goals[t.id][c]}
+                                onChange={(e) => setGoal(t.id, c, e.target.value)}>
+                                {plan.goal_options.map((m) => <option key={m} value={m}>{goalText(m)}</option>)}
+                              </select>
+                            </td>
+                          ))
+                        ) : (
+                          <td colSpan={CLASSES.length} className="muted">Sem meta, em qualquer dia da semana</td>
+                        )}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <p className="caption muted">Cada célula aceita só 1h, 2h, 3h, 4h, 6h ou 8h. O horário é só informativo, sem lembrete. Mudar uma meta vale de hoje em diante.</p>
+            </div>
+
+            <div className="rf-section">
+              <div className="rf-section-head">
+                <h2 className="caption-upper">Períodos especiais</h2>
+                <span className="caption muted">
+                  Fora deles vale {plan.day_types.find((t) => t.id === plan.default_day_type_id)?.name || 'o tipo padrão'}
+                </span>
+              </div>
+              <ul className="rf-card rf-periods">
+                {draft.periods.map((p) => {
+                  const err = errors[`period-${p.key}`]
+                  return (
+                    <li key={p.key} className="rf-period">
+                      <div className="rf-period-fields">
+                        <input type="date" className="input rf-p-start" value={p.start_date} aria-label="Início do período"
+                          aria-invalid={Boolean(err)} onChange={(e) => setPeriod(p.key, 'start_date', e.target.value)} />
+                        <input type="date" className="input rf-p-end" value={p.end_date} aria-label="Fim do período"
+                          aria-invalid={Boolean(err)} onChange={(e) => setPeriod(p.key, 'end_date', e.target.value)} />
+                        <input className="input rf-p-label" value={p.label} maxLength={LABEL_MAX} placeholder="Nome, ex.: Viagem"
+                          aria-label="Nome do período" onChange={(e) => setPeriod(p.key, 'label', e.target.value)} />
+                        <select className="input rf-p-type" value={p.day_type_id} aria-label="Tipo de dia do período"
+                          onChange={(e) => setPeriod(p.key, 'day_type_id', e.target.value)}>
+                          {types.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+                        </select>
+                        <button type="button" className="btn-icon rf-remove" aria-label={`Remover o período ${p.label || ''}`.trim()}
+                          title="Remover" onClick={() => removePeriod(p.key)}>×</button>
+                      </div>
+                      {err && <p className="rf-error">{err}</p>}
+                    </li>
+                  )
+                })}
+                <li className="rf-period">
+                  <button type="button" className="btn-text" onClick={addPeriod}>+ Adicionar período</button>
+                </li>
+              </ul>
+              <p className="caption muted">Períodos do mesmo tipo não podem se cruzar. Quando os tipos são diferentes, vale o mais específico: Off, depois férias do trabalho, depois trabalho sem faculdade.</p>
+            </div>
+
+            <div className="rf-actions">
+              {msg && <p className="rf-error" role="alert">{msg}</p>}
+              <button type="button" className="btn btn-outline" onClick={onClose}>Cancelar</button>
+              <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? 'Salvando…' : 'Salvar'}</button>
+            </div>
+          </div>
+
+          <aside className="card rf-preview" aria-live="polite">
+            <p className="caption-upper">Como vai ficar</p>
+            <Preview preview={preview} error={previewError} invalid={invalid} draft={draft} dayTypes={plan.day_types} />
+          </aside>
+        </form>
+      </div>
+    </section>
+  )
+}

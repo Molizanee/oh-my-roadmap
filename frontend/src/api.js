@@ -31,6 +31,10 @@ export const api = {
   updatePeriod: (id, payload) =>
     request(`/periods/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(payload) }),
   deletePeriod: (id) => request(`/periods/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  // Tela "Editar roadmap" (MOL-91). "Salvar": nome, datas, metas, horários e períodos numa transação só.
+  saveRoadmapEdit: (payload) => request('/plan/edit', { method: 'PUT', body: JSON.stringify(payload) }),
+  previewPlan: (payload, signal) =>
+    request('/plan/preview', { method: 'POST', body: JSON.stringify(payload), signal }),
 }
 
 export function fmtMin(min) {
