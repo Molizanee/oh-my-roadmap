@@ -41,6 +41,13 @@ export function fmtMin(min) {
   return r ? `${h}h${String(r).padStart(2, '0')}` : `${h}h`
 }
 
+const HOURS = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 })
+
+// Horas decimais no padrão pt-BR: 229.2 -> "229,2 h", 3 -> "3 h".
+export function fmtHours(hours) {
+  return `${HOURS.format(hours || 0)} h`
+}
+
 export function fmtDate(iso, withYear = false) {
   if (!iso) return '—'
   const [y, m, d] = iso.split('-')

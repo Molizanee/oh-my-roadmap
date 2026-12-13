@@ -1,4 +1,4 @@
-import { fmtDate, fmtMin } from '../api.js'
+import { fmtDate, fmtHours, fmtMin } from '../api.js'
 import StreakCard from './StreakCard.jsx'
 import { headerCaption, progressLine } from '../timeline.js'
 
@@ -43,13 +43,13 @@ export default function Hero({ summary: s, plan, agenda, streak, onLog }) {
             <span className="caption-upper">Progresso</span>
             <p className="stat-value">{itemsPct}%</p>
             <div className="bar"><span style={{ width: `${itemsPct}%` }} /></div>
-            <p className="caption muted">{s.items_done} de {s.items_total} tópicos · {fmtMin(s.total_studied_min)} estudadas</p>
+            <p className="caption muted">{s.items_done} de {s.items_total} itens · {fmtMin(s.total_studied_min)} estudadas</p>
           </article>
           <article className="card stat">
             <span className="caption-upper">Previsão de término</span>
             <p className="stat-value">{s.projected_finish ? fmtDate(s.projected_finish, true) : '—'}</p>
             <p className={`caption ${fits ? 'ok' : 'muted'}`}>
-              Faltam ~{s.hours_left}h estimadas. Até {fmtDate(s.plan_end)} cabem {s.plan_capacity_hours}h de meta.
+              Faltam ~{fmtHours(s.hours_left)} estimadas. Até {fmtDate(s.plan_end)} cabem {fmtHours(s.plan_capacity_hours)} de meta.
             </p>
           </article>
         </div>

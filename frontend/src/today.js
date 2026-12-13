@@ -65,7 +65,7 @@ export function actionFor(item) {
 
 /** Texto da direita de cada item: o tempo de hoje e o que falta (ou se termina hoje). */
 export function itemMeta(item) {
-  if (item.status === 'done') return `${fmtMin(item.minutes)} hoje · feito`
+  if (item.status === 'done') return item.minutes ? `${fmtMin(item.minutes)} hoje · feito` : 'feito'
   if (item.status === 'skipped') return 'pulado'
   if (item.finishes) return `${fmtMin(item.minutes)} hoje · termina hoje`
   return `${fmtMin(item.minutes)} hoje · faltam ${fmtMin(item.left_min)}`
