@@ -127,22 +127,40 @@ def capacity_on(plan: Plan, d: date) -> int:
     return _goal_of(plan, t, d) or 0
 
 
-def remaining_hours(items: list[dict]) -> float:
-    left = 0.0
-    for it in items:
-        if it["status"] == "pending":
-            left += it["hours"]
-        elif it["status"] == "in_progress":
-            left += it["hours"] / 2
-    return left
+def estimate_min(hours: float) -> int:
+    """Estimativa de um item em minutos (o seed guarda horas, ex.: 1.5)."""
+    return round(hours * 60)
 
 
-def project(nodes, plan: Plan, studied: dict[str, int], today: date) -> tuple[dict[str, str | None], str | None]:
-    """Distribui as horas restantes dos tópicos, em ordem, pela meta de cada dia a partir de hoje.
+def item_left_min(estimate: int, status: str, logged_min: int) -> int:
+    """O que falta num item: a estimativa menos os minutos já registrados nele, nunca abaixo
+    de 0. Concluído ou pulado não falta nada. A agenda e a previsão usam esta mesma conta."""
+    if status in ("done", "skipped"):
+        return 0
+    return max(estimate - logged_min, 0)
+
+
+def remaining_min(items: list[dict], logged: dict[str, int] | None = None) -> int:
+    """Minutos que faltam nos itens; `logged` = minutos registrados por item (sessions.item_id)."""
+    logged = logged or {}
+    return sum(
+        item_left_min(estimate_min(it["hours"]), it["status"], logged.get(it.get("id"), 0)) for it in items
+    )
+
+
+def remaining_hours(items: list[dict], logged: dict[str, int] | None = None) -> float:
+    return remaining_min(items, logged) / 60
+
+
+def project(
+    nodes, plan: Plan, studied: dict[str, int], today: date, logged: dict[str, int] | None = None,
+) -> tuple[dict[str, str | None], str | None]:
+    """Distribui o que falta nos tópicos (remaining_min), em ordem, pela meta de cada dia a partir
+    de hoje. Hoje entra com a meta menos o que já foi estudado hoje.
 
     Dia Off e dia antes do início têm capacidade 0: não recebem tópico. Devolve a data prevista
     de cada tópico e a de término (None se não termina em PROJECTION_DAYS)."""
-    queue = [(n["id"], remaining_hours(n["items"]) * 60) for n in nodes]
+    queue = [(n["id"], remaining_min(n["items"], logged)) for n in nodes]
     result: dict[str, str | None] = {n["id"]: None for n in nodes}
     d = today
     capacity = max(capacity_on(plan, d) - studied.get(d.isoformat(), 0), 0)
