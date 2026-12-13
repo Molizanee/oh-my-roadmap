@@ -9,7 +9,7 @@ import time
 import pytest
 from fastapi import HTTPException
 
-from app import db, main
+from app import db, main, seed
 from app.db import connect_direct
 from test_multi_roadmap_api import add_other_roadmap, client, counts, switch  # noqa: F401
 from test_new_roadmap_api import body, create, roadmap_ids
@@ -44,8 +44,10 @@ def history() -> dict:
 
 
 def first_node(client) -> dict:
-    """O primeiro tópico do seed, que tem progresso (legacy_db): 1 feito e 1 em andamento."""
-    return sections(client)["sections"][0]["nodes"][0]
+    """O primeiro tópico do seed, que tem progresso (legacy_db): 1 feito e 1 em andamento. No seed v2
+    ele não fica na primeira trilha, então a busca é pelo id."""
+    nid = seed.NODES[0]["id"]
+    return next(n for s in sections(client)["sections"] for n in s["nodes"] if n["id"] == nid)
 
 
 def ok(r, status: int = 200) -> dict:
@@ -82,7 +84,7 @@ def test_r5_restart_syncs_seed_only_until_the_first_edit(client):
 
     before = history()
     out = ok(client.put(f"/api/nodes/{node['id']}", json={"title": " Tópico renomeado "}))
-    assert out["sections"][0]["nodes"][0]["title"] == "Tópico renomeado"
+    assert [n["title"] for s in out["sections"] for n in s["nodes"] if n["id"] == node["id"]] == ["Tópico renomeado"]
     assert not seed_sync()
     db.init_db()  # restart
     assert first_node(client)["title"] == "Tópico renomeado"
