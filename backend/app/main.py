@@ -67,11 +67,34 @@ def today(tz: str) -> date:
     return clock().astimezone(ZoneInfo(tz)).date()
 
 
+ROADMAP_COLS = "id, title, objective, start_date, end_date, timezone, default_day_type_id, created_at, status"
+# Colunas de cada tabela nas respostas da API, sem o roadmap_id (MOL-92): o formato não muda.
+SECTION_COLS = "id, title, subtitle, position"
+NODE_COLS = "id, section_id, title, description, materials, position"
+SESSION_COLS = "id, day, minutes, node_id, note, created_at, item_id, started_at"
+
+
 def load_roadmap(conn) -> dict:
-    row = conn.execute("SELECT * FROM roadmaps ORDER BY created_at, id LIMIT 1").fetchone()
+    """O roadmap ativo (MOL-92). Todas as rotas que existiam operam nele."""
+    row = conn.execute(f"SELECT {ROADMAP_COLS} FROM roadmaps WHERE status = 'active'").fetchone()
     if row is None:
         raise HTTPException(503, "Plano ainda não criado")
     return row
+
+
+def load_timeline(conn, active: dict, active_plan: engine.Plan) -> streak.Timeline:
+    """Plano de cada dia para o streak da pessoa: o do roadmap ativo naquele dia
+    (roadmap_activations). Sem histórico, vale só o plano ativo."""
+    rows = conn.execute("SELECT active_from, roadmap_id FROM roadmap_activations ORDER BY active_from").fetchall()
+    plans = {active["id"]: active_plan}
+    changes = []
+    for r in rows:
+        rid = r["roadmap_id"]
+        if rid not in plans:
+            other = conn.execute(f"SELECT {ROADMAP_COLS} FROM roadmaps WHERE id = %s", (rid,)).fetchone()
+            plans[rid] = load_plan(conn, other)
+        changes.append((r["active_from"], plans[rid]))
+    return streak.Timeline(tuple(changes)) if changes else streak.single(active_plan)
 
 
 def load_plan(conn, roadmap: dict) -> engine.Plan:
@@ -100,15 +123,17 @@ def load_plan(conn, roadmap: dict) -> engine.Plan:
 
 
 def studied_by_day(conn) -> dict[str, int]:
+    """Minutos estudados por dia, da pessoa: soma das sessões de qualquer roadmap."""
     rows = conn.execute("SELECT day, SUM(minutes) AS m FROM sessions GROUP BY day").fetchall()
     return {r["day"].isoformat(): int(r["m"]) for r in rows}
 
 
-def item_minutes_by_day(conn) -> dict[date, dict[str, int]]:
-    """Minutos registrados em cada item, por dia (só sessões com item_id)."""
+def item_minutes_by_day(conn, roadmap_id: str) -> dict[date, dict[str, int]]:
+    """Minutos registrados em cada item do roadmap, por dia (só sessões com item_id)."""
     rows = conn.execute(
         """SELECT day, item_id, SUM(minutes) AS m FROM sessions
-           WHERE item_id IS NOT NULL GROUP BY day, item_id"""
+           WHERE item_id IS NOT NULL AND roadmap_id = %s GROUP BY day, item_id""",
+        (roadmap_id,),
     ).fetchall()
     out: dict[date, dict[str, int]] = {}
     for r in rows:
@@ -125,13 +150,21 @@ def logged_by_item(per_day: dict[date, dict[str, int]]) -> dict[str, int]:
     return total
 
 
-def roadmap_rows(conn):
-    nodes = [dict(r) for r in conn.execute("SELECT * FROM nodes ORDER BY position")]
+def roadmap_rows(conn, roadmap_id: str):
+    nodes = [
+        dict(r)
+        for r in conn.execute(
+            f"SELECT {NODE_COLS} FROM nodes WHERE roadmap_id = %s ORDER BY position", (roadmap_id,)
+        )
+    ]
     items = [
         dict(r)
         for r in conn.execute(
-            """SELECT i.*, COALESCE(p.status, 'pending') AS status, p.completed_at
-               FROM items i LEFT JOIN progress p ON p.item_id = i.id ORDER BY i.node_id, i.position"""
+            """SELECT i.id, i.node_id, i.title, i.hours, i.position, COALESCE(p.status, 'pending') AS status,
+                      p.completed_at
+               FROM items i LEFT JOIN progress p ON p.item_id = i.id
+               WHERE i.roadmap_id = %s ORDER BY i.node_id, i.position""",
+            (roadmap_id,),
         )
     ]
     by_node: dict[str, list] = {}
@@ -299,27 +332,35 @@ def get_roadmap():
     with get_conn() as conn:
         roadmap = load_roadmap(conn)
         plan = load_plan(conn, roadmap)
-        nodes = roadmap_rows(conn)
+        nodes = roadmap_rows(conn, roadmap["id"])
         studied = studied_by_day(conn)
-        logged = logged_by_item(item_minutes_by_day(conn))
-        sections = [dict(r) for r in conn.execute("SELECT * FROM sections ORDER BY position")]
+        logged = logged_by_item(item_minutes_by_day(conn, roadmap["id"]))
+        sections = [
+            dict(r)
+            for r in conn.execute(
+                f"SELECT {SECTION_COLS} FROM sections WHERE roadmap_id = %s ORDER BY position", (roadmap["id"],)
+            )
+        ]
     projection, _ = engine.project(nodes, plan, studied, today(roadmap["timezone"]), logged)
     for n in nodes:
         n["projected_end"] = projection[n["id"]]
     return {"objective": roadmap["objective"], "sections": sections, "nodes": nodes}
 
 
-@app.put("/api/items/{item_id}/status", responses=errors(404))
+@app.put("/api/items/{item_id}/status", responses=errors(404, 503))
 def set_status(item_id: str, body: StatusIn):
+    """Só itens do roadmap ativo: o pausado é só leitura."""
     with get_conn() as conn:
-        if not conn.execute("SELECT 1 FROM items WHERE id = %s", (item_id,)).fetchone():
+        rid = load_roadmap(conn)["id"]
+        if not conn.execute("SELECT 1 FROM items WHERE id = %s AND roadmap_id = %s", (item_id, rid)).fetchone():
             raise HTTPException(404, "Item não encontrado")
         completed = clock().replace(microsecond=0) if body.status == "done" else None
         conn.execute(
-            """INSERT INTO progress (item_id, status, updated_at, completed_at) VALUES (%s, %s, now(), %s)
+            """INSERT INTO progress (item_id, status, updated_at, completed_at, roadmap_id)
+               VALUES (%s, %s, now(), %s, %s)
                ON CONFLICT(item_id) DO UPDATE SET status = excluded.status, updated_at = excluded.updated_at,
                completed_at = excluded.completed_at""",
-            (item_id, body.status, completed),
+            (item_id, body.status, completed, rid),
         )
     return {"id": item_id, "status": body.status}
 
@@ -344,9 +385,13 @@ def get_summary():
     with get_conn() as conn:
         roadmap = load_roadmap(conn)
         plan = load_plan(conn, roadmap)
-        nodes = roadmap_rows(conn)
+        timeline = load_timeline(conn, roadmap, plan)
+        nodes = roadmap_rows(conn, roadmap["id"])
         studied = studied_by_day(conn)
-        logged = logged_by_item(item_minutes_by_day(conn))
+        logged = logged_by_item(item_minutes_by_day(conn, roadmap["id"]))
+        roadmap_min = conn.execute(
+            "SELECT COALESCE(SUM(minutes), 0) AS m FROM sessions WHERE roadmap_id = %s", (roadmap["id"],)
+        ).fetchone()["m"]
     t = today(roadmap["timezone"])
     info = calendar_day(plan, t, studied)
     items = [it for n in nodes for it in n["items"]]
@@ -362,7 +407,7 @@ def get_summary():
         d += timedelta(days=1)
 
     _, finish = engine.project(nodes, plan, studied, t, logged)
-    s = streak.compute(plan, studied, t)
+    s = streak.compute_timeline(timeline, studied, t)
     return {
         "objective": roadmap["objective"],
         "today": t.isoformat(),
@@ -374,7 +419,7 @@ def get_summary():
         "items_done": sum(1 for it in counted if it["status"] == "done"),
         "hours_total": round(hours_total, 1),
         "hours_left": round(hours_left, 1),
-        "total_studied_min": sum(studied.values()),
+        "total_studied_min": int(roadmap_min),  # só o roadmap ativo; o streak usa os minutos da pessoa
         "streak_days": s.current,
         "shields": s.shields,
         "progress_to_next": s.progress,
@@ -391,16 +436,16 @@ def get_streak(days: Annotated[int, Query(ge=1, le=MAX_DAYS)] = 14):
     """Streak com shield e os últimos `days` dias até hoje (pontos da semana do card)."""
     with get_conn() as conn:
         roadmap = load_roadmap(conn)
-        plan = load_plan(conn, roadmap)
+        timeline = load_timeline(conn, roadmap, load_plan(conn, roadmap))
         studied = studied_by_day(conn)
     t = today(roadmap["timezone"])
-    s = streak.compute(plan, studied, t)
+    s = streak.compute_timeline(timeline, studied, t)
 
     def day_out(d: date) -> dict:
         return {
             "date": d.isoformat(),
             "status": s.status(d, t),
-            "goal_min": engine.day_info(plan, d)["goal_min"],
+            "goal_min": timeline.day_info(d)["goal_min"],
             "studied_min": studied.get(d.isoformat(), 0),
         }
 
@@ -426,9 +471,9 @@ def get_plan():
     with get_conn() as conn:
         roadmap = load_roadmap(conn)
         plan = load_plan(conn, roadmap)
-        nodes = roadmap_rows(conn)
+        nodes = roadmap_rows(conn, roadmap["id"])
         studied = studied_by_day(conn)
-        logged = logged_by_item(item_minutes_by_day(conn))
+        logged = logged_by_item(item_minutes_by_day(conn, roadmap["id"]))
     t = today(roadmap["timezone"])
     _, finish = engine.project(nodes, plan, studied, t, logged)
     return {
@@ -463,8 +508,8 @@ def put_plan(body: PlanIn):
             raise HTTPException(422, "Fuso horário desconhecido")
         if body.end_auto:
             plan = replace(load_plan(conn, roadmap), start=start)
-            end = auto_end(plan, roadmap_rows(conn), studied_by_day(conn),
-                           logged_by_item(item_minutes_by_day(conn)), today(tz))
+            end = auto_end(plan, roadmap_rows(conn, roadmap["id"]), studied_by_day(conn),
+                           logged_by_item(item_minutes_by_day(conn, roadmap["id"])), today(tz))
         else:
             end = body.end_date or roadmap["end_date"]
         check_plan_dates(start, end)
@@ -679,9 +724,9 @@ def preview_plan(body: PreviewIn):
     with get_conn() as conn:
         roadmap = load_roadmap(conn)
         current = load_plan(conn, roadmap)
-        nodes = roadmap_rows(conn)
+        nodes = roadmap_rows(conn, roadmap["id"])
         studied = studied_by_day(conn)
-        logged = logged_by_item(item_minutes_by_day(conn))
+        logged = logged_by_item(item_minutes_by_day(conn, roadmap["id"]))
     t = today(roadmap["timezone"])
     start = body.start_date
     if body.end_date:
@@ -722,7 +767,12 @@ def save_plan_edit(body: PlanEditIn):
     with get_conn() as conn:
         roadmap = load_roadmap(conn)
         # Dois "Salvar" ao mesmo tempo: o segundo espera o primeiro e valida sobre o resultado dele.
-        conn.execute("SELECT id FROM roadmaps WHERE id = %s FOR UPDATE", (roadmap["id"],))
+        # Se outra aba trocou o roadmap ativo nesse meio tempo, a tela está velha: 409.
+        locked = conn.execute(
+            "SELECT id FROM roadmaps WHERE id = %s AND status = 'active' FOR UPDATE", (roadmap["id"],)
+        ).fetchone()
+        if locked is None:
+            raise HTTPException(409, PERIODS_CHANGED)
         current = load_plan(conn, roadmap)
         if set(body.base_ids) != {p["id"] for p in current.periods}:
             raise HTTPException(409, PERIODS_CHANGED)
@@ -745,8 +795,8 @@ def save_plan_edit(body: PlanEditIn):
         write_periods(conn, roadmap["id"], current.periods, periods)
         if body.end_date is None:
             plan = replace(load_plan(conn, roadmap), start=body.start_date)
-            end = auto_end(plan, roadmap_rows(conn), studied_by_day(conn),
-                           logged_by_item(item_minutes_by_day(conn)), t)
+            end = auto_end(plan, roadmap_rows(conn, roadmap["id"]), studied_by_day(conn),
+                           logged_by_item(item_minutes_by_day(conn, roadmap["id"])), t)
             conn.execute("UPDATE roadmaps SET end_date = %s WHERE id = %s", (end, roadmap["id"]))
     return get_plan()
 
@@ -817,9 +867,9 @@ def get_agenda(
     with get_conn() as conn:
         roadmap = load_roadmap(conn)
         plan = load_plan(conn, roadmap)
-        nodes = agenda_nodes(roadmap_rows(conn), roadmap["timezone"])
+        nodes = agenda_nodes(roadmap_rows(conn, roadmap["id"]), roadmap["timezone"])
         studied = studied_by_day(conn)
-        per_item = item_minutes_by_day(conn)
+        per_item = item_minutes_by_day(conn, roadmap["id"])
     t = today(roadmap["timezone"])
     start = on or start or t
     end = on or end or start
@@ -846,47 +896,143 @@ def get_agenda(
     }
 
 
-@app.get("/api/sessions")
-def list_sessions(day: date | None = None):
+@app.get("/api/sessions", responses=errors(503))
+def list_sessions(day: date | None = None, include_all: Annotated[bool, Query(alias="all")] = False):
+    """Sessões do roadmap ativo (padrão) ou de todos os roadmaps (`?all=1`)."""
     with get_conn() as conn:
+        rid = load_roadmap(conn)["id"]
+        scope, params = ("TRUE", ()) if include_all else ("roadmap_id = %s", (rid,))
         if day:
-            rows = conn.execute("SELECT * FROM sessions WHERE day = %s ORDER BY id DESC", (day,))
+            rows = conn.execute(
+                f"SELECT {SESSION_COLS} FROM sessions WHERE {scope} AND day = %s ORDER BY id DESC", (*params, day)
+            )
         else:
-            rows = conn.execute("SELECT * FROM sessions ORDER BY day DESC, id DESC LIMIT 100")
+            rows = conn.execute(
+                f"SELECT {SESSION_COLS} FROM sessions WHERE {scope} ORDER BY day DESC, id DESC LIMIT 100", params
+            )
         return [dict(r) for r in rows]
 
 
 @app.post("/api/sessions", status_code=201, responses=errors(404, 422, 503))
 def add_session(body: SessionIn, response: Response):
+    """Grava a sessão no roadmap ativo; item ou tópico de outro roadmap dá 404."""
     with get_conn() as conn:
-        t = today(load_roadmap(conn)["timezone"])
+        roadmap = load_roadmap(conn)
+        rid = roadmap["id"]
+        t = today(roadmap["timezone"])
         day = body.day or t
         if day > t:
             raise HTTPException(422, "A sessão não pode ser num dia depois de hoje")
         node_id = body.node_id
         if body.item_id:
-            item = conn.execute("SELECT node_id FROM items WHERE id = %s", (body.item_id,)).fetchone()
+            item = conn.execute(
+                "SELECT node_id FROM items WHERE id = %s AND roadmap_id = %s", (body.item_id, rid)
+            ).fetchone()
             if item is None:
                 raise HTTPException(404, "Item não encontrado")
             node_id = node_id or item["node_id"]
-        if node_id and not conn.execute("SELECT 1 FROM nodes WHERE id = %s", (node_id,)).fetchone():
+        if node_id and not conn.execute(
+            "SELECT 1 FROM nodes WHERE id = %s AND roadmap_id = %s", (node_id, rid)
+        ).fetchone():
             raise HTTPException(404, "Tópico não encontrado")
         row = conn.execute(
-            "INSERT INTO sessions (day, minutes, node_id, item_id, note, started_at) VALUES (%s,%s,%s,%s,%s,%s) "
-            "ON CONFLICT (started_at) DO NOTHING RETURNING *",
-            (day, body.minutes, node_id, body.item_id, body.note.strip(), body.started_at),
+            "INSERT INTO sessions (day, minutes, node_id, item_id, note, started_at, roadmap_id) "
+            f"VALUES (%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (started_at) DO NOTHING RETURNING {SESSION_COLS}",
+            (day, body.minutes, node_id, body.item_id, body.note.strip(), body.started_at, rid),
         ).fetchone()
         if row is None:
             # A mesma sessão já foi gravada (outra aba ou um novo envio): devolve a que existe, sem erro.
             response.status_code = 200
-            row = conn.execute("SELECT * FROM sessions WHERE started_at = %s", (body.started_at,)).fetchone()
+            row = conn.execute(
+                f"SELECT {SESSION_COLS} FROM sessions WHERE started_at = %s", (body.started_at,)
+            ).fetchone()
         return row
 
 
-@app.delete("/api/sessions/{session_id}", status_code=204)
+@app.delete("/api/sessions/{session_id}", status_code=204, responses=errors(503))
 def delete_session(session_id: int):
+    """Só apaga sessão do roadmap ativo; a de outro roadmap fica (resposta igual, 204)."""
     with get_conn() as conn:
-        conn.execute("DELETE FROM sessions WHERE id = %s", (session_id,))
+        rid = load_roadmap(conn)["id"]
+        conn.execute("DELETE FROM sessions WHERE id = %s AND roadmap_id = %s", (session_id, rid))
+
+
+class ActiveIn(BaseModel):
+    roadmap_id: str = Field(max_length=100)
+
+
+def roadmap_out(conn, roadmap: dict, studied: dict[str, int]) -> dict:
+    """Um roadmap na lista: datas, itens e previsão, com o mesmo cálculo do resumo."""
+    rid = roadmap["id"]
+    plan = load_plan(conn, roadmap)
+    nodes = roadmap_rows(conn, rid)
+    logged = logged_by_item(item_minutes_by_day(conn, rid))
+    counted = [it for n in nodes for it in n["items"] if it["status"] != "skipped"]
+    _, finish = engine.project(nodes, plan, studied, today(roadmap["timezone"]), logged)
+    return {
+        "id": rid,
+        "title": roadmap["title"],
+        "status": roadmap["status"],
+        "start_date": plan.start.isoformat(),
+        "end_date": plan.end.isoformat(),
+        "items_total": len(counted),
+        "items_done": sum(1 for it in counted if it["status"] == "done"),
+        "hours_left": round(sum(engine.remaining_hours(n["items"], logged) for n in nodes), 1),
+        "projected_finish": finish,
+        "pace": engine.pace(finish, plan.end),
+    }
+
+
+@app.get("/api/roadmaps")
+def list_roadmaps():
+    """Todos os roadmaps, o ativo primeiro e depois pela ordem de criação."""
+    with get_conn() as conn:
+        rows = conn.execute(
+            f"SELECT {ROADMAP_COLS} FROM roadmaps ORDER BY status = 'active' DESC, created_at, id"
+        ).fetchall()
+        studied = studied_by_day(conn)
+        return [roadmap_out(conn, r, studied) for r in rows]
+
+
+@app.put("/api/roadmaps/active", responses=errors(404))
+def set_active_roadmap(body: ActiveIn):
+    """Troca o roadmap ativo. Nada é apagado: o anterior fica pausado com progresso, sessões, metas e
+    períodos. O streak usa o novo de hoje em diante (roadmap_activations); os dias que já passaram
+    continuam com o plano de antes. Duas trocas no mesmo dia: vale a última."""
+    with get_conn() as conn:
+        # Trava todos os roadmaps: duas trocas ao mesmo tempo terminam com um ativo só.
+        rows = conn.execute("SELECT id, status, timezone FROM roadmaps ORDER BY id FOR UPDATE").fetchall()
+        target = next((r for r in rows if r["id"] == body.roadmap_id), None)
+        if target is None:
+            raise HTTPException(404, "Roadmap não encontrado")
+        if target["status"] != "active":
+            current = next((r for r in rows if r["status"] == "active"), target)
+            t = today(current["timezone"])  # o dia acaba no fuso que a pessoa usava até agora
+            # Dois UPDATEs: o índice único de "um ativo" é conferido a cada linha.
+            conn.execute("UPDATE roadmaps SET status = 'paused' WHERE status = 'active'")
+            conn.execute("UPDATE roadmaps SET status = 'active' WHERE id = %s", (target["id"],))
+            record_activation(conn, t, target["id"], current["id"])
+    return list_roadmaps()
+
+
+def record_activation(conn, t: date, roadmap_id: str, previous_id: str) -> None:
+    """Grava que `roadmap_id` vale de `t` em diante, sem mudar o plano de nenhum dia antes de `t`."""
+    # Sem ativação antes de hoje, os dias passados usavam a primeira ativação (Timeline.plan_for).
+    # Fixa esse roadmap em ontem, para os dias passados continuarem com ele.
+    if not conn.execute("SELECT 1 FROM roadmap_activations WHERE active_from < %s", (t,)).fetchone():
+        first = conn.execute("SELECT roadmap_id FROM roadmap_activations ORDER BY active_from LIMIT 1").fetchone()
+        conn.execute(
+            "INSERT INTO roadmap_activations (active_from, roadmap_id) VALUES (%s, %s)",
+            (t - timedelta(days=1), first["roadmap_id"] if first else previous_id),
+        )
+    # Ativação marcada para depois de hoje (plano que ainda não tinha começado) daria a volta para
+    # o roadmap antigo no futuro: sai. As de hoje para trás ficam.
+    conn.execute("DELETE FROM roadmap_activations WHERE active_from > %s", (t,))
+    conn.execute(
+        """INSERT INTO roadmap_activations (active_from, roadmap_id) VALUES (%s, %s)
+           ON CONFLICT (active_from) DO UPDATE SET roadmap_id = excluded.roadmap_id, created_at = now()""",
+        (t, roadmap_id),
+    )
 
 
 # Front-end (build do Vite) servido pelo próprio FastAPI: um monólito, uma porta.

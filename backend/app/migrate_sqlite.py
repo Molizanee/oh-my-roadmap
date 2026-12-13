@@ -43,6 +43,7 @@ COLUMNS = {
 }
 MIRROR = {"sections", "nodes", "items", "periods"}  # conteúdo do seed: o destino fica igual à origem
 USER_TABLES = ["progress", "sessions", "settings"]  # dados do usuário: nunca sobrescritos
+ROADMAP_TABLES = {"sections", "nodes", "items", "progress", "sessions"}  # têm roadmap_id (0005)
 # Plano real (mesmas datas da 0002): início, fim e fim das férias da faculdade.
 PLAN_START, PLAN_END, COLLEGE_BREAK_END = date(2026, 12, 13), date(2027, 2, 28), date(2027, 2, 14)
 
@@ -108,16 +109,20 @@ def read_sqlite(path: Path) -> dict[str, list[dict]]:
         src.close()
 
 
-def _upsert(conn, table: str, rows: list[dict]) -> None:
+def _upsert(conn, table: str, rows: list[dict], roadmap_id: str | None = None) -> None:
+    """Upsert pelas colunas do arquivo. `roadmap_id` (tabelas do roadmap, MOL-92) entra só no
+    INSERT: uma linha que já existe nunca muda de roadmap."""
     key, cols = COLUMNS[table]
     quoted = [f'"{c}"' for c in cols]
     updates = ", ".join(f"{q} = excluded.{q}" for q in quoted if q != f'"{key}"')
+    extra = [] if roadmap_id is None else [roadmap_id]
+    insert_cols = quoted + ['"roadmap_id"'] * len(extra)
     sql = (
-        f"INSERT INTO {table} ({', '.join(quoted)}) VALUES ({', '.join(['%s'] * len(cols))}) "
+        f"INSERT INTO {table} ({', '.join(insert_cols)}) VALUES ({', '.join(['%s'] * len(insert_cols))}) "
         f'ON CONFLICT ("{key}") DO UPDATE SET {updates}'
     )
     for r in rows:
-        conn.execute(sql, [r[c] for c in cols])
+        conn.execute(sql, [r[c] for c in cols] + extra)
 
 
 def _sample(keys) -> str:
@@ -167,25 +172,50 @@ def check_user_data(conn, data: dict[str, list[dict]]) -> None:
         )
 
 
+def _copy_table(conn, table: str, rows: list[dict], roadmap_id: str | None) -> None:
+    """Conteúdo do seed: o destino fica igual à origem (no roadmap `roadmap_id`, se a tabela tem
+    um). Dados do usuário: só upsert."""
+    key, _ = COLUMNS[table]
+    if table in MIRROR:
+        keys = [r[key] for r in rows]
+        if roadmap_id is None:
+            conn.execute(f'DELETE FROM {table} WHERE "{key}" <> ALL(%s)', (keys,))
+        else:
+            conn.execute(f'DELETE FROM {table} WHERE roadmap_id = %s AND "{key}" <> ALL(%s)', (roadmap_id, keys))
+    _upsert(conn, table, rows, roadmap_id)
+
+
+def _target_roadmap(conn, first_copy: bool) -> str:
+    """Roadmap que recebe seções, tópicos, itens, progresso e sessões do arquivo (MOL-92).
+
+    Primeira cópia: o plano sai dos períodos do arquivo, nunca do roadmap de exemplo do start do
+    app. O exemplo (e o conteúdo dele) sai e o create_plan recria o roadmap, já ativo. Depois da
+    virada: o roadmap que o seed sincroniza, que é o do arquivo.
+    """
+    if first_copy:
+        for table in ("items", "nodes", "sections", "roadmap_activations", "roadmaps"):
+            conn.execute(f"DELETE FROM {table}")
+        return conn.execute(
+            "SELECT create_plan(%s, %s, %s, %s) AS id", (PLAN_START, PLAN_END, COLLEGE_BREAK_END, seed.OBJECTIVE)
+        ).fetchone()["id"]
+    row = conn.execute("SELECT id FROM roadmaps WHERE seed_sync").fetchone()
+    if row is None:
+        raise CopyError("Nenhum roadmap sincronizado pelo seed para receber o arquivo")
+    return row["id"]
+
+
 def copy(conn, data: dict[str, list[dict]]) -> dict[str, tuple[int, int]]:
     """Copia dentro da transação corrente e devolve {tabela: (origem, destino)}."""
     # Ninguém grava nessas tabelas entre a conferência e a cópia (ex.: app ainda ligado).
     conn.execute(f"LOCK TABLE {', '.join(USER_TABLES)} IN SHARE ROW EXCLUSIVE MODE")
     check_user_data(conn, data)
     first_copy = not has_user_data(conn)
+    # periods primeiro: na primeira cópia o create_plan lê os períodos do arquivo.
+    _copy_table(conn, "periods", data["periods"], None)
+    rid = _target_roadmap(conn, first_copy)
     for table in TABLES:
-        key, _ = COLUMNS[table]
-        if table in MIRROR:
-            keys = [r[key] for r in data[table]]
-            conn.execute(f'DELETE FROM {table} WHERE "{key}" <> ALL(%s)', (keys,))
-        _upsert(conn, table, data[table])
-
-    if first_copy:
-        # O plano sai dos períodos do arquivo, nunca do roadmap de exemplo do start do app.
-        conn.execute("DELETE FROM roadmaps")
-        conn.execute(
-            "SELECT create_plan(%s, %s, %s, %s)", (PLAN_START, PLAN_END, COLLEGE_BREAK_END, seed.OBJECTIVE)
-        )
+        if table != "periods":
+            _copy_table(conn, table, data[table], rid if table in ROADMAP_TABLES else None)
 
     conn.execute(
         """SELECT setval(pg_get_serial_sequence('sessions', 'id'),

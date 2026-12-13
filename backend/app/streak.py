@@ -9,6 +9,7 @@ Regras (plano técnico 3.2):
 - Hoje só conta como perdido depois que acaba: sem a meta, fica "pending".
 - A meta de cada dia vem do histórico (engine.day_info), então trocar a meta não muda dias passados.
 """
+from bisect import bisect_right
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 
@@ -60,16 +61,46 @@ def _step(s: Streak, info: dict, studied_min: int, is_today: bool) -> str:
     return MISSED
 
 
-def compute(plan: engine.Plan, studied: dict[str, int], today: date) -> Streak:
-    """Percorre o plano do início até hoje (ou até o fim do plano), em ordem de data.
+@dataclass(frozen=True)
+class Timeline:
+    """Qual plano valia em cada dia (MOL-92): o do roadmap ativo naquele dia.
 
-    `studied`: minutos por dia ("AAAA-MM-DD" -> soma das sessões). `today`: data de hoje no fuso
-    do roadmap. Depois do fim do plano o streak fica congelado.
+    `changes`: (a partir de, plano) em ordem de data, um por linha de roadmap_activations. Antes
+    da primeira troca vale o primeiro plano. Trocar o ativo hoje não muda os dias anteriores.
+    """
+    changes: tuple[tuple[date, engine.Plan], ...]
+
+    def plan_for(self, d: date) -> engine.Plan:
+        i = bisect_right([since for since, _ in self.changes], d)
+        return self.changes[max(i - 1, 0)][1]
+
+    def day_info(self, d: date) -> dict:
+        return engine.day_info(self.plan_for(d), d)
+
+
+def single(plan: engine.Plan) -> Timeline:
+    return Timeline(((plan.start, plan),))
+
+
+def compute_timeline(timeline: Timeline, studied: dict[str, int], today: date) -> Streak:
+    """Streak da pessoa: percorre os dias até hoje e usa, em cada um, o plano do roadmap que estava
+    ativo. Dia fora desse plano é neutro ("outside"), como antes do início ou depois do fim.
+
+    `studied`: minutos por dia ("AAAA-MM-DD" -> soma das sessões de qualquer roadmap). `today`:
+    data de hoje no fuso do roadmap ativo.
     """
     s = Streak()
-    d, last = plan.start, min(today, plan.end)
-    while d <= last:
-        info = engine.day_info(plan, d)
-        s.statuses[d] = _step(s, info, studied.get(d.isoformat(), 0), d == today)
+    d = min(plan.start for _, plan in timeline.changes)
+    while d <= today:
+        plan = timeline.plan_for(d)
+        if plan.start <= d <= plan.end:
+            info = engine.day_info(plan, d)
+            s.statuses[d] = _step(s, info, studied.get(d.isoformat(), 0), d == today)
         d += timedelta(days=1)
     return s
+
+
+def compute(plan: engine.Plan, studied: dict[str, int], today: date) -> Streak:
+    """Streak com um plano só: do início do plano até hoje (ou até o fim do plano). Depois do fim
+    do plano o streak fica congelado."""
+    return compute_timeline(single(plan), studied, today)

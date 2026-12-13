@@ -152,8 +152,9 @@ def check_legacy_sqlite(conn) -> None:
 def init_db() -> None:
     """Aplica as migrações e sincroniza o conteúdo do seed sem perder progresso.
 
-    Seções, tópicos e itens vêm do seed. O plano não: só é criado (de exemplo) num banco sem
-    roadmap, e nunca é apagado nem regravado aqui.
+    Seções, tópicos e itens vêm do seed, só no roadmap com `seed_sync` (MOL-92); os outros
+    roadmaps nunca são tocados aqui. O plano não vem do seed: só é criado (de exemplo) num banco
+    sem roadmap, e nunca é apagado nem regravado aqui.
     """
     with get_conn() as conn:
         migrate(conn)
@@ -162,40 +163,52 @@ def init_db() -> None:
         check_legacy_sqlite(conn)
 
     with get_conn() as conn:
-        conn.execute("DELETE FROM sections")
-        for pos, s in enumerate(seed.SECTIONS):
-            conn.execute(
-                "INSERT INTO sections (id, title, subtitle, position) VALUES (%s,%s,%s,%s)",
-                (s["id"], s["title"], s["subtitle"], pos),
-            )
-
-        node_ids, item_ids = [], []
-        for npos, n in enumerate(seed.NODES):
-            node_ids.append(n["id"])
-            conn.execute(
-                """INSERT INTO nodes (id, section_id, title, description, materials, position)
-                   VALUES (%s,%s,%s,%s,%s,%s)
-                   ON CONFLICT (id) DO UPDATE SET section_id=excluded.section_id, title=excluded.title,
-                   description=excluded.description, materials=excluded.materials, position=excluded.position""",
-                (n["id"], n["section"], n["title"], n["description"], Jsonb(n["materials"]), npos),
-            )
-            for ipos, it in enumerate(n["items"]):
-                item_ids.append(it["id"])
-                conn.execute(
-                    """INSERT INTO items (id, node_id, title, hours, position) VALUES (%s,%s,%s,%s,%s)
-                       ON CONFLICT (id) DO UPDATE SET node_id=excluded.node_id, title=excluded.title,
-                       hours=excluded.hours, position=excluded.position""",
-                    (it["id"], n["id"], it["title"], it["hours"], ipos),
-                )
-
-        # Remove do mapa o que saiu do seed. `progress` e `sessions` não têm FK para items: as
-        # linhas do item removido ficam e voltam a valer se o mesmo id voltar ao seed.
-        conn.execute("DELETE FROM items WHERE id <> ALL(%s)", (item_ids,))
-        conn.execute("DELETE FROM nodes WHERE id <> ALL(%s)", (node_ids,))
-
-        # Clone novo: plano de exemplo, sem período pessoal. Banco com plano: nada muda aqui
-        # (períodos e metas só mudam pela API).
+        # Clone novo: plano de exemplo, sem período pessoal, antes do seed (sections.roadmap_id é
+        # obrigatório). Banco com plano: nada muda aqui (períodos e metas só mudam pela API).
         if not conn.execute("SELECT 1 FROM roadmaps LIMIT 1").fetchone():
             start = datetime.now(ZoneInfo(EXAMPLE_TZ)).date()
             end = start + timedelta(weeks=seed.EXAMPLE_PLAN["weeks"], days=-1)
             conn.execute("SELECT create_plan(%s, %s, NULL, %s)", (start, end, seed.OBJECTIVE))
+        row = conn.execute("SELECT id FROM roadmaps WHERE seed_sync").fetchone()
+        if row is not None:
+            sync_seed(conn, row["id"])
+
+
+def sync_seed(conn, rid: str) -> None:
+    """Deixa as seções, os tópicos e os itens do roadmap `rid` iguais ao seed.py. Upsert em vez de
+    apagar e regravar; o `WHERE` do upsert nunca move uma linha de outro roadmap para este."""
+    section_ids = []
+    for pos, s in enumerate(seed.SECTIONS):
+        section_ids.append(s["id"])
+        conn.execute(
+            """INSERT INTO sections (id, title, subtitle, position, roadmap_id) VALUES (%s,%s,%s,%s,%s)
+               ON CONFLICT (id) DO UPDATE SET title=excluded.title, subtitle=excluded.subtitle,
+               position=excluded.position WHERE sections.roadmap_id = excluded.roadmap_id""",
+            (s["id"], s["title"], s["subtitle"], pos, rid),
+        )
+
+    node_ids, item_ids = [], []
+    for npos, n in enumerate(seed.NODES):
+        node_ids.append(n["id"])
+        conn.execute(
+            """INSERT INTO nodes (id, section_id, title, description, materials, position, roadmap_id)
+               VALUES (%s,%s,%s,%s,%s,%s,%s)
+               ON CONFLICT (id) DO UPDATE SET section_id=excluded.section_id, title=excluded.title,
+               description=excluded.description, materials=excluded.materials, position=excluded.position
+               WHERE nodes.roadmap_id = excluded.roadmap_id""",
+            (n["id"], n["section"], n["title"], n["description"], Jsonb(n["materials"]), npos, rid),
+        )
+        for ipos, it in enumerate(n["items"]):
+            item_ids.append(it["id"])
+            conn.execute(
+                """INSERT INTO items (id, node_id, title, hours, position, roadmap_id) VALUES (%s,%s,%s,%s,%s,%s)
+                   ON CONFLICT (id) DO UPDATE SET node_id=excluded.node_id, title=excluded.title,
+                   hours=excluded.hours, position=excluded.position WHERE items.roadmap_id = excluded.roadmap_id""",
+                (it["id"], n["id"], it["title"], it["hours"], ipos, rid),
+            )
+
+    # Remove do mapa o que saiu do seed, só neste roadmap. `progress` e `sessions` não têm FK
+    # para items: as linhas do item removido ficam e voltam a valer se o mesmo id voltar ao seed.
+    conn.execute("DELETE FROM items WHERE roadmap_id = %s AND id <> ALL(%s)", (rid, item_ids))
+    conn.execute("DELETE FROM nodes WHERE roadmap_id = %s AND id <> ALL(%s)", (rid, node_ids))
+    conn.execute("DELETE FROM sections WHERE roadmap_id = %s AND id <> ALL(%s)", (rid, section_ids))
