@@ -229,6 +229,66 @@ p.caption { margin: 8px 0 0; }
 .streak-dot.mini { width: 8px; height: 8px; }
 .streak-dot.mini.off { border-width: 1px; }
 
+/* ---------- card "Estudo de hoje" (MOL-86, Paper "Estudo de hoje: estados") ---------- */
+.today-section { padding: 40px 0 56px; }
+.today-card { display: flex; gap: var(--spacing-xxl); padding: var(--spacing-xl); font-size: 12px; line-height: 16px; }
+.today-card:hover { box-shadow: none; }
+.today-card.dashed { border-style: dashed; border-color: var(--color-hairline-strong); }
+.today-card p { margin: 0; }
+.today-summary { display: flex; flex-direction: column; gap: 10px; width: 360px; flex-shrink: 0; }
+.today-eyebrow {
+  display: flex; align-items: center; gap: var(--spacing-xs);
+  font-size: var(--text-caption); font-weight: var(--font-weight-semibold); line-height: var(--leading-caption);
+  letter-spacing: var(--tracking-caps); text-transform: uppercase; color: var(--color-muted);
+}
+.today-eyebrow.error { color: var(--color-error); }
+.today-eyebrow.list-label { height: 28px; }
+.today-title {
+  margin: 0; font-family: var(--font-display); font-weight: var(--font-weight-regular);
+  font-size: 36px; line-height: 42px; letter-spacing: -0.01em; color: var(--color-ink);
+}
+.today-text { font-size: var(--text-button); line-height: 22px; color: var(--color-body); letter-spacing: 0; }
+.today-middle { flex: 1 1 0; display: flex; flex-direction: column; min-width: 0; }
+.today-items { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.today-row {
+  display: flex; align-items: center; gap: 14px; min-height: 44px; padding: 4px 0;
+  border-bottom: 1px solid var(--color-hairline);
+}
+.today-row:last-child { border-bottom: 0; }
+.today-check {
+  flex-shrink: 0; width: 22px; height: 22px; padding: 0; border-radius: var(--radius-pill);
+  border: 1.5px solid var(--color-hairline-strong); background: transparent;
+  display: flex; align-items: center; justify-content: center;
+}
+.today-check.done { background: var(--color-ink); border-color: var(--color-ink); }
+.today-item-title {
+  flex: 1 1 auto; min-width: 0; font-size: var(--text-button); font-weight: var(--font-weight-medium);
+  line-height: 22px; color: var(--color-ink); letter-spacing: 0;
+}
+.today-item-title.closed { font-weight: var(--font-weight-regular); color: var(--color-muted); text-decoration: line-through 1px; }
+.today-row.read-only .today-item-title { font-weight: var(--font-weight-regular); color: var(--color-body); }
+.today-tag { margin-left: var(--spacing-xs); font-size: var(--text-caption); font-weight: var(--font-weight-medium); color: var(--color-muted); }
+.today-item-meta { flex-shrink: 0; font-size: 13px; line-height: 18px; color: var(--color-muted); text-align: right; white-space: nowrap; }
+.btn-text.today-mark { flex-shrink: 0; font-size: 13px; line-height: 18px; text-decoration: underline 1px; }
+.today-actions {
+  display: flex; flex-direction: column; align-items: flex-end; justify-content: space-between; gap: var(--spacing-base);
+  width: 240px; flex-shrink: 0;
+}
+.today-actions.end { justify-content: flex-end; }
+.today-cta { display: flex; flex-direction: column; align-items: flex-end; gap: 10px; }
+.today-hint { font-size: 13px; line-height: 18px; color: var(--color-muted); text-align: right; letter-spacing: 0; }
+.today-hint.with-icon { display: flex; align-items: flex-start; gap: 6px; }
+.today-hint.with-icon svg { flex-shrink: 0; margin-top: 2px; }
+.today-link {
+  display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-sm); font-weight: var(--font-weight-medium);
+  line-height: 20px; color: var(--color-ink); text-decoration: underline 1px; letter-spacing: 0;
+}
+.today-next { display: flex; flex-direction: column; gap: 6px; padding-top: 2px; }
+.today-next-date { font-size: 18px; font-weight: var(--font-weight-medium); line-height: 26px; color: var(--color-ink); }
+.today-skel { display: block; height: 16px; margin: 8px 0; border-radius: var(--radius-xs); background: var(--color-surface-strong); }
+.today-skel.short { width: 40%; }
+.today-skel.title { height: 36px; width: 80%; }
+
 /* ---------- seções ---------- */
 .band { padding: 72px 0; border-top: 1px solid var(--color-hairline); }
 .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 24px; }
@@ -412,6 +472,10 @@ p.caption { margin: 8px 0 0; }
 /* ---------- responsivo ---------- */
 @media (max-width: 1024px) {
   .stats { grid-template-columns: repeat(2, 1fr); }
+  .today-card { flex-direction: column; gap: var(--spacing-lg); }
+  .today-summary, .today-actions { width: auto; }
+  .today-actions, .today-cta { align-items: flex-start; }
+  .today-hint { text-align: left; }
 }
 @media (max-width: 768px) {
   .nav-links { display: none; }
