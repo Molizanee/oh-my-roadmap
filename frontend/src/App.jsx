@@ -3,6 +3,7 @@ import { api } from './api.js'
 import { toggleStatus } from './status.js'
 import Hero from './components/Hero.jsx'
 import Roadmap from './components/Roadmap.jsx'
+import Timeline from './components/Timeline.jsx'
 import NodeDrawer from './components/NodeDrawer.jsx'
 import SessionModal from './components/SessionModal.jsx'
 import CalendarStrip from './components/CalendarStrip.jsx'
@@ -213,7 +214,8 @@ export default function App() {
             <p className="error-banner">Não consegui falar com a API: {error}</p>
           </div>
         )}
-        {summary && <Hero summary={summary} streak={streak} onLog={() => openSession()} />}
+        {summary && <Hero summary={summary} plan={plan} agenda={agenda} streak={streak} onLog={() => openSession()} />}
+        {plan && <Timeline plan={plan} />}
         {roadmap && (
           <Roadmap roadmap={roadmap} onOpenNode={setOpenNodeId} onToggleItem={setStatus} />
         )}
