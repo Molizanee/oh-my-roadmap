@@ -1,0 +1,79 @@
+/* Timeline da tela principal (MOL-89), artboard "Roadmap horizontal, semanas" do Paper.
+   Arquivo próprio para não mexer no styles.css, que outros PRs abertos também alteram. */
+.timeline { padding: 0 0 var(--spacing-xxl); }
+
+.tl-notice {
+  margin: 0 0 var(--spacing-lg); padding: var(--spacing-sm) var(--spacing-base);
+  border: 1px solid var(--color-hairline); border-radius: var(--radius-lg);
+  background: var(--color-surface); color: var(--body-strong); font-size: var(--text-sm);
+}
+
+.tl-head { display: flex; align-items: center; justify-content: space-between; gap: var(--spacing-base); flex-wrap: wrap; }
+.tl-head-title { display: flex; align-items: baseline; gap: var(--spacing-sm); flex-wrap: wrap; }
+.tl-controls { display: flex; align-items: center; gap: var(--spacing-xs); }
+.tl-controls .btn-icon { font-size: 20px; line-height: 1; }
+.tl-controls .btn-icon:disabled { opacity: 0.4; cursor: default; }
+.tl-today { height: 40px; }
+
+/* faixa "Plano completo" */
+.tl-plan { margin-top: var(--spacing-base); }
+.tl-months, .tl-under { position: relative; height: 18px; }
+.tl-months span, .tl-under span {
+  position: absolute; top: 0; white-space: nowrap;
+  font-size: var(--text-caption); line-height: var(--leading-caption); color: var(--color-muted);
+}
+.tl-under { margin-top: var(--spacing-xxs); }
+.tl-bar {
+  position: relative; height: 28px; border-radius: var(--radius-sm); overflow: hidden;
+  background: var(--color-surface); border: 1px solid var(--color-hairline);
+}
+.tl-seg { position: absolute; top: 0; bottom: 0; }
+.tl-window {
+  position: absolute; top: 0; bottom: 0; border: 2px solid var(--color-ink); border-radius: var(--radius-xs);
+  box-sizing: border-box; pointer-events: none;
+}
+.tl-now { position: absolute; top: -2px; bottom: -2px; width: 2px; margin-left: -1px; background: var(--color-error); }
+.tl-window-label { margin: var(--spacing-xxs) 0 0; }
+
+/* cores por tipo de dia: mesmas da faixa do Paper */
+.tl-work_vacation { background: var(--color-primary); color: var(--on-dark); }
+.tl-work_only { background: var(--color-muted-soft); color: var(--color-ink); }
+.tl-work_college { background: var(--color-hairline-strong); color: var(--color-ink); }
+.tl-off {
+  background: repeating-linear-gradient(135deg, var(--color-hairline) 0 3px, var(--color-surface) 3px 6px);
+  color: var(--color-muted); outline: 1px dashed var(--color-muted-soft); outline-offset: -1px;
+}
+
+/* eixo da janela: semanas, dias, tipo do dia e meta do dia */
+.tl-grid { margin-top: var(--spacing-lg); overflow-x: auto; }
+.tl-row {
+  display: grid; grid-template-columns: 112px repeat(14, minmax(44px, 1fr)); align-items: center;
+  min-width: 760px; border-top: 1px solid var(--color-hairline); padding: var(--spacing-xs) 0;
+}
+.tl-row-label { grid-column: 1; }
+.tl-weeks { border-top: 0; }
+.tl-week { padding: 0 var(--spacing-xs); font-size: var(--text-sm); border-left: 1px solid var(--color-hairline); }
+.tl-week strong { font-weight: var(--font-weight-semibold); color: var(--color-ink); }
+
+.tl-day {
+  display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: var(--text-caption);
+  color: var(--color-muted);
+}
+.tl-day.tl-out { opacity: 0.4; }
+.tl-num {
+  width: 30px; height: 30px; display: inline-flex; align-items: center; justify-content: center;
+  border-radius: var(--radius-pill); font-size: var(--text-sm); color: var(--color-ink);
+}
+.tl-day.tl-is-today .tl-num { background: var(--color-ink); color: var(--on-dark); font-weight: var(--font-weight-semibold); }
+.tl-today-tag { font-size: 11px; font-weight: var(--font-weight-semibold); color: var(--color-ink); }
+
+.tl-type {
+  display: flex; justify-content: space-between; align-items: center; gap: var(--spacing-xs);
+  margin: 0 2px; padding: 6px var(--spacing-xs); border-radius: var(--radius-sm);
+  font-size: var(--text-caption); line-height: var(--leading-caption); overflow: hidden; white-space: nowrap;
+}
+.tl-type-name { overflow: hidden; text-overflow: ellipsis; font-weight: var(--font-weight-medium); }
+.tl-type-until { opacity: 0.8; }
+
+.tl-goal { text-align: center; font-size: var(--text-sm); color: var(--color-body); }
+.tl-goal.tl-is-today { font-weight: var(--font-weight-semibold); color: var(--color-ink); }

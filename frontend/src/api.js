@@ -15,6 +15,7 @@ export const api = {
   summary: () => request('/summary'),
   streak: (days = 7) => request(`/streak?days=${days}`),
   calendar: () => request('/calendar'),
+  days: (from, to) => request(`/days?${new URLSearchParams({ from, to })}`),
   sessions: (day) => request(`/sessions?day=${day}`),
   // De hoje (data do servidor) até `to`.
   agenda: (to) => request(`/agenda?${new URLSearchParams({ to })}`),
