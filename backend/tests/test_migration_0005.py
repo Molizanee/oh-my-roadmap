@@ -10,7 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 from psycopg.types.json import Jsonb
 
-from app import main, seed
+from app import db, main, seed
 from app import migrate as mig
 from app.db import connect_direct
 from conftest import drop_all_tables
@@ -130,7 +130,7 @@ def test_m1_real_like_database_keeps_every_row_and_gets_roadmap_id():
         assert [(r["t"], r["n"]) for r in fp_before] == [("progress", 5), ("sessions", 1), ("goals", 9), ("periods", 6)]
         start = conn.execute("SELECT start_date FROM roadmaps").fetchone()["start_date"]
 
-        assert mig.migrate(conn) == [5]
+        assert mig.migrate(conn, target=5) == [5]  # a 0006 tem o próprio teste
 
         assert fingerprint(conn) == fp_before  # contagens e hashes iguais
         assert old_rows(conn) == rows_before  # linha a linha, nas colunas que já existiam
@@ -262,7 +262,7 @@ def old_app_start_and_writes(conn) -> None:
 def test_m5_previous_app_sql_runs_on_0005_and_trigger_fills_roadmap_id():
     real_like_db()
     with connect_direct() as conn:
-        mig.migrate(conn)
+        mig.migrate(conn, target=5)  # a 0006 tira o trigger
         conn.commit()
         old_app_start_and_writes(conn)
         conn.commit()
@@ -272,15 +272,17 @@ def test_m5_previous_app_sql_runs_on_0005_and_trigger_fills_roadmap_id():
         assert conn.execute("SELECT count(*) AS n FROM sessions").fetchone()["n"] == 3
 
 
-def test_m5_restart_with_previous_app_sql_keeps_api_answers():
+def test_m5_restart_with_previous_app_sql_keeps_api_answers(monkeypatch):
     """Rollback só de imagem: a versão anterior regrava o seed e grava sem roadmap_id; a versão nova
-    continua respondendo igual sobre o mesmo banco."""
+    continua respondendo igual sobre o mesmo banco, e no start aplica a 0006 por cima."""
     real_like_db()
     with connect_direct() as conn:
-        mig.migrate(conn)
+        mig.migrate(conn, target=5)
     paths = ["/api/summary", "/api/streak?days=30", "/api/agenda?to=2027-02-28", "/api/plan", "/api/roadmap"]
-    with TestClient(main.app) as client:
-        before = {p: client.get(p).json() for p in paths}
+    with monkeypatch.context() as m:
+        m.setattr(db, "migrate", lambda conn: mig.migrate(conn, target=5))  # o banco fica na 0005
+        with TestClient(main.app) as client:
+            before = {p: client.get(p).json() for p in paths}
     with connect_direct() as conn:
         old_app_start_and_writes(conn)
         conn.execute("DELETE FROM sessions WHERE minutes IN (15, 30)")

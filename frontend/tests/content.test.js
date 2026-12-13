@@ -1,0 +1,159 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  addSection, addTopic, allMaterials, applyMaterialChanges, clampTopics, emptyContent, headerText, limits, linkError,
+  linkText, materialChanges, materialError, moveSection, moveTopic, moveTopicTo, nameError, needsConfirm, nodeText,
+  perTopicText, removeMaterialChange, removeSection, removeSectionText, removeTopic, removeTopicText, renameSection,
+  renameTopic, sectionText, sectionsBody, topicsText, totals,
+} from '../src/content.js'
+
+// Dados de exemplo, fictícios.
+const COURSE = { kind: 'course', title: 'Curso de exemplo', url: 'https://exemplo.invalid/curso' }
+const BOOK = { kind: 'book', title: 'Livro de exemplo', url: '' }
+
+function sample() {
+  let c = emptyContent()
+  c = addSection(c, 'Trilha 1', 's1')
+  c = addSection(c, 'Trilha 2', 's2')
+  c = addTopic(c, 's1', 'Tópico 1', 'n1')
+  c = addTopic(c, 's1', 'Tópico 2', 'n2')
+  c = addTopic(c, 's1', 'Tópico 3', 'n3')
+  c = addTopic(c, 's2', 'Tópico 4', 'n4')
+  return applyMaterialChanges(c, { s1: [COURSE], s2: [BOOK] })
+}
+
+const titles = (c, id) => c.sections.find((s) => s.id === id).nodes.map((n) => n.id)
+
+test('totais e textos do bloco', () => {
+  const c = sample()
+  assert.deepEqual(totals(c), { sections: 2, nodes: 4, items: 4, hours: 4, materials: 2 })
+  assert.equal(headerText(c), '2 trilhas · 4 tópicos · 4 h')
+  assert.equal(headerText(emptyContent()), '0 trilhas · 0 tópicos · 0 h')
+  assert.equal(sectionText(c.sections[0]), '3 tópicos · 3 h')
+  assert.equal(sectionText({ nodes: [] }), 'Sem tópicos')
+  assert.equal(nodeText({ items: 1, hours: 1 }), '1 item · 1 h')
+  assert.equal(topicsText(1, 1), '1 tópico · 1 h')
+})
+
+test('tópico novo nasce com 1 item de 1 h, no fim da trilha, sem espaços nas pontas', () => {
+  const c = addTopic(sample(), 's2', '  Novo  ', 'n9')
+  assert.deepEqual(c.sections[1].nodes.at(-1), { id: 'n9', title: 'Novo', items: 1, hours: 1, with_progress: 0 })
+})
+
+test('renomear, remover e reordenar trilhas e tópicos', () => {
+  let c = sample()
+  c = renameSection(c, 's1', ' Trilha A ')
+  assert.equal(c.sections[0].title, 'Trilha A')
+  c = renameTopic(c, 'n2', 'Tópico B')
+  assert.equal(c.sections[0].nodes[1].title, 'Tópico B')
+  assert.deepEqual(moveSection(c, 's2', -1).sections.map((s) => s.id), ['s2', 's1'])
+  assert.deepEqual(moveSection(c, 's1', -1).sections.map((s) => s.id), ['s1', 's2'])
+  assert.deepEqual(titles(moveTopic(c, 's1', 'n1', 1), 's1'), ['n2', 'n1', 'n3'])
+  assert.deepEqual(titles(moveTopic(c, 's1', 'n3', 1), 's1'), ['n1', 'n2', 'n3'])
+  assert.deepEqual(titles(removeTopic(c, 'n2'), 's1'), ['n1', 'n3'])
+  assert.deepEqual(removeSection(c, 's1').sections.map((s) => s.id), ['s2'])
+})
+
+test('mover tópico para outra trilha: entra no fim da trilha de destino', () => {
+  const c = moveTopicTo(sample(), 'n1', 's2')
+  assert.deepEqual(titles(c, 's1'), ['n2', 'n3'])
+  assert.deepEqual(titles(c, 's2'), ['n4', 'n1'])
+  assert.equal(moveTopicTo(sample(), 'nao-existe', 's2').sections[1].nodes.length, 1)
+})
+
+test('nome: 1 a 120 caracteres depois de tirar os espaços', () => {
+  assert.equal(nameError('Trilha'), '')
+  assert.equal(nameError('a'.repeat(120)), '')
+  for (const bad of ['', '   ', 'a'.repeat(121), null]) assert.equal(nameError(bad), 'Dê um nome de 1 a 120 caracteres.')
+})
+
+test('link: opcional, só https, com site, sem espaço, até 2.000 caracteres', () => {
+  assert.equal(linkError(''), '')
+  assert.equal(linkError('https://exemplo.invalid/a'), '')
+  assert.equal(linkError(`https://exemplo.invalid/${'a'.repeat(2000 - 24)}`), '')
+  const bad = [
+    'http://exemplo.invalid', 'javascript:alert(1)', 'https://', 'https:///sem-host', 'https://exemplo .invalid',
+    `https://exemplo.invalid/${'a'.repeat(2000)}`, 'ftp://exemplo.invalid', 'exemplo.invalid', 'https://a\tb.invalid',
+  ]
+  for (const url of bad) assert.equal(linkError(url), 'Use um link que comece com https://', url)
+  assert.equal(linkText('https://exemplo.invalid/curso'), 'exemplo.invalid/curso')
+  assert.equal(linkText('https://exemplo.invalid/'), 'exemplo.invalid')
+})
+
+test('material: título de 1 a 200 e link válido', () => {
+  assert.equal(materialError(COURSE), '')
+  assert.equal(materialError({ ...COURSE, title: ' ' }), 'Dê um título de 1 a 200 caracteres.')
+  assert.equal(materialError({ ...COURSE, title: 'a'.repeat(201) }), 'Dê um título de 1 a 200 caracteres.')
+  assert.equal(materialError({ ...COURSE, url: 'http://exemplo.invalid' }), 'Use um link que comece com https://')
+})
+
+test('materiais: adicionar, editar no lugar, mover de trilha e remover', () => {
+  const c = sample()
+  const rows = allMaterials(c)
+  assert.deepEqual(rows.map((r) => [r.sectionId, r.sectionTitle, r.dot, r.index]), [['s1', 'Trilha 1', 'dot-1', 0], ['s2', 'Trilha 2', 'dot-2', 0]])
+
+  const added = materialChanges(c, { kind: 'other', title: ' Guia ', url: ' ', sectionId: 's1' }, null)
+  assert.deepEqual(added, { s1: [COURSE, { kind: 'other', title: 'Guia', url: '' }] })
+
+  const edited = materialChanges(c, { ...COURSE, title: 'Curso B', sectionId: 's1' }, { sectionId: 's1', index: 0 })
+  assert.deepEqual(edited, { s1: [{ ...COURSE, title: 'Curso B' }] })
+
+  // Mudar de trilha: entra na nova e sai da antiga, nas duas listas.
+  const moved = materialChanges(c, { ...COURSE, sectionId: 's2' }, { sectionId: 's1', index: 0 })
+  assert.deepEqual(moved, { s2: [BOOK, COURSE], s1: [] })
+  assert.deepEqual(allMaterials(applyMaterialChanges(c, moved)).map((r) => [r.sectionId, r.title]), [['s2', BOOK.title], ['s2', COURSE.title]])
+
+  assert.deepEqual(removeMaterialChange(c, 's2', 0), { s2: [] })
+})
+
+test('limites: motivo do controle desligado', () => {
+  const c = sample()
+  assert.deepEqual(limits(c, c.sections[0]), { section: '', topic: '', material: '' })
+  let many = emptyContent()
+  for (let i = 0; i < 50; i += 1) many = addSection(many, `T${i}`, `s${i}`)
+  assert.equal(limits(many).section, 'Limite de 50 trilhas por roadmap.')
+  for (let i = 0; i < 300; i += 1) many = addTopic(many, 's0', `N${i}`, `n${i}`)
+  assert.equal(limits(many).topic, 'Limite de 300 tópicos por roadmap.')
+  const heavy = { sections: [{ id: 'x', title: 'X', materials: Array(50).fill(BOOK), nodes: [{ id: 'y', title: 'Y', items: 3000, hours: 1, with_progress: 0 }] }] }
+  assert.equal(limits(heavy).topic, 'Limite de 3.000 itens por roadmap.')
+  assert.equal(limits(heavy, heavy.sections[0]).material, 'Limite de 50 materiais por trilha.')
+})
+
+test('textos das confirmações de remover', () => {
+  assert.equal(removeTopicText({ items: 3, with_progress: 2 }),
+    'Este tópico tem 3 itens, e 2 deles já têm progresso. Os itens saem da timeline. O que você já estudou continua contando no total e na sequência.')
+  assert.equal(removeTopicText({ items: 1, with_progress: 0 }),
+    'Este tópico tem 1 item. Nenhum item tem progresso. Os itens saem da timeline.')
+  const section = { materials: [BOOK], nodes: [{ items: 3, with_progress: 2 }, { items: 2, with_progress: 0 }] }
+  assert.equal(removeSectionText(section),
+    'Saem junto 2 tópicos, 5 itens e 1 material. Dos 5 itens, 2 já têm progresso. O que você já estudou continua contando no total e na sequência.')
+  assert.equal(removeSectionText({ materials: [], nodes: [{ items: 1, with_progress: 0 }] }),
+    'Saem junto 1 tópico, 1 item e 0 materiais. Nenhum item tem progresso.')
+})
+
+test('confirmação só no Editar roadmap e só em trilha com conteúdo', () => {
+  const c = sample()
+  assert.equal(needsConfirm(c.sections[0], false), true)
+  assert.equal(needsConfirm(c.sections[0], true), false)
+  assert.equal(needsConfirm({ nodes: [], materials: [] }, false), false)
+  assert.equal(needsConfirm({ nodes: [], materials: [BOOK] }, false), true)
+})
+
+test('"X por tópico" e limites do "Tópicos por dia"', () => {
+  assert.equal(perTopicText(180, 2), '1h30 por tópico')
+  assert.equal(perTopicText(360, 2), '3h por tópico')
+  assert.equal(perTopicText(180, 4), '45 min por tópico')
+  assert.equal(perTopicText(60, 1), '1h por tópico')
+  assert.equal(perTopicText(60, 0), '')
+  assert.equal(clampTopics(0), 1)
+  assert.equal(clampTopics(9), 8)
+  assert.equal(clampTopics(3), 3)
+})
+
+test('corpo do "Gerar timeline": trilhas na ordem, tópicos por nome, link vazio quando não há', () => {
+  assert.deepEqual(sectionsBody(sample()), [
+    { title: 'Trilha 1', topics: ['Tópico 1', 'Tópico 2', 'Tópico 3'], materials: [COURSE] },
+    { title: 'Trilha 2', topics: ['Tópico 4'], materials: [BOOK] },
+  ])
+  assert.deepEqual(sectionsBody(emptyContent()), [])
+})

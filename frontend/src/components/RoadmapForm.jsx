@@ -1,13 +1,16 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../api.js'
+import * as ops from '../content.js'
 import {
   CLASSES, LABEL_MAX, OBJECTIVE_MAX, SCHEDULE_MAX, TITLE_MAX, distribution, draftFromPlan, forecast, goalText,
   errorText, hoursPerDay, hoursText, newPeriod, previewBody, saveBody, sortedTypes, summaryLine, validateDraft,
 } from '../roadmapForm.js'
 import { newPreviewBody, newRoadmapBody } from '../roadmaps.js'
+import { MaterialsBlock, TracksBlock } from './ContentBlocks.jsx'
 import './RoadmapForm.css'
 
 const PREVIEW_DELAY_MS = 400
+const SAVED_FLASH_MS = 2000
 
 // "Editar roadmap" (o ativo) e "Novo roadmap" (MOL-92): o mesmo formulário, com textos e rotas próprios.
 const MODES = {
@@ -51,6 +54,7 @@ function Swatch({ kind }) {
 }
 
 function Preview({ preview, error, invalid, draft, dayTypes, creating, note }) {
+  const topics = creating ? preview?.topics_total : 0
   if (invalid === 'end') return <p className="caption muted">Escolha a data de fim para ver a prévia.</p>
   if (invalid) return <p className="caption muted">Corrija os campos marcados para ver a prévia.</p>
   if (error) return <p className="rf-error">Não consegui calcular a prévia: {error}</p>
@@ -95,9 +99,21 @@ function Preview({ preview, error, invalid, draft, dayTypes, creating, note }) {
           ))}
         </ul>
       </div>
-      {creating ? (
+      {creating && !topics && (
         <p className="rf-forecast">Sem itens ainda: a previsão de término aparece quando o roadmap tiver tópicos.</p>
-      ) : (
+      )}
+      {creating && topics > 0 && (
+        <div className="rf-box rf-finish">
+          <div className="rf-finish-head">
+            <p className="caption-upper">Previsão de término</p>
+            <span className="caption muted">{ops.topicsText(topics, preview.hours_total)}</span>
+          </div>
+          <p className="rf-finish-date">{end.date || end.note}</p>
+          {end.date && end.note && <p className={`caption ${preview.days_late ? 'rf-late' : 'muted'}`}>{end.note}</p>}
+          <p className="caption muted">No ritmo das metas diárias, com 1 h por tópico.</p>
+        </div>
+      )}
+      {!creating && (
         <p className="rf-forecast">
           {end.date ? <>Previsão de término: <strong>{end.date}</strong></> : end.note}
           {end.date && end.note && <span className={preview.days_late ? 'rf-late' : 'ok'}> · {end.note}</span>}
@@ -117,6 +133,16 @@ export default function RoadmapForm({ plan, mode = 'edit', onClose, onSaved, onC
   const [msg, setMsg] = useState('')
   const [saving, setSaving] = useState(false)
   const [touched, setTouched] = useState(false)
+  // Trilhas, tópicos e materiais (MOL-92 PR C). No Novo roadmap ficam só na tela até "Gerar timeline";
+  // no Editar roadmap cada mudança é salva na hora (ver `change`).
+  const [content, setContent] = useState(ops.emptyContent)
+  const [contentLoad, setContentLoad] = useState(creating ? 'ok' : 'loading')
+  const [contentBusy, setContentBusy] = useState(false)
+  const [failure, setFailure] = useState(null)
+  const [savedId, setSavedId] = useState(null)
+  const [contentVersion, setContentVersion] = useState(0)
+  const contentChanged = useRef(false)
+  const flashTimer = useRef(null)
 
   const types = useMemo(() => sortedTypes(plan.day_types), [plan.day_types])
   const errors = useMemo(
@@ -124,13 +150,110 @@ export default function RoadmapForm({ plan, mode = 'edit', onClose, onSaved, onC
   )
   const invalid = Object.keys(errors).length > 0
   const body = useMemo(
-    () => JSON.stringify(creating ? newPreviewBody(plan, draft) : previewBody(plan, draft)), [plan, draft, creating],
+    () => JSON.stringify(creating ? newPreviewBody(plan, draft, content) : previewBody(plan, draft)),
+    [plan, draft, creating, content],
   )
+
+  // Fechar depois de mudar trilhas no Editar roadmap: a tela principal recarrega (as mudanças já estão salvas).
+  const close = useCallback(async () => {
+    if (contentChanged.current) await onSaved()
+    onClose()
+  }, [onSaved, onClose])
+
+  const loadContent = useCallback(async () => {
+    setContentLoad('loading')
+    try {
+      const out = await api.sections()
+      setContent({ sections: out.sections })
+      setContentLoad('ok')
+    } catch (e) {
+      setContentLoad(errorText(e))
+    }
+  }, [])
+  useEffect(() => {
+    if (!creating) loadContent()
+  }, [creating, loadContent])
+  useEffect(() => () => clearTimeout(flashTimer.current), [])
+
+  const flash = (id) => {
+    clearTimeout(flashTimer.current)
+    setSavedId(id)
+    flashTimer.current = setTimeout(() => setSavedId(null), SAVED_FLASH_MS)
+  }
+
+  // Uma mudança nas trilhas: `local` muda o estado da tela; `remote` chama a rota e devolve o estado do
+  // servidor. No Editar roadmap a tela mostra a mudança na hora e, se a rota falhar, volta ao estado
+  // anterior com "Tentar de novo". `sectionId` é a trilha que mostra "Salvo" (sem ele, a trilha nova).
+  const change = async (local, remote, sectionId = null) => {
+    if (creating) {
+      setContent((c) => local(c))
+      return
+    }
+    const before = content
+    setContent(local(before))
+    setContentBusy(true)
+    setFailure(null)
+    try {
+      const out = await remote()
+      setContent({ sections: out.sections })
+      contentChanged.current = true
+      setContentVersion((v) => v + 1)
+      const added = out.sections.find((x) => !before.sections.some((b) => b.id === x.id))
+      const id = sectionId || added?.id
+      if (id) flash(id)
+    } catch {
+      setContent(before)
+      setFailure({ retry: () => change(local, remote, sectionId) })
+    } finally {
+      setContentBusy(false)
+    }
+  }
+
+  const sectionOf = (nodeId) => content.sections.find((x) => x.nodes.some((n) => n.id === nodeId))?.id
+  const putMaterials = async (changes, first) => {
+    // A trilha que recebe o material grava primeiro: se a segunda chamada falhar, o material fica
+    // duplicado, mas não se perde.
+    const ids = [first, ...Object.keys(changes).filter((id) => id !== first)]
+    let out = null
+    for (const id of ids) out = await api.saveMaterials(id, changes[id])
+    return out
+  }
+  const actions = {
+    addSection: (title) => change((c) => ops.addSection(c, title), () => api.addSection(title)),
+    renameSection: (id, title) => change((c) => ops.renameSection(c, id, title), () => api.renameSection(id, title), id),
+    removeSection: (id) => change((c) => ops.removeSection(c, id), () => api.deleteSection(id)),
+    moveSection: (id, dir) => change(
+      (c) => ops.moveSection(c, id, dir),
+      () => api.orderSections(ops.moveSection(content, id, dir).sections.map((x) => x.id)),
+      id,
+    ),
+    addTopic: (sectionId, title) =>
+      change((c) => ops.addTopic(c, sectionId, title), () => api.addNode(sectionId, title), sectionId),
+    renameTopic: (nodeId, title) =>
+      change((c) => ops.renameTopic(c, nodeId, title), () => api.editNode(nodeId, { title }), sectionOf(nodeId)),
+    removeTopic: (nodeId, sectionId) =>
+      change((c) => ops.removeTopic(c, nodeId), () => api.deleteNode(nodeId), sectionId),
+    moveTopic: (sectionId, nodeId, dir) => {
+      const next = ops.moveTopic(content, sectionId, nodeId, dir)
+      const ids = next.sections.find((x) => x.id === sectionId).nodes.map((n) => n.id)
+      return change(() => next, () => api.orderNodes(sectionId, ids), sectionId)
+    },
+    moveTopicTo: (nodeId, toId) =>
+      change((c) => ops.moveTopicTo(c, nodeId, toId), () => api.editNode(nodeId, { section_id: toId }), toId),
+    saveMaterial: (m, from) => {
+      const changes = ops.materialChanges(content, m, from)
+      return change((c) => ops.applyMaterialChanges(c, changes), () => putMaterials(changes, m.sectionId), m.sectionId)
+    },
+    removeMaterial: (sectionId, index) => {
+      const changes = ops.removeMaterialChange(content, sectionId, index)
+      return change((c) => ops.applyMaterialChanges(c, changes), () => putMaterials(changes, sectionId), sectionId)
+    },
+  }
 
   const titleRef = useRef(null)
   useEffect(() => {
     titleRef.current?.focus()
-    const onKey = (e) => e.key === 'Escape' && onClose()
+    const onKey = (e) => e.key === 'Escape' && close()
     window.addEventListener('keydown', onKey)
     // A tela de edição cobre a página: só ela rola enquanto está aberta.
     const overflow = document.body.style.overflow
@@ -139,7 +262,7 @@ export default function RoadmapForm({ plan, mode = 'edit', onClose, onSaved, onC
       window.removeEventListener('keydown', onKey)
       document.body.style.overflow = overflow
     }
-  }, [onClose])
+  }, [close])
 
   // Prévia "Como vai ficar": calculada no servidor sem gravar, um pouco depois da última mudança.
   useEffect(() => {
@@ -158,11 +281,13 @@ export default function RoadmapForm({ plan, mode = 'edit', onClose, onSaved, onC
       clearTimeout(timer)
       ctrl.abort()
     }
-  }, [body, invalid, creating])
+  }, [body, invalid, creating, contentVersion])
 
   const set = (key, value) => setDraft((d) => ({ ...d, [key]: value }))
   const setGoal = (typeId, cls, value) =>
     setDraft((d) => ({ ...d, goals: { ...d.goals, [typeId]: { ...d.goals[typeId], [cls]: Number(value) } } }))
+  const setTopics = (typeId, n) =>
+    setDraft((d) => ({ ...d, topics: { ...d.topics, [typeId]: ops.clampTopics(n) } }))
   const setSchedule = (typeId, value) => setDraft((d) => ({ ...d, schedules: { ...d.schedules, [typeId]: value } }))
   const setPeriod = (key, field, value) =>
     setDraft((d) => ({ ...d, periods: d.periods.map((p) => (p.key === key ? { ...p, [field]: value } : p)) }))
@@ -181,7 +306,7 @@ export default function RoadmapForm({ plan, mode = 'edit', onClose, onSaved, onC
     setMsg('')
     let created = null
     try {
-      if (creating) created = await api.createRoadmap(newRoadmapBody(plan, draft))
+      if (creating) created = await api.createRoadmap(newRoadmapBody(plan, draft, content))
       else await api.saveRoadmapEdit(saveBody(plan, draft))
     } catch (err) {
       setSaving(false)
@@ -207,7 +332,7 @@ export default function RoadmapForm({ plan, mode = 'edit', onClose, onSaved, onC
   return (
     <section className="rf" aria-labelledby="rf-title">
       <div className="container">
-        <button type="button" className="btn-text rf-back" onClick={onClose}>{text.back}</button>
+        <button type="button" className="btn-text rf-back" onClick={close}>{text.back}</button>
         <h1 className="display-xl rf-title" id="rf-title" ref={titleRef} tabIndex={-1}>{text.title}</h1>
         <p className="body-lead">{text.lead}</p>
 
@@ -249,6 +374,7 @@ export default function RoadmapForm({ plan, mode = 'edit', onClose, onSaved, onC
                       {CLASSES.map(([c, label]) => (
                         <th scope="col" key={c}><span className="caption muted">{label}</span></th>
                       ))}
+                      <th scope="col"><span className="caption muted">Tópicos por dia</span></th>
                     </tr>
                   </thead>
                   <tbody>
@@ -274,17 +400,34 @@ export default function RoadmapForm({ plan, mode = 'edit', onClose, onSaved, onC
                                 onChange={(e) => setGoal(t.id, c, e.target.value)}>
                                 {plan.goal_options.map((m) => <option key={m} value={m}>{goalText(m)}</option>)}
                               </select>
+                              <span className="caption muted rf-per-topic">
+                                {ops.perTopicText(draft.goals[t.id][c], draft.topics[t.id])}
+                              </span>
                             </td>
                           ))
                         ) : (
                           <td colSpan={CLASSES.length} className="muted">Sem meta, em qualquer dia da semana</td>
                         )}
+                        <td>
+                          {t.goals ? (
+                            <div className="rf-stepper">
+                              <output aria-label={`${t.name}, tópicos por dia`}>{draft.topics[t.id]}</output>
+                              <button type="button" aria-label={`Menos um tópico por dia em ${t.name}`}
+                                disabled={draft.topics[t.id] <= 1} onClick={() => setTopics(t.id, draft.topics[t.id] - 1)}>−</button>
+                              <button type="button" aria-label={`Mais um tópico por dia em ${t.name}`}
+                                disabled={draft.topics[t.id] >= ops.MAX_TOPICS_PER_DAY}
+                                onClick={() => setTopics(t.id, draft.topics[t.id] + 1)}>+</button>
+                            </div>
+                          ) : (
+                            <span className="muted rf-topics-off">0</span>
+                          )}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
-              <p className="caption muted">Cada célula aceita só 1h, 2h, 3h, 4h, 6h ou 8h. O horário é só informativo, sem lembrete.{text.goalsNote}</p>
+              <p className="caption muted">Cada célula aceita só 1h, 2h, 3h, 4h, 6h ou 8h. O tempo por tópico é a meta da célula dividida pelos tópicos do dia. O horário é só informativo, sem lembrete.{text.goalsNote}</p>
             </div>
 
             <div className="rf-section">
@@ -324,9 +467,29 @@ export default function RoadmapForm({ plan, mode = 'edit', onClose, onSaved, onC
               <p className="caption muted">Períodos do mesmo tipo não podem se cruzar. Quando os tipos são diferentes, vale o mais específico: Off, depois férias do trabalho, depois trabalho sem faculdade.</p>
             </div>
 
+            {contentLoad === 'ok' ? (
+              <>
+                <TracksBlock content={content} creating={creating} busy={contentBusy} saved={savedId} failure={failure}
+                  actions={actions} />
+                <MaterialsBlock content={content} busy={contentBusy} actions={actions} />
+              </>
+            ) : (
+              <div className="rf-section">
+                <div className="rf-section-head"><h2 className="caption-upper">Trilhas e tópicos</h2></div>
+                {contentLoad === 'loading' ? (
+                  <p className="caption muted">Carregando as trilhas…</p>
+                ) : (
+                  <p className="rf-error" role="alert">
+                    Não consegui carregar as trilhas: {contentLoad}{' '}
+                    <button type="button" className="btn-text" onClick={loadContent}>Tentar de novo</button>
+                  </p>
+                )}
+              </div>
+            )}
+
             <div className="rf-actions">
               {msg && <p className="rf-error" role="alert">{msg}</p>}
-              <button type="button" className="btn btn-outline" onClick={onClose}>Cancelar</button>
+              <button type="button" className="btn btn-outline" onClick={close}>Cancelar</button>
               <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? text.busy : text.submit}</button>
             </div>
           </div>

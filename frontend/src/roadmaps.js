@@ -2,6 +2,7 @@
 // testadas em tests/roadmaps.test.js.
 
 import { fmtHours } from './api.js'
+import { emptyContent, sectionsBody } from './content.js'
 import { CLASSES, KIND_ORDER, daysBetween } from './roadmapForm.js'
 import { shortDate } from './timeline.js'
 
@@ -97,8 +98,9 @@ function kindOf(plan) {
   return Object.fromEntries(plan.day_types.map((t) => [t.id, t.kind]))
 }
 
-// Corpo do POST /api/roadmaps/preview: metas, horários e períodos pelo tipo de dia.
-export function newPreviewBody(plan, draft) {
+// Corpo do POST /api/roadmaps/preview: metas, horários, períodos e "Tópicos por dia" pelo tipo de
+// dia, e as trilhas com tópicos e materiais (a previsão conta 1 h por tópico).
+export function newPreviewBody(plan, draft, content = emptyContent()) {
   const kinds = kindOf(plan)
   return {
     start_date: draft.start_date,
@@ -110,10 +112,12 @@ export function newPreviewBody(plan, draft) {
     periods: draft.periods.map((p) => ({
       kind: kinds[p.day_type_id], start_date: p.start_date, end_date: p.end_date, label: p.label.trim(),
     })),
+    topics_per_day: Object.fromEntries(plan.day_types.filter((t) => t.goals).map((t) => [t.kind, draft.topics[t.id]])),
+    sections: sectionsBody(content),
   }
 }
 
 // Corpo do POST /api/roadmaps ("Gerar timeline").
-export function newRoadmapBody(plan, draft) {
-  return { ...newPreviewBody(plan, draft), title: draft.title.trim(), objective: draft.objective.trim() }
+export function newRoadmapBody(plan, draft, content = emptyContent()) {
+  return { ...newPreviewBody(plan, draft, content), title: draft.title.trim(), objective: draft.objective.trim() }
 }

@@ -159,7 +159,8 @@ def test_copy_refuses_to_drop_newer_user_data(old_db):
     path, _ = old_db
     run(path)
     with connect_direct() as conn:
-        conn.execute("INSERT INTO sessions (day, minutes, note) VALUES (current_date, 15, 'depois da virada')")
+        conn.execute("INSERT INTO sessions (day, minutes, note, roadmap_id) "
+                     "SELECT current_date, 15, 'depois da virada', id FROM roadmaps WHERE active")
     before = pg_snapshot()
     with pytest.raises(CopyError, match="sessions"):
         run(path)
