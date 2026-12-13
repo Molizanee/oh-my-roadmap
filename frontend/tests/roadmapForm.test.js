@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   changedGoals, changedSchedules, distribution, draftFromPlan, errorText, forecast, hoursPerDay, hoursText,
-  newPeriod, periodError, previewBody, saveBody, summaryLine, validateDraft,
+  newPeriod, openWithFreshPlan, periodError, previewBody, saveBody, summaryLine, validateDraft,
 } from '../src/roadmapForm.js'
 
 // Dados de exemplo, com datas fictícias.
@@ -26,6 +26,7 @@ function plan(over = {}) {
       { id: 'p1', day_type_id: 'off', start_date: '2030-03-18', end_date: '2030-03-24', label: 'Viagem' },
       { id: 'p2', day_type_id: 'vac', start_date: '2030-04-01', end_date: '2030-04-14', label: '' },
     ],
+    periods_version: 'v1',
     ...over,
   }
 }
@@ -52,6 +53,7 @@ test('rascunho inicial é igual ao salvo: o salvar manda o plano sem mudanças',
       { id: 'p2', day_type_id: 'vac', start_date: '2030-04-01', end_date: '2030-04-14', label: '' },
     ],
     base_ids: ['p1', 'p2'],
+    base_version: 'v1',
   })
 })
 
@@ -79,6 +81,28 @@ test('o salvar manda tudo de uma vez: a lista final de períodos e só as metas 
   assert.deepEqual(body.base_ids, ['p1', 'p2'])
 })
 
+test('o salvar manda a versão dos períodos que a tela carregou: datas mudadas em outra aba dão 409', () => {
+  const p = plan({ periods_version: 'abc123' })
+  const d = draftFromPlan(p)
+  d.periods = [{ ...d.periods[0], end_date: '2030-03-25' }, d.periods[1]]
+  assert.equal(saveBody(p, d).base_version, 'abc123')
+})
+
+test('a engrenagem recarrega o plano e só depois abre "Editar roadmap"', async () => {
+  const calls = []
+  let release
+  const load = () => new Promise((resolve) => {
+    calls.push('load')
+    release = resolve
+  })
+  const opened = openWithFreshPlan(load, () => calls.push('open'))
+  await Promise.resolve()
+  assert.deepEqual(calls, ['load']) // a tela não abre com o plano antigo
+  release()
+  await opened
+  assert.deepEqual(calls, ['load', 'open'])
+})
+
 test('salvar e prévia mandam o mesmo rascunho de datas, metas e períodos', () => {
   const p = plan()
   const d = draftFromPlan(p)
@@ -87,7 +111,7 @@ test('salvar e prévia mandam o mesmo rascunho de datas, metas e períodos', () 
     { ...d.periods[0], start_date: '2030-03-18', end_date: '2030-03-31' },
     { ...d.periods[1], day_type_id: 'off', start_date: '2030-04-01', end_date: '2030-04-14' },
   ]
-  const { title, objective, schedules, base_ids: _base, ...rest } = saveBody(p, d)
+  const { title, objective, schedules, base_ids: _base, base_version: _version, ...rest } = saveBody(p, d)
   assert.deepEqual(rest, previewBody(p, d))
   assert.deepEqual([title, objective, schedules], ['Roadmap de exemplo', 'Objetivo de exemplo', {}])
 })

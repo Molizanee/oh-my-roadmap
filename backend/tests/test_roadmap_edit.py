@@ -240,7 +240,7 @@ def edit(client, **over):
     """Corpo do "Salvar": o rascunho da prévia mais nome, objetivo e horários."""
     plan = client.get("/api/plan").json()
     return {**draft(client), "title": plan["title"], "objective": plan["objective"], "schedules": {},
-            "base_ids": [p["id"] for p in plan["periods"]], **over}
+            "base_ids": [p["id"] for p in plan["periods"]], "base_version": plan["periods_version"], **over}
 
 
 def by_label(plan):
@@ -428,6 +428,33 @@ def test_edit_after_another_tab_deleted_a_period(client):
     before = snapshot()
     assert client.put("/api/plan/edit", json=tab_a).status_code == 409
     assert snapshot() == before
+
+
+def change_natal_in_save(client, ids):
+    assert client.put("/api/plan/edit", json=move(edit(client), {"Natal": ("2030-12-20", "2030-12-28")})).status_code == 200
+
+
+def change_natal_in_period_put(client, ids):
+    body = {"day_type_id": OFF, "start_date": "2030-12-20", "end_date": "2030-12-28", "label": "Natal"}
+    assert client.put(f"/api/periods/{ids['Natal']}", json=body).status_code == 200
+
+
+@pytest.mark.parametrize("other_tab", [change_natal_in_save, change_natal_in_period_put])
+def test_edit_does_not_undo_dates_changed_in_another_tab(client, other_tab):
+    """A aba A abre "Editar roadmap"; a aba B muda as datas do "Natal" (pelo "Salvar" ou pelo PUT do
+    período); a aba A só troca o nome e salva: 409, nada gravado, e as datas da aba B ficam."""
+    plan = with_holidays(client)
+    ids = {p["label"]: p["id"] for p in plan["periods"]}
+    tab_a = edit(client)
+    other_tab(client, ids)
+    before = snapshot()
+    r = client.put("/api/plan/edit", json={**tab_a, "title": "Outro nome"})
+    assert r.status_code == 409
+    assert "outra aba" in r.json()["detail"]
+    assert snapshot() == before
+    assert by_label(client.get("/api/plan").json())["Natal"] == ("2030-12-20", "2030-12-28")
+    # A tela aberta de novo traz a versão atual, e o mesmo "Salvar" passa.
+    assert client.put("/api/plan/edit", json=edit(client, title="Outro nome")).status_code == 200
 
 
 def test_edit_reloaded_screen_saves_after_another_tab(client):

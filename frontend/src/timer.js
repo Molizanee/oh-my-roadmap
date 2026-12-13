@@ -5,6 +5,7 @@
 import { fmtMin } from './api.js'
 
 export const SESSION_MAX_MIN = 45
+export const EXTENSION_MIN = 10
 export const STORAGE_KEY = 'omr.session-timer.v1'
 const MIN_MS = 60000
 
@@ -32,12 +33,38 @@ export function createTimer({ item, minutes, day, section = '', position = null 
     startedAt: now, // identifica a sessão entre abas e recargas
     durationMs: length * MIN_MS,
     leftBeforeMin: Number.isFinite(item.left_min) ? item.left_min : null,
+    itemMin: Number.isFinite(item.estimate_min) ? item.estimate_min : null, // horas do item, em min
+    extension: false, // true na extensão de "+10 min"
     elapsedMs: 0, // tempo rodado até o último pause
     runningSince: now, // null quando pausado
     pausedAt: null,
     phase: 'running', // running | paused | finished
     savedMinutes: null, // minutos que o fim grava (0 não grava nada)
     saved: false, // true depois de gravar (ou de ver que não há o que gravar)
+  }
+}
+
+/**
+ * "+10 min" (MOL-88): abre uma extensão de 10 min no mesmo item, depois da sessão gravada.
+ * A extensão é uma sessão nova, com o próprio início (`startedAt`): grava uma vez só, quando acaba ou quando
+ * é encerrada, e 0 min não grava. `day` é o dia em que a extensão começa. Devolve null se a sessão ainda não
+ * foi gravada (não dá para estender um fim que deu erro).
+ */
+export function extend(t, now, day = t.day) {
+  if (t.phase !== 'finished' || !t.saved) return null
+  return {
+    ...t,
+    day,
+    startedAt: Math.max(now, t.startedAt + 1), // nunca o mesmo início da sessão que acabou
+    durationMs: EXTENSION_MIN * MIN_MS,
+    leftBeforeMin: t.leftBeforeMin === null ? null : Math.max(0, t.leftBeforeMin - (t.savedMinutes || 0)),
+    extension: true,
+    elapsedMs: 0,
+    runningSince: now,
+    pausedAt: null,
+    phase: 'running',
+    savedMinutes: null,
+    saved: false,
   }
 }
 
@@ -87,19 +114,69 @@ export function clock(ms, roundUp = false) {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
 }
 
+const HEADS = {
+  session: { running: 'Sessão', paused: 'Sessão pausada', finished: 'Tempo esgotado' },
+  extension: { running: 'Mais 10 min', paused: 'Mais 10 min, pausado', finished: 'Tempo esgotado' },
+}
+
 /** "Sessão · SWE · Item 2 de 8 do dia", "Sessão pausada · SWE · Adiantado", "Tempo esgotado · SWE · ...". */
 export function legend(t) {
-  let head = { running: 'Sessão', paused: 'Sessão pausada', finished: 'Tempo esgotado' }[t.phase]
+  let head = HEADS[t.extension ? 'extension' : 'session'][t.phase]
   if (t.phase === 'finished' && t.elapsedMs < t.durationMs) head = 'Sessão encerrada'
   const where = t.position ? `Item ${t.position.index} de ${t.position.total} do dia` : 'Adiantado'
   return [head, t.section, where].filter(Boolean).join(' · ')
 }
 
-/** O que falta no item depois desta sessão: "faltam 2h15 no item" ou "esta sessão fecha o item". */
+/** Minutos que sobram no item depois desta sessão (no fim, conta os minutos gravados). null sem o dado. */
+export function leftAfterMin(t) {
+  if (t.leftBeforeMin === null) return null
+  const used = t.phase === 'finished' ? t.savedMinutes || 0 : Math.round(t.durationMs / MIN_MS)
+  return Math.max(0, t.leftBeforeMin - used)
+}
+
+/**
+ * O que falta no item. Rodando: "faltam 2h15 no item" ou "esta sessão fecha o item".
+ * Tempo esgotado (Paper): "Item de 4h · faltam 3h15 no item" ou "Item de 4h · o tempo do item acabou".
+ */
 export function leftAfterText(t) {
-  if (t.leftBeforeMin === null) return ''
-  const left = t.leftBeforeMin - Math.round(t.durationMs / MIN_MS)
-  return left > 0 ? `faltam ${fmtMin(left)} no item` : 'esta sessão fecha o item'
+  const left = leftAfterMin(t)
+  if (left === null) return ''
+  if (t.phase !== 'finished') return left > 0 ? `faltam ${fmtMin(left)} no item` : 'esta sessão fecha o item'
+  const rest = left > 0 ? `faltam ${fmtMin(left)} no item` : 'o tempo do item acabou'
+  return t.itemMin ? `Item de ${fmtMin(t.itemMin)} · ${rest}` : rest
+}
+
+/** Linha do alarme no tempo esgotado: "Alarme tocando · 45 min concluídos" ou "45 min concluídos". */
+export function doneText(t, ringing) {
+  const done = `${t.savedMinutes || 0} min concluídos`
+  return ringing ? `Alarme tocando · ${done}` : done
+}
+
+/** Explica "Marcar como feito" no tempo esgotado: conclui o item inteiro, mesmo com horas sobrando. */
+export function markDoneText(t) {
+  const left = leftAfterMin(t)
+  if (left === null || left > 0) {
+    const sobra = left ? `, mesmo com ${fmtMin(left)} sobrando` : ''
+    return `conclui o item inteiro${sobra}. Sem marcar, a próxima sessão deste item começa no card Estudo de hoje.`
+  }
+  return 'conclui o item. Sem marcar, ele fica no card Estudo de hoje para você marcar depois.'
+}
+
+/** Rodapé no tempo esgotado (Paper): "Faltam 270 min para fechar a meta do dia", ou meta fechada. */
+export function goalLeftText(today) {
+  if (!today?.goal_min) return ''
+  const left = today.goal_min - (today.studied_min || 0)
+  return left > 0 ? `Faltam ${left} min para fechar a meta do dia` : 'Meta do dia fechada'
+}
+
+/**
+ * O que fazer ao abrir a tela (ou recarregar a página) com um timer salvo. O alarme nunca toca aqui:
+ * ele só toca quando o tempo acaba com a página aberta. Sessão que acabou com a página fechada, ou cujo
+ * POST não terminou, é gravada em silêncio; sessão já gravada só mostra o tempo esgotado.
+ */
+export function onOpen(t, now) {
+  const save = (t.phase === 'finished' && !t.saved) || isExpired(t, now)
+  return { save, alarm: false }
 }
 
 // ------------------------------------------------------------------ persistência
@@ -140,6 +217,8 @@ export function cleanTimer(t) {
     startedAt: num(t.startedAt),
     durationMs: num(t.durationMs),
     leftBeforeMin: num(t.leftBeforeMin),
+    itemMin: num(t.itemMin),
+    extension: t.extension === true,
     elapsedMs: num(t.elapsedMs),
     runningSince: num(t.runningSince),
     pausedAt: num(t.pausedAt),
@@ -215,6 +294,15 @@ export async function finishAndSave(t, now, { storage, post, locks }) {
     return done
   }
   return locks?.request ? locks.request(LOCK_NAME, run) : run()
+}
+
+/**
+ * "Marcar como feito" no tempo esgotado (MOL-88): conclui o item inteiro, mesmo com horas sobrando
+ * (PUT /api/items/{id}/status com done). Só depois de a sessão estar gravada, para os minutos não se perderem.
+ */
+export async function markItemDone(t, setStatus) {
+  if (t.phase !== 'finished' || !t.saved) throw new Error('A sessão ainda não foi salva')
+  return setStatus(t.itemId, 'done')
 }
 
 // ------------------------------------------------------------------ notificação e data
