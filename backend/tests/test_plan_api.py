@@ -155,6 +155,76 @@ def test_b1_goal_change_with_plan_started_before_first_goal(client):
     assert all(d["goal_min"] == future_before[d["date"]] for d in future_after if d["day_type_id"] != college)
 
 
+COLLEGE = "ai-engineer-work-college"
+
+
+def past_state(client, start: str, today: str) -> dict:
+    """Tudo que os dias de `start` até ontem mostram: meta, status do streak, minutos e totais."""
+    yesterday = (date.fromisoformat(today) - timedelta(days=1)).isoformat()
+    days = client.get("/api/days", params={"from": start, "to": yesterday}).json()
+    n = (date.fromisoformat(today) - date.fromisoformat(start)).days + 1
+    st = client.get("/api/streak", params={"days": n}).json()
+    summary = client.get("/api/summary").json()
+    return {
+        "days": [(d["date"], d["day_type_id"], d["goal_min"], d["studied_min"]) for d in days],
+        "goal_total": sum(d["goal_min"] or 0 for d in days),
+        "streak_days": [(d["date"], d["status"], d["goal_min"]) for d in st["days"] if d["date"] < today],
+        "streak": (st["current"], st["shields"], st["met_total"]),
+        "summary": (summary["streak_days"], summary["shields"], summary["total_studied_min"]),
+    }
+
+
+@pytest.mark.parametrize(
+    ("now", "goals_from", "first_goal", "new_goals"),
+    [
+        # M1: plano começa em 05/12, metas em 13/12 e a meta é salva em 13/12.
+        ("2026-12-13T15:00:00+00:00", None, None, {"weekday": 120, "saturday": 240, "sunday": 180}),
+        # Item 7 do QA da c431da6: metas de 1h desde 12/12, troca para 2h em 12/12.
+        ("2026-12-12T15:00:00+00:00", "2026-12-12", 60, {"weekday": 120, "saturday": 120, "sunday": 120}),
+    ],
+    ids=["metas-comecam-hoje", "qa-item-7"],
+)
+def test_m1_goal_saved_on_first_goal_day_keeps_past(client, monkeypatch, now, goals_from, first_goal, new_goals):
+    # M1: com o plano começando antes das metas, salvar a meta no mesmo dia em que a primeira meta
+    # começa não pode mudar os dias passados (meta, status, streak, shields e totais).
+    assert client.put("/api/plan", json={"start_date": "2026-12-05"}).status_code == 200
+    with connect_direct() as conn:
+        if goals_from:
+            conn.execute(
+                "UPDATE day_type_goals SET valid_from = %s, minutes = %s WHERE day_type_id = %s",
+                (goals_from, first_goal, COLLEGE),
+            )
+        # 05 a 07/12 batidos (1 shield), 08 sem estudo (o shield protege) e 09 a 11/12 batidos
+        # (Trabalho e faculdade com 1h, depois Férias do trabalho com 6h; 11/12 já tinha 2h).
+        extra = {"2026-12-05": 60, "2026-12-06": 60, "2026-12-07": 60, "2026-12-09": 60,
+                 "2026-12-10": 360, "2026-12-11": 240}
+        if now[:10] > "2026-12-12":
+            extra["2026-12-12"] = 270  # sábado de férias, 6h (já tinha 1h30)
+        for day, minutes in extra.items():
+            conn.execute("INSERT INTO sessions (day, minutes, note) VALUES (%s, %s, '')", (day, minutes))
+    set_now(monkeypatch, datetime.fromisoformat(now))
+    today = client.get("/api/plan").json()["today"]
+    before = past_state(client, "2026-12-05", today)
+    statuses = [s for _, s, _ in before["streak_days"]]
+    assert statuses[:5] == ["met", "met", "met", "protected", "met"]
+    assert all(s == "met" for s in statuses[5:])
+    current, shields, _ = before["streak"]
+    assert current == len(statuses) - 1  # o dia protegido não soma
+    assert shields == 1
+
+    r = client.put(f"/api/day-types/{COLLEGE}/goal", json=new_goals)
+    assert r.status_code == 200
+    assert r.json()["goals"] == new_goals
+
+    assert past_state(client, "2026-12-05", today) == before
+    future = client.get("/api/days", params={"from": today, "to": "2027-02-28"}).json()
+    ours = [d for d in future if d["day_type_id"] == COLLEGE]
+    assert ours, "o intervalo precisa ter dias de Trabalho e faculdade"
+    for d in ours:
+        cls = {6: "saturday", 7: "sunday"}.get(date.fromisoformat(d["date"]).isoweekday(), "weekday")
+        assert d["goal_min"] == new_goals[cls], d["date"]
+
+
 def test_periods_crud(client):
     body = {"day_type_id": "ai-engineer-off", "start_date": "2027-02-20", "end_date": "2027-02-21", "label": " Folga "}
     r = client.post("/api/periods", json=body)

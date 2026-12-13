@@ -442,13 +442,14 @@ def put_goal(day_type_id: str, body: GoalsIn):
             # B1: com metas que só começam depois de valid_from (plano começou antes delas), a
             # linha nova viraria a "primeira" e valeria para o passado, e a linha futura
             # continuaria valendo por cima dela. Fixa a meta que o passado já usa no início do
-            # plano e tira as linhas futuras, que a troca de hoje substitui.
+            # plano e tira as linhas futuras, que a troca de hoje substitui. M1: vale também
+            # quando a primeira meta começa em valid_from, senão o upsert troca a meta do passado.
             first = conn.execute(
                 """SELECT minutes, valid_from FROM day_type_goals WHERE day_type_id = %s AND day_class = %s
                    ORDER BY valid_from LIMIT 1""",
                 (day_type_id, cls),
             ).fetchone()
-            if first and first["valid_from"] > valid_from and roadmap["start_date"] < valid_from:
+            if first and first["valid_from"] >= valid_from and roadmap["start_date"] < valid_from:
                 conn.execute(
                     """INSERT INTO day_type_goals (day_type_id, day_class, valid_from, minutes)
                        VALUES (%s, %s, %s, %s) ON CONFLICT DO NOTHING""",
