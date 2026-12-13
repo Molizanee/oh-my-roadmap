@@ -21,6 +21,9 @@ Status = Literal["pending", "in_progress", "done", "skipped"]
 GoalMin = Literal[60, 120, 180, 240, 360, 480]  # as 6 opções (engine.GOAL_OPTIONS)
 MAX_DAYS = 400  # limite do /api/days por chamada
 MAX_PERIODS = 500  # períodos por roadmap: mais que isso deixa o motor lento sem uso real
+# Datas do plano e dos períodos: fora disso o 422 sai na hora. Um fim em 9999 quebrava o cálculo
+# do plano (500 em /api/plan, /api/summary e /api/days).
+PlanDate = Annotated[date, Field(ge=date(2000, 1, 1), le=date(2100, 12, 31))]
 _ERRORS = {
     404: "Não encontrado",
     422: "Dado inválido (datas, tipo de dia, meta ou período)",
@@ -230,8 +233,8 @@ class SessionIn(BaseModel):
 class PlanIn(BaseModel):
     title: str | None = Field(default=None, max_length=120)
     objective: str | None = Field(default=None, max_length=500)
-    start_date: date | None = None
-    end_date: date | None = None
+    start_date: PlanDate | None = None
+    end_date: PlanDate | None = None
     # "Termina em" vazio: o fim vira a previsão de término de agora (no máximo 3 anos) e não é
     # recalculado depois.
     end_auto: bool = False
@@ -246,8 +249,8 @@ class GoalsIn(BaseModel):
 
 class PeriodIn(BaseModel):
     day_type_id: str = Field(max_length=100)
-    start_date: date
-    end_date: date
+    start_date: PlanDate
+    end_date: PlanDate
     label: str = Field(default="", max_length=200)
 
 
@@ -264,10 +267,19 @@ PREVIEW_MAX_PERIODS = 500
 
 class PreviewIn(BaseModel):
     """Rascunho da tela "Editar roadmap". `goals` só traz os tipos com meta alterada, como no salvar."""
-    start_date: date
-    end_date: date | None = None
+    start_date: PlanDate
+    end_date: PlanDate | None = None
     goals: dict[str, GoalsIn] = Field(default_factory=dict, max_length=10)
     periods: list[DraftPeriodIn] = Field(default_factory=list, max_length=PREVIEW_MAX_PERIODS)
+
+
+class PlanEditIn(PreviewIn):
+    """O "Salvar" da tela "Editar roadmap": o rascunho inteiro. `periods` é a lista final (os já
+    salvos levam o id; os que faltam são apagados). `goals` e `schedules` só trazem os tipos
+    alterados."""
+    title: str = Field(max_length=120)
+    objective: str = Field(default="", max_length=500)
+    schedules: dict[str, Annotated[str, Field(max_length=60)]] = Field(default_factory=dict, max_length=10)
 
 
 # ---------------------------------------------------------------- routes
@@ -490,35 +502,40 @@ def put_goal(day_type_id: str, body: GoalsIn):
         if t["kind"] == "off":
             raise HTTPException(422, "Off não tem meta")
         valid_from = max(today(roadmap["timezone"]), roadmap["start_date"])
-        for cls, minutes in body.model_dump().items():
-            # B1: com metas que só começam depois de valid_from (plano começou antes delas), a
-            # linha nova viraria a "primeira" e valeria para o passado, e a linha futura
-            # continuaria valendo por cima dela. Fixa a meta que o passado já usa no início do
-            # plano e tira as linhas futuras, que a troca de hoje substitui. M1: vale também
-            # quando a primeira meta começa em valid_from, senão o upsert troca a meta do passado.
-            first = conn.execute(
-                """SELECT minutes, valid_from FROM day_type_goals WHERE day_type_id = %s AND day_class = %s
-                   ORDER BY valid_from LIMIT 1""",
-                (day_type_id, cls),
-            ).fetchone()
-            if first and first["valid_from"] >= valid_from and roadmap["start_date"] < valid_from:
-                conn.execute(
-                    """INSERT INTO day_type_goals (day_type_id, day_class, valid_from, minutes)
-                       VALUES (%s, %s, %s, %s) ON CONFLICT DO NOTHING""",
-                    (day_type_id, cls, roadmap["start_date"], first["minutes"]),
-                )
-            conn.execute(
-                "DELETE FROM day_type_goals WHERE day_type_id = %s AND day_class = %s AND valid_from > %s",
-                (day_type_id, cls, valid_from),
-            )
-            conn.execute(
-                """INSERT INTO day_type_goals (day_type_id, day_class, valid_from, minutes)
-                   VALUES (%s, %s, %s, %s)
-                   ON CONFLICT (day_type_id, day_class, valid_from) DO UPDATE SET minutes = excluded.minutes""",
-                (day_type_id, cls, valid_from, minutes),
-            )
+        write_goals(conn, day_type_id, roadmap["start_date"], valid_from, body)
         plan = load_plan(conn, roadmap)
     return day_type_out(plan, plan.day_types[day_type_id], today(roadmap["timezone"]))
+
+
+def write_goals(conn, day_type_id: str, plan_start: date, valid_from: date, body: GoalsIn) -> None:
+    """As 3 metas do tipo valem de `valid_from` em diante; os dias anteriores não mudam."""
+    for cls, minutes in body.model_dump().items():
+        # B1: com metas que só começam depois de valid_from (plano começou antes delas), a
+        # linha nova viraria a "primeira" e valeria para o passado, e a linha futura
+        # continuaria valendo por cima dela. Fixa a meta que o passado já usa no início do
+        # plano e tira as linhas futuras, que a troca de hoje substitui. M1: vale também
+        # quando a primeira meta começa em valid_from, senão o upsert troca a meta do passado.
+        first = conn.execute(
+            """SELECT minutes, valid_from FROM day_type_goals WHERE day_type_id = %s AND day_class = %s
+               ORDER BY valid_from LIMIT 1""",
+            (day_type_id, cls),
+        ).fetchone()
+        if first and first["valid_from"] >= valid_from and plan_start < valid_from:
+            conn.execute(
+                """INSERT INTO day_type_goals (day_type_id, day_class, valid_from, minutes)
+                   VALUES (%s, %s, %s, %s) ON CONFLICT DO NOTHING""",
+                (day_type_id, cls, plan_start, first["minutes"]),
+            )
+        conn.execute(
+            "DELETE FROM day_type_goals WHERE day_type_id = %s AND day_class = %s AND valid_from > %s",
+            (day_type_id, cls, valid_from),
+        )
+        conn.execute(
+            """INSERT INTO day_type_goals (day_type_id, day_class, valid_from, minutes)
+               VALUES (%s, %s, %s, %s)
+               ON CONFLICT (day_type_id, day_class, valid_from) DO UPDATE SET minutes = excluded.minutes""",
+            (day_type_id, cls, valid_from, minutes),
+        )
 
 
 @app.get("/api/periods", responses=errors(503))
@@ -623,8 +640,20 @@ def draft_goals(current: engine.Plan, changed: dict, start: date, valid_from: da
     return goals
 
 
+def check_period_ids(current: engine.Plan, items: list) -> None:
+    """Um período já salvo aparece no máximo uma vez no rascunho, e só com id deste plano."""
+    saved = {p["id"] for p in current.periods}
+    ids = [p.id for p in items if p.id is not None]
+    if any(i not in saved for i in ids):
+        raise HTTPException(422, "Período não encontrado")
+    if len(ids) != len(set(ids)):
+        raise HTTPException(422, "O mesmo período aparece duas vezes")
+
+
 def draft_periods(current: engine.Plan, items: list) -> list[dict]:
-    """Períodos do rascunho, com as mesmas validações do POST e do PUT de período."""
+    """Lista final de períodos do rascunho, com as mesmas validações do POST e do PUT de período,
+    feitas contra o estado final e não contra o que está gravado."""
+    check_period_ids(current, items)
     periods: list[dict] = []
     for i, p in enumerate(items):
         if p.end_date < p.start_date:
@@ -670,6 +699,80 @@ def preview_plan(body: PreviewIn):
         "pace": None if body.end_date is None else engine.pace(finish, end),
         "days_late": late,
     }
+
+
+@app.put("/api/plan/edit", responses=errors(422, 503))
+def save_plan_edit(body: PlanEditIn):
+    """O "Salvar" da tela "Editar roadmap": nome, datas, metas, horários e a lista final de períodos
+    numa transação só. Valida o estado final como a prévia; com qualquer erro, nada é gravado."""
+    title = body.title.strip()
+    if not title:
+        raise HTTPException(422, "O roadmap precisa de um nome")
+    if body.end_date:
+        check_plan_dates(body.start_date, body.end_date)
+    with get_conn() as conn:
+        roadmap = load_roadmap(conn)
+        # Dois "Salvar" ao mesmo tempo: o segundo espera o primeiro e valida sobre o resultado dele.
+        conn.execute("SELECT id FROM roadmaps WHERE id = %s FOR UPDATE", (roadmap["id"],))
+        current = load_plan(conn, roadmap)
+        check_draft_types(current, body)
+        periods = draft_periods(current, body.periods)
+        t = today(roadmap["timezone"])
+        conn.execute(
+            "UPDATE roadmaps SET title = %s, objective = %s, start_date = %s WHERE id = %s",
+            (title, body.objective.strip(), body.start_date, roadmap["id"]),
+        )
+        valid_from = max(t, body.start_date)
+        for tid, goals in body.goals.items():
+            write_goals(conn, tid, body.start_date, valid_from, goals)
+        for tid, schedule in body.schedules.items():
+            conn.execute("UPDATE day_types SET schedule = %s WHERE id = %s AND roadmap_id = %s",
+                         (schedule.strip(), tid, roadmap["id"]))
+        write_periods(conn, roadmap["id"], current.periods, periods)
+        end = body.end_date
+        if end is None:
+            plan = replace(load_plan(conn, roadmap), start=body.start_date)
+            end = auto_end(plan, roadmap_rows(conn), studied_by_day(conn),
+                           logged_by_item(item_minutes_by_day(conn)), t)
+        conn.execute("UPDATE roadmaps SET end_date = %s WHERE id = %s", (end, roadmap["id"]))
+    return get_plan()
+
+
+def check_draft_types(current: engine.Plan, body: PlanEditIn) -> None:
+    for tid in body.goals:
+        dt = current.day_types.get(tid)
+        if dt is None or dt["kind"] == "off":
+            raise HTTPException(422, "Tipo de dia sem meta ou inexistente")
+    if any(tid not in current.day_types for tid in body.schedules):
+        raise HTTPException(422, "Tipo de dia não existe neste plano")
+
+
+PERIOD_FIELDS = ("day_type_id", "start_date", "end_date", "label")
+
+
+def write_periods(conn, roadmap_id: str, saved: list[dict], final: list[dict]) -> None:
+    """Troca os períodos gravados pela lista final já validada: apaga os que saíram, atualiza os
+    que mudaram e cria os novos. Dentro da transação do "Salvar", a ordem não importa."""
+    before = {p["id"]: p for p in saved}
+    kept = {p["id"] for p in final if p["id"] in before}
+    gone = [i for i in before if i not in kept]
+    if gone:
+        conn.execute("DELETE FROM plan_periods WHERE roadmap_id = %s AND id = ANY(%s)", (roadmap_id, gone))
+    for p in final:
+        old = before.get(p["id"])
+        if old is None:
+            conn.execute(
+                """INSERT INTO plan_periods (id, roadmap_id, day_type_id, start_date, end_date, label)
+                   VALUES (%s, %s, %s, %s, %s, %s)""",
+                (f"p-{secrets.token_hex(6)}", roadmap_id, p["day_type_id"], p["start_date"], p["end_date"],
+                 p["label"]),
+            )
+        elif any(old[f] != p[f] for f in PERIOD_FIELDS):
+            conn.execute(
+                """UPDATE plan_periods SET day_type_id = %s, start_date = %s, end_date = %s, label = %s
+                   WHERE id = %s AND roadmap_id = %s""",
+                (p["day_type_id"], p["start_date"], p["end_date"], p["label"], p["id"], roadmap_id),
+            )
 
 
 @app.get("/api/days", responses=errors(422, 503))

@@ -158,6 +158,9 @@ export default function App() {
   // Tela "Editar roadmap" (MOL-91), aberta pela engrenagem.
   const [editing, setEditing] = useState(false)
   const closeEditing = useCallback(() => setEditing(false), [])
+  // Com o timer aberto (nesta aba ou em outra), a edição fecha e a engrenagem fica desativada:
+  // o formulário não reabre sozinho quando a sessão acaba.
+  if (timer && editing) setEditing(false)
 
   return (
     <>
@@ -178,7 +181,7 @@ export default function App() {
               Importar do roadmap.sh
             </button>
             <button className="btn-icon" type="button" aria-label="Editar roadmap" title="Editar roadmap"
-              aria-expanded={editing} onClick={() => setEditing(true)} disabled={!plan}>
+              aria-expanded={editing} onClick={() => setEditing(true)} disabled={!plan || Boolean(timer)}>
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                 strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <circle cx="12" cy="12" r="3" />

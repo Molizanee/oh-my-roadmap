@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../api.js'
 import {
   CLASSES, LABEL_MAX, OBJECTIVE_MAX, SCHEDULE_MAX, TITLE_MAX, distribution, draftFromPlan, forecast, goalText,
-  hoursPerDay, hoursText, newPeriod, previewBody, runSteps, saveSteps, sortedTypes, summaryLine, validateDraft,
+  errorText, hoursPerDay, hoursText, newPeriod, previewBody, saveBody, sortedTypes, summaryLine, validateDraft,
 } from '../roadmapForm.js'
 import './RoadmapForm.css'
 
@@ -142,18 +142,16 @@ export default function RoadmapForm({ plan, onClose, onSaved }) {
     }
     setSaving(true)
     setMsg('')
-    const steps = saveSteps(plan, draft)
-    const result = await runSteps(steps, api)
-    setSaving(false)
-    if (!result.error) {
-      await onSaved()
-      onClose()
+    try {
+      await api.saveRoadmapEdit(saveBody(plan, draft))
+    } catch (err) {
+      setSaving(false)
+      setMsg(`Não salvei: ${errorText(err)}`)
       return
     }
-    setMsg(result.done
-      ? `Salvei só uma parte: ${result.error}. A tela principal já mostra o que ficou salvo.`
-      : `Não salvei: ${result.error}`)
-    if (result.done) onSaved()
+    setSaving(false)
+    await onSaved()
+    onClose()
   }
 
   const show = (key) => (touched || key.startsWith('period-') ? errors[key] : '')

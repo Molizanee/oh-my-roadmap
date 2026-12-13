@@ -56,13 +56,13 @@ def test_apply_goal_keeps_past_and_drops_future_rows():
 
 def test_overlapping_period_only_same_type():
     periods = [
-        {"id": "a", "day_type_id": OFF, "start_date": D("2027-01-10"), "end_date": D("2027-01-15"), "label": "Viagem"},
-        {"id": "b", "day_type_id": VACATION, "start_date": D("2027-01-01"), "end_date": D("2027-01-31"), "label": ""},
+        {"id": "a", "day_type_id": OFF, "start_date": D("2031-01-10"), "end_date": D("2031-01-15"), "label": "Viagem"},
+        {"id": "b", "day_type_id": VACATION, "start_date": D("2031-01-01"), "end_date": D("2031-01-31"), "label": ""},
     ]
-    assert engine.overlapping_period(periods, OFF, D("2027-01-15"), D("2027-01-20"))["id"] == "a"
-    assert engine.overlapping_period(periods, OFF, D("2027-01-16"), D("2027-01-20")) is None
-    assert engine.overlapping_period(periods, OFF, D("2027-01-10"), D("2027-01-12"), exclude_id="a") is None
-    assert engine.overlapping_period(periods, WORK_ONLY, D("2027-01-10"), D("2027-01-12")) is None
+    assert engine.overlapping_period(periods, OFF, D("2031-01-15"), D("2031-01-20"))["id"] == "a"
+    assert engine.overlapping_period(periods, OFF, D("2031-01-16"), D("2031-01-20")) is None
+    assert engine.overlapping_period(periods, OFF, D("2031-01-10"), D("2031-01-12"), exclude_id="a") is None
+    assert engine.overlapping_period(periods, WORK_ONLY, D("2031-01-10"), D("2031-01-12")) is None
 
 
 def test_segments_group_days_with_same_type_and_label():
@@ -199,12 +199,12 @@ def test_preview_validation(client, change):
 
 
 def test_preview_overlap_message_names_the_period(client):
-    periods = [{"day_type_id": OFF, "start_date": "2027-01-01", "end_date": "2027-01-05", "label": "Viagem"},
-               {"day_type_id": OFF, "start_date": "2027-01-04", "end_date": "2027-01-09", "label": "Outra"}]
+    periods = [{"day_type_id": OFF, "start_date": "2031-01-01", "end_date": "2031-01-05", "label": "Viagem"},
+               {"day_type_id": OFF, "start_date": "2031-01-04", "end_date": "2031-01-09", "label": "Outra"}]
     r = client.post("/api/plan/preview", json=draft(client, periods=periods))
     assert r.status_code == 422
     assert "Viagem" in r.json()["detail"]
-    assert "01/01/2027 a 05/01/2027" in r.json()["detail"]
+    assert "01/01/2031 a 05/01/2031" in r.json()["detail"]
 
 
 # ---------------------------------------------------------------- metas: plano antes das metas
@@ -229,3 +229,150 @@ def test_goal_change_with_plan_before_goals_keeps_past_days(client, monkeypatch)
     assert preview["projected_finish"] == plan["projected_finish"]
     future = client.get("/api/days", params={"from": "2026-12-13", "to": "2026-12-31"}).json()
     assert all(d["goal_min"] == 60 for d in future if d["day_type_id"] == WORK_ONLY)
+
+
+# ---------------------------------------------------------------- salvar numa transação só
+
+GOALS_1H = {"weekday": 60, "saturday": 60, "sunday": 60}
+
+
+def edit(client, **over):
+    """Corpo do "Salvar": o rascunho da prévia mais nome, objetivo e horários."""
+    plan = client.get("/api/plan").json()
+    return {**draft(client), "title": plan["title"], "objective": plan["objective"], "schedules": {}, **over}
+
+
+def by_label(plan):
+    return {p["label"]: (p["start_date"], p["end_date"]) for p in plan["periods"] if p["label"]}
+
+
+def with_holidays(client):
+    """Dois períodos Off vizinhos (datas fictícias), já salvos."""
+    body = edit(client)
+    body["periods"] += [
+        {"day_type_id": OFF, "start_date": "2030-12-22", "end_date": "2030-12-29", "label": "Natal"},
+        {"day_type_id": OFF, "start_date": "2030-12-30", "end_date": "2031-01-05", "label": "Ano novo"},
+    ]
+    r = client.put("/api/plan/edit", json=body)
+    assert r.status_code == 200
+    return r.json()
+
+
+def move(body, dates):
+    """Troca as datas dos períodos do corpo pelo rótulo: {"Natal": (início, fim)}."""
+    for p in body["periods"]:
+        if p["label"] in dates:
+            p["start_date"], p["end_date"] = dates[p["label"]]
+    return body
+
+
+def test_edit_moves_two_neighbor_periods_at_once(client):
+    """Natal 22/12 a 29/12 e Ano novo 30/12 a 05/01 viram 22/12 a 31/12 e 01/01 a 05/01. Período
+    a período, o Natal novo cruzaria o Ano novo ainda gravado; o estado final é válido."""
+    with_holidays(client)
+    new = {"Natal": ("2030-12-22", "2030-12-31"), "Ano novo": ("2031-01-01", "2031-01-05")}
+    r = client.put("/api/plan/edit", json=move(edit(client), new))
+    assert r.status_code == 200
+    assert by_label(r.json()) == {**by_label(client.get("/api/plan").json()), **new}
+    assert len(r.json()["periods"]) == 7
+
+
+def test_edit_swaps_the_dates_of_two_periods(client):
+    plan = with_holidays(client)
+    ids = {p["label"]: p["id"] for p in plan["periods"] if p["label"] in ("Natal", "Ano novo")}
+    swapped = {"Natal": ("2030-12-30", "2031-01-05"), "Ano novo": ("2030-12-22", "2030-12-29")}
+    r = client.put("/api/plan/edit", json=move(edit(client), swapped))
+    assert r.status_code == 200
+    after = {p["label"]: p for p in r.json()["periods"] if p["label"] in ("Natal", "Ano novo")}
+    assert {k: (p["start_date"], p["end_date"]) for k, p in after.items()} == swapped
+    assert {k: p["id"] for k, p in after.items()} == ids  # os mesmos períodos, não cópias
+
+
+def test_edit_invalid_final_state_saves_nothing(client, monkeypatch):
+    """Nome, metas e horário mudam junto com um período que cruza outro: 422 e nada gravado."""
+    set_now(monkeypatch, LATER)
+    with_holidays(client)
+    before = snapshot()
+    body = move(edit(client, title="Outro nome", goals={WORK_ONLY: GOALS_1H}, schedules={WORK_ONLY: "06:00"}),
+                {"Natal": ("2030-12-22", "2030-12-30")})
+    r = client.put("/api/plan/edit", json=body)
+    assert r.status_code == 422
+    assert "se cruzam" in r.json()["detail"]
+    assert snapshot() == before
+
+
+@pytest.mark.parametrize("change", [
+    {"title": "   "},
+    {"end_date": "2026-12-01"},
+    {"goals": {OFF: GOALS_1H}},
+    {"schedules": {"nao-existe": "06:00"}},
+    {"schedules": {WORK_ONLY: "x" * 61}},
+    {"periods": [{"id": "nao-existe", "day_type_id": OFF, "start_date": "2031-01-01", "end_date": "2031-01-02"}]},
+])
+def test_edit_validation_saves_nothing(client, change):
+    before = snapshot()
+    assert client.put("/api/plan/edit", json=edit(client, **change)).status_code == 422
+    assert snapshot() == before
+
+
+def test_edit_rejects_the_same_period_twice(client):
+    before = snapshot()
+    body = edit(client)
+    body["periods"].append({**body["periods"][0], "start_date": "2031-02-01", "end_date": "2031-02-02"})
+    assert client.put("/api/plan/edit", json=body).status_code == 422
+    assert snapshot() == before
+
+
+def test_edit_saves_everything_and_matches_the_preview(client, monkeypatch):
+    set_now(monkeypatch, LATER)
+    plan = client.get("/api/plan").json()
+    kept = plan["periods"][:-1]  # o último sai
+    body = edit(client, title="Roadmap de exemplo", objective="Aprender o básico", end_date=None,
+                goals={WORK_ONLY: GOALS_1H}, schedules={WORK_ONLY: " 06:00 a 09:00 "},
+                periods=[*draft(client)["periods"][:-1],
+                         {"day_type_id": OFF, "start_date": "2027-02-01", "end_date": "2027-02-03", "label": "Pausa"}])
+    past = client.get("/api/days", params={"from": "2026-12-13", "to": "2026-12-19"}).json()
+    preview = client.post("/api/plan/preview", json=body).json()
+    r = client.put("/api/plan/edit", json=body)
+    assert r.status_code == 200
+    saved = r.json()
+    assert (saved["title"], saved["objective"]) == ("Roadmap de exemplo", "Aprender o básico")
+    assert saved["end_date"] == preview["end_date"]
+    assert saved["totals"] == preview["totals"]
+    assert saved["projected_finish"] == preview["projected_finish"]
+    types = {t["id"]: t for t in saved["day_types"]}
+    assert types[WORK_ONLY]["schedule"] == "06:00 a 09:00"
+    assert [p["id"] for p in saved["periods"] if p["label"] != "Pausa"] == [p["id"] for p in kept]
+    assert plan["periods"][-1]["id"] not in {p["id"] for p in saved["periods"]}
+    # meta nova vale de hoje (20/12) em diante; os dias que passaram não mudam
+    assert client.get("/api/days", params={"from": "2026-12-13", "to": "2026-12-19"}).json() == past
+    future = client.get("/api/days", params={"from": "2026-12-20", "to": "2026-12-31"}).json()
+    assert {d["goal_min"] for d in future if d["day_type_id"] == WORK_ONLY} == {60}
+
+
+# ---------------------------------------------------------------- datas de 2000 a 2100
+
+@pytest.mark.parametrize("call", [
+    ("put", "/api/plan", {"end_date": "9999-12-31"}),
+    ("put", "/api/plan", {"start_date": "1999-12-31"}),
+    ("post", "/api/periods", {"day_type_id": OFF, "start_date": "2101-01-01", "end_date": "2101-01-02"}),
+    ("post", "/api/periods", {"day_type_id": OFF, "start_date": "0001-01-01", "end_date": "2031-01-02"}),
+])
+def test_dates_outside_2000_to_2100_are_rejected(client, call):
+    method, url, body = call
+    before = snapshot()
+    assert getattr(client, method)(url, json=body).status_code == 422
+    assert snapshot() == before
+    assert client.get("/api/plan").status_code == 200
+
+
+@pytest.mark.parametrize("change", [{"end_date": "2101-01-01"}, {"start_date": "1999-12-31"}])
+def test_preview_and_edit_reject_dates_outside_2000_to_2100(client, change):
+    assert client.post("/api/plan/preview", json=draft(client, **change)).status_code == 422
+    assert client.put("/api/plan/edit", json=edit(client, **change)).status_code == 422
+
+
+def test_dates_on_the_limits_are_accepted(client):
+    body = {"day_type_id": OFF, "start_date": "2100-12-30", "end_date": "2100-12-31", "label": ""}
+    assert client.post("/api/periods", json=body).status_code == 201
+    assert client.post("/api/periods", json={**body, "start_date": "2000-01-01", "end_date": "2000-01-02"}).status_code == 201

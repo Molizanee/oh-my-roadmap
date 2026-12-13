@@ -1,4 +1,4 @@
-// Tela "Editar roadmap" (MOL-91): rascunho, validação, prévia e a ordem de gravação.
+// Tela "Editar roadmap" (MOL-91): rascunho, validação, prévia e o corpo do "Salvar".
 // Funções puras, testadas em tests/roadmapForm.test.js.
 
 import { fmtHours } from './api.js'
@@ -99,21 +99,6 @@ function periodBody(p) {
   return { day_type_id: p.day_type_id, start_date: p.start_date, end_date: p.end_date, label: p.label.trim() }
 }
 
-function samePeriod(a, b) {
-  return a.day_type_id === b.day_type_id && a.start_date === b.start_date && a.end_date === b.end_date
-    && (a.label || '') === b.label.trim()
-}
-
-export function periodChanges(plan, draft) {
-  const kept = new Set(draft.periods.filter((p) => p.id).map((p) => p.id))
-  const saved = new Map(plan.periods.map((p) => [p.id, p]))
-  return {
-    removed: plan.periods.filter((p) => !kept.has(p.id)).map((p) => p.id),
-    updated: draft.periods.filter((p) => p.id && saved.has(p.id) && !samePeriod(saved.get(p.id), p)),
-    added: draft.periods.filter((p) => !p.id),
-  }
-}
-
 // Mesma regra do backend: só períodos do mesmo tipo de dia não podem se cruzar.
 export function periodError(periods, index, dayTypes) {
   const p = periods[index]
@@ -151,34 +136,17 @@ export function previewBody(plan, draft) {
   }
 }
 
-// Passos do "Salvar", em ordem. O plano vai primeiro porque as metas valem a partir do início
-// salvo. Com "Termina em" vazio, o fim é recalculado no fim, depois das metas e dos períodos.
-export function saveSteps(plan, draft) {
-  const auto = !draft.end_date
-  const base = { title: draft.title.trim(), objective: draft.objective.trim(), start_date: draft.start_date }
-  const steps = [{ op: 'savePlan', args: [auto ? { ...base, end_auto: true } : { ...base, end_date: draft.end_date }] }]
-  const { removed, updated, added } = periodChanges(plan, draft)
-  for (const id of removed) steps.push({ op: 'deletePeriod', args: [id] })
-  for (const p of updated) steps.push({ op: 'updatePeriod', args: [p.id, periodBody(p)] })
-  for (const p of added) steps.push({ op: 'addPeriod', args: [periodBody(p)] })
-  for (const id of changedGoals(plan, draft)) steps.push({ op: 'saveGoal', args: [id, draft.goals[id]] })
-  for (const id of changedSchedules(plan, draft)) {
-    steps.push({ op: 'saveDayType', args: [id, { schedule: draft.schedules[id].trim() }] })
+// Corpo do PUT /api/plan/edit: o rascunho inteiro, gravado numa transação só. O servidor valida
+// o estado final (como na prévia) e, se algo falhar, não grava nada. Metas e horários só dos tipos
+// alterados; os períodos são a lista final (os já salvos levam o id). "Termina em" vazio vai como
+// null: o fim vira a previsão, calculada depois das metas e dos períodos novos.
+export function saveBody(plan, draft) {
+  return {
+    ...previewBody(plan, draft),
+    title: draft.title.trim(),
+    objective: draft.objective.trim(),
+    schedules: Object.fromEntries(changedSchedules(plan, draft).map((id) => [id, draft.schedules[id].trim()])),
   }
-  if (auto && steps.length > 1) steps.push({ op: 'savePlan', args: [{ end_auto: true }] })
-  return steps
-}
-
-// Roda os passos um a um e para no primeiro erro: o que já foi gravado fica gravado.
-export async function runSteps(steps, api) {
-  for (let i = 0; i < steps.length; i++) {
-    try {
-      await api[steps[i].op](...steps[i].args)
-    } catch (e) {
-      return { done: i, error: errorText(e) }
-    }
-  }
-  return { done: steps.length, error: '' }
 }
 
 // O api.js joga o `detail` do backend em JSON: texto vira texto, lista do pydantic vira genérico.

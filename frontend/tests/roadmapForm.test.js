@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   changedGoals, changedSchedules, distribution, draftFromPlan, errorText, forecast, hoursPerDay, hoursText,
-  newPeriod, periodChanges, periodError, previewBody, runSteps, saveSteps, summaryLine, validateDraft,
+  newPeriod, periodError, previewBody, saveBody, summaryLine, validateDraft,
 } from '../src/roadmapForm.js'
 
 // Dados de exemplo, com datas fictícias.
@@ -30,7 +30,7 @@ function plan(over = {}) {
   }
 }
 
-test('rascunho inicial é igual ao salvo: nada muda e o salvar só grava o básico', () => {
+test('rascunho inicial é igual ao salvo: o salvar manda o plano sem mudanças', () => {
   const p = plan()
   const d = draftFromPlan(p)
   assert.equal(d.title, 'Roadmap de exemplo')
@@ -39,46 +39,61 @@ test('rascunho inicial é igual ao salvo: nada muda e o salvar só grava o bási
   assert.equal(d.schedules.only, '06:00 a 09:00')
   assert.deepEqual(changedGoals(p, d), [])
   assert.deepEqual(changedSchedules(p, d), [])
-  assert.deepEqual(periodChanges(p, d), { removed: [], updated: [], added: [] })
   assert.deepEqual(validateDraft(d, TYPES), {})
-  assert.deepEqual(saveSteps(p, d), [{
-    op: 'savePlan',
-    args: [{ title: 'Roadmap de exemplo', objective: 'Objetivo de exemplo', start_date: '2030-03-04', end_date: '2030-05-26' }],
-  }])
+  assert.deepEqual(saveBody(p, d), {
+    title: 'Roadmap de exemplo',
+    objective: 'Objetivo de exemplo',
+    start_date: '2030-03-04',
+    end_date: '2030-05-26',
+    goals: {},
+    schedules: {},
+    periods: [
+      { id: 'p1', day_type_id: 'off', start_date: '2030-03-18', end_date: '2030-03-24', label: 'Viagem' },
+      { id: 'p2', day_type_id: 'vac', start_date: '2030-04-01', end_date: '2030-04-14', label: '' },
+    ],
+  })
 })
 
-test('o salvar grava só o que mudou, na ordem: plano, períodos, metas e horário', () => {
+test('o salvar manda tudo de uma vez: a lista final de períodos e só as metas e horários alterados', () => {
   const p = plan()
   const d = draftFromPlan(p)
   d.title = '  Outro nome '
   d.goals.only = { ...d.goals.only, weekday: 120 }
   d.schedules.vac = ' 08:00 a 12:00 '
   d.periods = [
-    { ...d.periods[0], label: 'Viagem longa', end_date: '2030-03-25' },
+    { ...d.periods[0], label: ' Viagem longa ', end_date: '2030-03-25' },
     newPeriod('2030-05-01', TYPES),
   ]
   d.periods[1].end_date = '2030-05-03'
-  assert.deepEqual(saveSteps(p, d).map((s) => [s.op, ...s.args]), [
-    ['savePlan', { title: 'Outro nome', objective: 'Objetivo de exemplo', start_date: '2030-03-04', end_date: '2030-05-26' }],
-    ['deletePeriod', 'p2'],
-    ['updatePeriod', 'p1', { day_type_id: 'off', start_date: '2030-03-18', end_date: '2030-03-25', label: 'Viagem longa' }],
-    ['addPeriod', { day_type_id: 'off', start_date: '2030-05-01', end_date: '2030-05-03', label: '' }],
-    ['saveGoal', 'only', { weekday: 120, saturday: 360, sunday: 180 }],
-    ['saveDayType', 'vac', { schedule: '08:00 a 12:00' }],
+  const body = saveBody(p, d)
+  assert.equal(body.title, 'Outro nome')
+  assert.deepEqual(body.goals, { only: { weekday: 120, saturday: 360, sunday: 180 } })
+  assert.deepEqual(body.schedules, { vac: '08:00 a 12:00' })
+  // p2 saiu da lista: o servidor apaga. Sem id: novo.
+  assert.deepEqual(body.periods, [
+    { id: 'p1', day_type_id: 'off', start_date: '2030-03-18', end_date: '2030-03-25', label: 'Viagem longa' },
+    { id: null, day_type_id: 'off', start_date: '2030-05-01', end_date: '2030-05-03', label: '' },
   ])
 })
 
-test('"Termina em" vazio: o fim é a previsão, recalculada depois de metas e períodos', () => {
+test('salvar e prévia mandam o mesmo rascunho de datas, metas e períodos', () => {
+  const p = plan()
+  const d = draftFromPlan(p)
+  // dois períodos vizinhos do mesmo tipo mudam juntos (datas fictícias): vão juntos, num pedido só
+  d.periods = [
+    { ...d.periods[0], start_date: '2030-03-18', end_date: '2030-03-31' },
+    { ...d.periods[1], day_type_id: 'off', start_date: '2030-04-01', end_date: '2030-04-14' },
+  ]
+  const { title, objective, schedules, ...rest } = saveBody(p, d)
+  assert.deepEqual(rest, previewBody(p, d))
+  assert.deepEqual([title, objective, schedules], ['Roadmap de exemplo', 'Objetivo de exemplo', {}])
+})
+
+test('"Termina em" vazio vai como null: o servidor calcula o fim depois de metas e períodos', () => {
   const p = plan()
   const d = draftFromPlan(p)
   d.end_date = ''
-  assert.deepEqual(saveSteps(p, d).map((s) => s.args[0]), [
-    { title: 'Roadmap de exemplo', objective: 'Objetivo de exemplo', start_date: '2030-03-04', end_auto: true },
-  ])
-  d.goals.col = { weekday: 120, saturday: 120, sunday: 120 }
-  const steps = saveSteps(p, d)
-  assert.deepEqual(steps.map((s) => s.op), ['savePlan', 'saveGoal', 'savePlan'])
-  assert.deepEqual(steps.at(-1).args, [{ end_auto: true }])
+  assert.equal(saveBody(p, d).end_date, null)
   assert.equal(previewBody(p, d).end_date, null)
 })
 
@@ -162,25 +177,6 @@ test('textos da prévia: horas, resumo, distribuição e horas por dia', () => {
     ['Trabalho, sem faculdade', 'seg a sex 3h · sáb 6h · dom 3h', '06:00 a 09:00'],
     ['Férias do trabalho', 'seg a sex 6h · sáb 6h · dom 3h', ''],
   ])
-})
-
-test('runSteps para no primeiro erro e diz quantos passos ficaram gravados', async () => {
-  const calls = []
-  const api = {
-    savePlan: async (b) => calls.push(['savePlan', b]),
-    saveGoal: async () => {
-      throw new Error(JSON.stringify('Off não tem meta'))
-    },
-    saveDayType: async () => calls.push(['saveDayType']),
-  }
-  const steps = [
-    { op: 'savePlan', args: [{ title: 'x' }] },
-    { op: 'saveGoal', args: ['off', {}] },
-    { op: 'saveDayType', args: ['vac', { schedule: '' }] },
-  ]
-  assert.deepEqual(await runSteps(steps, api), { done: 1, error: 'Off não tem meta' })
-  assert.deepEqual(calls, [['savePlan', { title: 'x' }]])
-  assert.deepEqual(await runSteps(steps.slice(0, 1), api), { done: 1, error: '' })
 })
 
 test('errorText: texto do backend, lista do pydantic e erro de rede', () => {
