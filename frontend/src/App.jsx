@@ -6,6 +6,7 @@ import Timeline from './components/Timeline.jsx'
 import NodeDrawer from './components/NodeDrawer.jsx'
 import SessionModal from './components/SessionModal.jsx'
 import RoadmapForm from './components/RoadmapForm.jsx'
+import { openWithFreshPlan } from './roadmapForm.js'
 import TodayCard from './components/TodayCard.jsx'
 import SessionTimer from './components/SessionTimer.jsx'
 import { unlockAudio } from './alarm.js'
@@ -199,7 +200,7 @@ export default function App() {
               Importar do roadmap.sh
             </button>
             <button className="btn-icon" type="button" aria-label="Editar roadmap" title="Editar roadmap"
-              aria-expanded={editing} onClick={() => setEditing(true)} disabled={!plan || Boolean(timer)}>
+              aria-expanded={editing} onClick={() => openWithFreshPlan(loadMain, () => setEditing(true))} disabled={!plan || Boolean(timer)}>
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                 strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <circle cx="12" cy="12" r="3" />

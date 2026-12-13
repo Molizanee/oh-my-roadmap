@@ -23,6 +23,8 @@
   font-size: var(--text-caption); line-height: var(--leading-caption); color: var(--color-muted);
 }
 .tl-under { margin-top: var(--spacing-xxs); }
+/* rótulos Off: em duas linhas quando estão perto; o que não couber corta com reticências (texto no title) */
+.tl-under span { overflow: hidden; text-overflow: ellipsis; }
 .tl-bar {
   position: relative; height: 28px; border-radius: var(--radius-sm); overflow: hidden;
   background: var(--color-surface); border: 1px solid var(--color-hairline);

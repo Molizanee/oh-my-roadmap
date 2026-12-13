@@ -1,3 +1,5 @@
+import hashlib
+import json
 import os
 import secrets
 from collections.abc import Callable
@@ -197,6 +199,14 @@ def day_type_out(plan: engine.Plan, t: dict, d: date) -> dict:
     }
 
 
+def periods_version(periods: list[dict]) -> str:
+    """Versão dos períodos gravados: muda quando um período é criado, apagado ou alterado (tipo,
+    datas ou rótulo). A tela "Editar roadmap" manda de volta a versão que carregou."""
+    rows = sorted([p["id"], p["day_type_id"], p["start_date"].isoformat(), p["end_date"].isoformat(), p["label"]]
+                  for p in periods)
+    return hashlib.sha256(json.dumps(rows).encode()).hexdigest()
+
+
 def period_out(p: dict) -> dict:
     return {
         "id": p["id"],
@@ -279,12 +289,14 @@ class PreviewIn(BaseModel):
 class PlanEditIn(PreviewIn):
     """O "Salvar" da tela "Editar roadmap": o rascunho inteiro. `periods` é a lista final (os já
     salvos levam o id; os que faltam são apagados). `goals` e `schedules` só trazem os tipos
-    alterados. `base_ids` são os ids dos períodos que a tela carregou: se os gravados mudaram
-    desde então (outra aba criou ou apagou um), o "Salvar" dá 409 em vez de desfazer a outra aba."""
+    alterados. `base_ids` são os ids dos períodos que a tela carregou e `base_version` a versão
+    deles (`periods_version` do GET /api/plan): se os gravados mudaram desde então (outra aba criou,
+    apagou ou alterou um), o "Salvar" dá 409 em vez de desfazer a outra aba."""
     title: str = Field(max_length=120)
     objective: str = Field(default="", max_length=500)
     schedules: dict[str, Annotated[str, Field(max_length=60)]] = Field(default_factory=dict, max_length=10)
     base_ids: list[Annotated[str, Field(max_length=100)]] = Field(max_length=PREVIEW_MAX_PERIODS)
+    base_version: str = Field(max_length=64)
 
 
 # ---------------------------------------------------------------- routes
@@ -443,6 +455,7 @@ def get_plan():
         "default_day_type_id": plan.default_day_type_id,
         "day_types": [day_type_out(plan, dt, t) for dt in plan.day_types.values()],
         "periods": [period_out(p) for p in plan.periods],
+        "periods_version": periods_version(plan.periods),
         "totals": engine.totals(plan),
         "projected_finish": finish,
         "pace": engine.pace(finish, plan.end),
@@ -724,7 +737,8 @@ def save_plan_edit(body: PlanEditIn):
         # Dois "Salvar" ao mesmo tempo: o segundo espera o primeiro e valida sobre o resultado dele.
         conn.execute("SELECT id FROM roadmaps WHERE id = %s FOR UPDATE", (roadmap["id"],))
         current = load_plan(conn, roadmap)
-        if set(body.base_ids) != {p["id"] for p in current.periods}:
+        if (set(body.base_ids) != {p["id"] for p in current.periods}
+                or body.base_version != periods_version(current.periods)):
             raise HTTPException(409, PERIODS_CHANGED)
         check_draft_types(current, body)
         periods = draft_periods(current, body.periods)
