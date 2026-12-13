@@ -24,6 +24,8 @@ MAX_PERIODS = 500  # períodos por roadmap: mais que isso deixa o motor lento se
 # Datas do plano e dos períodos: fora disso o 422 sai na hora. Um fim em 9999 quebrava o cálculo
 # do plano (500 em /api/plan, /api/summary e /api/days).
 PlanDate = Annotated[date, Field(ge=date(2000, 1, 1), le=date(2100, 12, 31))]
+NO_DAY_TYPE = "Tipo de dia não existe neste plano"
+NO_PERIOD = "Período não encontrado"
 _ERRORS = {
     404: "Não encontrado",
     422: "Dado inválido (datas, tipo de dia, meta ou período)",
@@ -209,7 +211,7 @@ def check_day_type(conn, roadmap: dict, day_type_id: str) -> dict:
         "SELECT * FROM day_types WHERE id = %s AND roadmap_id = %s", (day_type_id, roadmap["id"])
     ).fetchone()
     if row is None:
-        raise HTTPException(422, "Tipo de dia não existe neste plano")
+        raise HTTPException(422, NO_DAY_TYPE)
     return row
 
 
@@ -598,7 +600,7 @@ def update_period(period_id: str, body: PeriodIn):
             (body.day_type_id, body.start_date, body.end_date, body.label.strip(), period_id, roadmap["id"]),
         ).fetchone()
         if row is None:
-            raise HTTPException(404, "Período não encontrado")
+            raise HTTPException(404, NO_PERIOD)
     return period_out(row)
 
 
@@ -610,7 +612,7 @@ def delete_period(period_id: str):
             "DELETE FROM plan_periods WHERE id = %s AND roadmap_id = %s RETURNING id", (period_id, roadmap["id"])
         ).fetchone()
         if deleted is None:
-            raise HTTPException(404, "Período não encontrado")
+            raise HTTPException(404, NO_PERIOD)
 
 
 @app.put("/api/day-types/{day_type_id}", responses=errors(404, 422, 503))
@@ -645,7 +647,7 @@ def check_period_ids(current: engine.Plan, items: list) -> None:
     saved = {p["id"] for p in current.periods}
     ids = [p.id for p in items if p.id is not None]
     if any(i not in saved for i in ids):
-        raise HTTPException(422, "Período não encontrado")
+        raise HTTPException(422, NO_PERIOD)
     if len(ids) != len(set(ids)):
         raise HTTPException(422, "O mesmo período aparece duas vezes")
 
@@ -660,7 +662,7 @@ def draft_periods(current: engine.Plan, items: list) -> list[dict]:
             raise HTTPException(422, "O fim do período não pode ser antes do início")
         dt = current.day_types.get(p.day_type_id)
         if dt is None:
-            raise HTTPException(422, "Tipo de dia não existe neste plano")
+            raise HTTPException(422, NO_DAY_TYPE)
         check_overlap(periods, dt["name"], p, None)
         periods.append({"id": p.id or f"novo-{i}", "day_type_id": p.day_type_id, "start_date": p.start_date,
                         "end_date": p.end_date, "label": p.label.strip()})
@@ -744,7 +746,7 @@ def check_draft_types(current: engine.Plan, body: PlanEditIn) -> None:
         if dt is None or dt["kind"] == "off":
             raise HTTPException(422, "Tipo de dia sem meta ou inexistente")
     if any(tid not in current.day_types for tid in body.schedules):
-        raise HTTPException(422, "Tipo de dia não existe neste plano")
+        raise HTTPException(422, NO_DAY_TYPE)
 
 
 PERIOD_FIELDS = ("day_type_id", "start_date", "end_date", "label")
