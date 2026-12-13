@@ -1,29 +1,24 @@
-"""Conteúdo do seed depois do corte de fundamentos: totais e ids estáveis."""
+"""Conteúdo do seed no roadmap v2: totais, ordem, ids estáveis e ids aposentados."""
 from collections import Counter, defaultdict
 
 from app import seed
 
-# Seed antes do corte: tópicos na ordem e quantos itens cada um tinha. O id era gerado pela
-# posição (tópico-01, tópico-02, ...), então isto reconstrói a lista de ids de antes.
-IDS_BEFORE_CUT = [
-    ("py-beginner", 8), ("py-intermediate", 8), ("algorithms", 10), ("py-advanced", 7),
-    ("fluent-python", 5), ("py-backend", 7), ("clean-architecture", 6),
-    ("databases", 8), ("aws", 7), ("airflow", 6), ("kafka", 6), ("spark", 6), ("redash", 3), ("cube", 5),
-    ("applied-ml", 7), ("ai-engineering-book", 10), ("evals", 9), ("rag", 9), ("model-choice", 7),
+# Ordem de estudo do roadmap v2 (a agenda segue esta posição global, não a trilha).
+NODE_ORDER = [
+    "llm-apps", "pythonic", "py-packages", "fastapi", "py-advanced", "testing-ci",
+    "algorithms",
+    "databases", "py-data", "aws", "airflow", "kafka", "spark", "cube",
+    "clean-architecture",
+    "ai-engineering-book",
+    "evals", "rag", "model-choice",
 ]
-REMOVED_TOPICS = {"fluent-python", "redash"}
-REMOVED_ITEMS = {
-    "databases": [3, 4, 6, 8],
-    "aws": [3, 4, 6, 7],
-    "airflow": [2, 3, 4, 5],
-    "kafka": [1, 2, 3, 4, 5],
-    "spark": [2, 3, 4, 5],
-    "cube": [2, 3, 4, 5],
-}
 
-# Ids que saíram no corte (PR #8). Lista fixa, separada do snapshot acima: um id daqui nunca pode
-# voltar ao seed, senão o item novo herda o progresso e as sessões órfãs do item antigo.
-RETIRED_IDS = frozenset({
+# Item que mudou de tópico e manteve o id (o progresso dele continua valendo).
+MOVED = {"applied-ml-01": "py-data"}
+
+# Ids que já saíram do seed. Um id daqui nunca pode voltar com outro conteúdo, senão o item novo
+# herda o progresso e as sessões órfãs do item antigo.
+RETIRED_FUNDAMENTALS_CUT = frozenset({  # PR #8
     "airflow-02", "airflow-03", "airflow-04", "airflow-05", "aws-03", "aws-04", "aws-06", "aws-07",
     "cube-02", "cube-03", "cube-04", "cube-05", "databases-03", "databases-04", "databases-06",
     "databases-08", "fluent-python-01", "fluent-python-02", "fluent-python-03", "fluent-python-04",
@@ -32,55 +27,82 @@ RETIRED_IDS = frozenset({
 })
 
 
+def _ids(topic: str, numbers) -> set[str]:
+    return {f"{topic}-{n:02d}" for n in numbers}
+
+
+RETIRED_V2 = frozenset(  # roadmap v2
+    _ids("py-beginner", range(1, 9)) | _ids("py-intermediate", range(1, 9))
+    | _ids("py-advanced", [1, 3, 4, 5, 6, 7]) | _ids("py-backend", range(1, 8))
+    | _ids("clean-architecture", [1, 2, 4]) | _ids("applied-ml", range(2, 8))
+    | {"rag-01", "rag-02", "model-choice-04"}
+)
+RETIRED_IDS = RETIRED_FUNDAMENTALS_CUT | RETIRED_V2
+
+# Seed antes do v2 (depois do PR #8): tópico e números dos itens.
+IDS_BEFORE_V2 = [
+    ("py-beginner", range(1, 9)), ("py-intermediate", range(1, 9)), ("algorithms", range(1, 11)),
+    ("py-advanced", range(1, 8)), ("py-backend", range(1, 8)), ("clean-architecture", range(1, 7)),
+    ("databases", [1, 2, 5, 7]), ("aws", [1, 2, 5]), ("airflow", [1, 6]), ("kafka", [6]), ("spark", [1, 6]),
+    ("cube", [1]), ("applied-ml", range(1, 8)), ("ai-engineering-book", range(1, 11)), ("evals", range(1, 10)),
+    ("rag", range(1, 10)), ("model-choice", range(1, 8)),
+]
+NEW_TOPICS = {"llm-apps", "pythonic", "py-packages", "fastapi", "testing-ci", "py-data"}
+REMOVED_TOPICS = {"py-beginner", "py-intermediate", "py-backend", "applied-ml"}
+
+
 def item_ids() -> list[str]:
     return [it["id"] for n in seed.NODES for it in n["items"]]
 
 
-def ids_before() -> list[str]:
-    return [f"{node}-{i:02d}" for node, count in IDS_BEFORE_CUT for i in range(1, count + 1)]
+def ids_before_v2() -> set[str]:
+    return set().union(*(_ids(topic, nums) for topic, nums in IDS_BEFORE_V2))
 
 
-def removed_ids() -> set[str]:
-    whole = {i for i in ids_before() if i.rsplit("-", 1)[0] in REMOVED_TOPICS}
-    return whole | {f"{node}-{i:02d}" for node, nums in REMOVED_ITEMS.items() for i in nums}
-
-
-def test_totals_after_the_cut():
+def test_totals_of_roadmap_v2():
     hours, items = defaultdict(float), Counter()
     for n in seed.NODES:
         for it in n["items"]:
             hours[n["section"]] += it["hours"]
             items[n["section"]] += 1
-    assert len(seed.NODES) == 17
-    assert sum(items.values()) == 101
-    assert sum(hours.values()) == 237.5
-    assert dict(hours) == {"swe": 132, "de": 21.5, "ai": 84}
-    assert items["de"] == 13
+    assert len(seed.NODES) == 19
+    assert sum(items.values()) == 95
+    assert sum(hours.values()) == 199.5
+    assert dict(hours) == {"swe": 74, "de": 28.5, "ai": 97}
+    assert dict(items) == {"swe": 36, "de": 17, "ai": 42}
 
 
-def test_removed_topics_are_gone():
-    node_ids = [n["id"] for n in seed.NODES]
-    assert not REMOVED_TOPICS & set(node_ids)
+def test_topics_follow_the_study_order():
+    assert [n["id"] for n in seed.NODES] == NODE_ORDER
     assert [s["id"] for s in seed.SECTIONS] == ["swe", "de", "ai"]
     assert {n["section"] for n in seed.NODES} == {"swe", "de", "ai"}
+    assert not REMOVED_TOPICS & set(NODE_ORDER)
 
 
-def test_kept_items_keep_their_ids_and_order():
-    removed = removed_ids()
-    assert len(removed) == 33
-    assert removed <= set(ids_before())
-    assert [i for i in ids_before() if i not in removed] == item_ids()
+def test_kept_ids_stay_the_same():
+    ids = set(item_ids())
+    assert {"algorithms-01", "py-advanced-02", "applied-ml-01"} <= ids
+    advanced = next(n for n in seed.NODES if n["id"] == "py-advanced")
+    assert (advanced["title"], [it["id"] for it in advanced["items"]]) == ("Python assíncrono", ["py-advanced-02"])
+    # Tudo o que já existia antes do v2 e não foi aposentado continua com o mesmo id.
+    assert ids_before_v2() - RETIRED_V2 == ids - {i for i in ids if i.rsplit("-", 1)[0] in NEW_TOPICS}
 
 
 def test_ids_are_unique_and_follow_the_topic():
     ids = item_ids()
     assert len(ids) == len(set(ids))
     for n in seed.NODES:
-        assert all(it["id"].startswith(n["id"] + "-") for it in n["items"])
+        assert all(it["id"].startswith(n["id"] + "-") or MOVED.get(it["id"]) == n["id"] for it in n["items"])
     assert len({n["id"] for n in seed.NODES}) == len(seed.NODES)
 
 
 def test_retired_ids_are_never_reused():
-    assert len(RETIRED_IDS) == 33
+    assert (len(RETIRED_FUNDAMENTALS_CUT), len(RETIRED_V2), len(RETIRED_IDS)) == (33, 41, 74)
     assert not RETIRED_IDS & set(item_ids())
-    assert RETIRED_IDS == removed_ids()  # a lista fixa bate com o corte reconstruído do snapshot
+    assert RETIRED_V2 == ids_before_v2() - set(item_ids())  # a lista fixa bate com o que saiu do snapshot
+    retired_prefixes = {i.rsplit("-", 1)[0] for i in RETIRED_IDS}
+    assert not NEW_TOPICS & retired_prefixes
+
+
+def test_nothing_starts_as_done():
+    assert all(set(it) == {"id", "title", "hours"} for n in seed.NODES for it in n["items"])
