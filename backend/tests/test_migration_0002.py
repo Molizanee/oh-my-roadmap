@@ -86,7 +86,7 @@ def test_m1_m9_copies_plan_and_keeps_every_old_row():
     legacy_db()
     with connect_direct() as conn:
         before = user_snapshot(conn)
-        assert mig.migrate(conn) == [2, 3]  # 0003: horário do tipo de dia (MOL-91)
+        assert mig.migrate(conn, target=2) == [2]  # este teste é da 0002; as seguintes têm o próprio teste
         after = user_snapshot(conn)
 
         roadmap = conn.execute("SELECT * FROM roadmaps").fetchall()

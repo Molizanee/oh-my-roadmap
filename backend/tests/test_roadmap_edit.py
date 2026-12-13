@@ -121,7 +121,7 @@ def test_day_type_schedule_is_plain_text(client):
     assert client.put("/api/day-types/nao-existe", json={"schedule": "x"}).status_code == 404
 
 
-def test_migration_0003_adds_empty_schedule_with_limit(client):
+def test_migration_0004_adds_empty_schedule_with_limit(client):
     with connect_direct() as conn:
         assert {r["schedule"] for r in conn.execute("SELECT schedule FROM day_types")} == {""}
         with pytest.raises(psycopg.errors.CheckViolation):
