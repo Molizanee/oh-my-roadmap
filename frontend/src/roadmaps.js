@@ -98,8 +98,8 @@ function kindOf(plan) {
   return Object.fromEntries(plan.day_types.map((t) => [t.id, t.kind]))
 }
 
-// Corpo do POST /api/roadmaps/preview: metas, horários, períodos e "Tópicos por dia" pelo tipo de
-// dia, e as trilhas com tópicos e materiais (a previsão conta 1 h por tópico).
+// Corpo do POST /api/roadmaps/preview: metas, horários e períodos pelo tipo de dia, e as trilhas
+// com tópicos e materiais (a previsão conta 1 h por tópico).
 export function newPreviewBody(plan, draft, content = emptyContent()) {
   const kinds = kindOf(plan)
   return {
@@ -112,7 +112,6 @@ export function newPreviewBody(plan, draft, content = emptyContent()) {
     periods: draft.periods.map((p) => ({
       kind: kinds[p.day_type_id], start_date: p.start_date, end_date: p.end_date, label: p.label.trim(),
     })),
-    topics_per_day: Object.fromEntries(plan.day_types.filter((t) => t.goals).map((t) => [t.kind, draft.topics[t.id]])),
     sections: sectionsBody(content),
   }
 }

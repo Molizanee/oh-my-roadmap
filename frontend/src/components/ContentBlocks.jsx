@@ -327,6 +327,8 @@ function MaterialForm({ initial, sections, editing, busy, onSave, onCancel }) {
   const full = target && (!editing || initial.sectionId !== m.sectionId) && target.materials.length >= MAX_MATERIALS
   const invalid = Boolean(materialError(m)) || !target || full
   const set = (k, v) => setM((x) => ({ ...x, [k]: v }))
+  // Enter num campo do material não envia o formulário do roadmap inteiro.
+  const noSubmit = (e) => e.key === 'Enter' && e.preventDefault()
   return (
     <div className="ct-mform">
       <fieldset className="rf-field ct-kind-field">
@@ -342,14 +344,14 @@ function MaterialForm({ initial, sections, editing, busy, onSave, onCancel }) {
         <label className="rf-label" htmlFor="ct-m-title">Título</label>
         <div className="ct-name-box">
           <input id="ct-m-title" ref={ref} value={m.title} maxLength={MATERIAL_TITLE_MAX} placeholder="Ex.: Curso de exemplo"
-            onChange={(e) => set('title', e.target.value)} />
+            onKeyDown={noSubmit} onChange={(e) => set('title', e.target.value)} />
           <span className="caption muted">{m.title.length} / {MATERIAL_TITLE_MAX}</span>
         </div>
       </div>
       <div className="rf-field">
         <label className="rf-label" htmlFor="ct-m-url">Link <span className="muted">opcional</span></label>
         <input id="ct-m-url" className="input" value={m.url} maxLength={URL_MAX} placeholder="https://"
-          aria-invalid={Boolean(urlError)} onChange={(e) => set('url', e.target.value)} />
+          aria-invalid={Boolean(urlError)} onKeyDown={noSubmit} onChange={(e) => set('url', e.target.value)} />
         {urlError && <p className="rf-error">{urlError}</p>}
       </div>
       <div className="rf-field">

@@ -286,8 +286,6 @@ export default function RoadmapForm({ plan, mode = 'edit', onClose, onSaved, onC
   const set = (key, value) => setDraft((d) => ({ ...d, [key]: value }))
   const setGoal = (typeId, cls, value) =>
     setDraft((d) => ({ ...d, goals: { ...d.goals, [typeId]: { ...d.goals[typeId], [cls]: Number(value) } } }))
-  const setTopics = (typeId, n) =>
-    setDraft((d) => ({ ...d, topics: { ...d.topics, [typeId]: ops.clampTopics(n) } }))
   const setSchedule = (typeId, value) => setDraft((d) => ({ ...d, schedules: { ...d.schedules, [typeId]: value } }))
   const setPeriod = (key, field, value) =>
     setDraft((d) => ({ ...d, periods: d.periods.map((p) => (p.key === key ? { ...p, [field]: value } : p)) }))
@@ -374,7 +372,6 @@ export default function RoadmapForm({ plan, mode = 'edit', onClose, onSaved, onC
                       {CLASSES.map(([c, label]) => (
                         <th scope="col" key={c}><span className="caption muted">{label}</span></th>
                       ))}
-                      <th scope="col"><span className="caption muted">Tópicos por dia</span></th>
                     </tr>
                   </thead>
                   <tbody>
@@ -400,34 +397,17 @@ export default function RoadmapForm({ plan, mode = 'edit', onClose, onSaved, onC
                                 onChange={(e) => setGoal(t.id, c, e.target.value)}>
                                 {plan.goal_options.map((m) => <option key={m} value={m}>{goalText(m)}</option>)}
                               </select>
-                              <span className="caption muted rf-per-topic">
-                                {ops.perTopicText(draft.goals[t.id][c], draft.topics[t.id])}
-                              </span>
                             </td>
                           ))
                         ) : (
                           <td colSpan={CLASSES.length} className="muted">Sem meta, em qualquer dia da semana</td>
                         )}
-                        <td>
-                          {t.goals ? (
-                            <div className="rf-stepper">
-                              <output aria-label={`${t.name}, tópicos por dia`}>{draft.topics[t.id]}</output>
-                              <button type="button" aria-label={`Menos um tópico por dia em ${t.name}`}
-                                disabled={draft.topics[t.id] <= 1} onClick={() => setTopics(t.id, draft.topics[t.id] - 1)}>−</button>
-                              <button type="button" aria-label={`Mais um tópico por dia em ${t.name}`}
-                                disabled={draft.topics[t.id] >= ops.MAX_TOPICS_PER_DAY}
-                                onClick={() => setTopics(t.id, draft.topics[t.id] + 1)}>+</button>
-                            </div>
-                          ) : (
-                            <span className="muted rf-topics-off">0</span>
-                          )}
-                        </td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
-              <p className="caption muted">Cada célula aceita só 1h, 2h, 3h, 4h, 6h ou 8h. O tempo por tópico é a meta da célula dividida pelos tópicos do dia. O horário é só informativo, sem lembrete.{text.goalsNote}</p>
+              <p className="caption muted">Cada célula aceita só 1h, 2h, 3h, 4h, 6h ou 8h. O horário é só informativo, sem lembrete.{text.goalsNote}</p>
             </div>
 
             <div className="rf-section">

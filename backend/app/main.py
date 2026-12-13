@@ -278,7 +278,6 @@ MAX_SECTIONS = 50  # trilhas por roadmap; os limites deixam o motor rápido, mes
 MAX_NODES = 300  # tópicos por roadmap
 MAX_ITEMS = 3000  # itens por roadmap
 MAX_MATERIALS = 50  # materiais por trilha
-MAX_TOPICS_PER_DAY = 8
 NEW_TOPIC_HOURS = 1  # tópico criado pela tela: 1 item de 1 h, com o mesmo nome
 NAME_RULE = "Dê um nome de 1 a 120 caracteres."
 LINK_RULE = "Use um link que comece com https://"
@@ -304,8 +303,6 @@ def _https_link(value: str) -> str:
 
 # Nome de trilha ou tópico: 1 a 120 caracteres depois de tirar os espaços das pontas.
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120), AfterValidator(_no_nul)]
-# "Tópicos por dia": 0 é Off (grava NULL, como os tipos que nunca tiveram o número).
-TopicsPerDay = Annotated[int, Field(ge=0, le=MAX_TOPICS_PER_DAY)]
 
 
 class MaterialIn(BaseModel):
@@ -384,8 +381,6 @@ class PlanEditIn(PreviewIn):
     schedules: dict[str, Annotated[str, Field(max_length=60)]] = Field(default_factory=dict, max_length=10)
     base_ids: list[Annotated[str, Field(max_length=100)]] = Field(max_length=PREVIEW_MAX_PERIODS)
     base_version: str = Field(max_length=64)
-    # "Tópicos por dia" dos tipos alterados (só os com meta). Só fica gravado: a previsão não usa.
-    topics_per_day: dict[str, TopicsPerDay] = Field(default_factory=dict, max_length=10)
 
 
 # ---------------------------------------------------------------- routes
@@ -862,9 +857,6 @@ def save_plan_edit(body: PlanEditIn):
         for tid, schedule in body.schedules.items():
             conn.execute("UPDATE day_types SET schedule = %s WHERE id = %s AND roadmap_id = %s",
                          (schedule.strip(), tid, roadmap["id"]))
-        for tid, n in body.topics_per_day.items():
-            conn.execute("UPDATE day_types SET topics_per_day = %s WHERE id = %s AND roadmap_id = %s",
-                         (n or None, tid, roadmap["id"]))
         write_periods(conn, roadmap["id"], current.periods, periods)
         if body.end_date is None:
             plan = replace(load_plan(conn, roadmap), start=body.start_date)
@@ -881,10 +873,6 @@ def check_draft_types(current: engine.Plan, body: PlanEditIn) -> None:
             raise HTTPException(422, NO_GOAL_TYPE)
     if any(tid not in current.day_types for tid in body.schedules):
         raise HTTPException(422, NO_DAY_TYPE)
-    for tid in body.topics_per_day:
-        dt = current.day_types.get(tid)
-        if dt is None or dt["kind"] == "off":
-            raise HTTPException(422, NO_GOAL_TYPE)
 
 
 PERIOD_FIELDS = ("day_type_id", "start_date", "end_date", "label")
@@ -1158,7 +1146,6 @@ class NewDraftIn(BaseModel):
     goals: dict[GoalKind, GoalsIn]
     schedules: dict[Kind, Annotated[str, Field(max_length=60)]] = Field(default_factory=dict)
     periods: list[NewPeriodIn] = Field(default_factory=list, max_length=PREVIEW_MAX_PERIODS)
-    topics_per_day: dict[GoalKind, TopicsPerDay] = Field(default_factory=dict)
     sections: list[NewSectionIn] = Field(default_factory=list, max_length=MAX_SECTIONS)
 
 
@@ -1176,7 +1163,7 @@ def new_plan(rid: str, body: NewDraftIn) -> engine.Plan:
         raise HTTPException(422, f"Limite de {MAX_NODES} tópicos por roadmap.")
     ids = {k: f"{rid}-{suffix}" for k, (suffix, _) in NEW_DAY_TYPES.items()}
     types = {
-        ids[k]: {"id": ids[k], "kind": k, "name": name, "topics_per_day": body.topics_per_day.get(k) or None,
+        ids[k]: {"id": ids[k], "kind": k, "name": name, "topics_per_day": None,
                  "schedule": body.schedules.get(k, "").strip()}
         for k, (_, name) in NEW_DAY_TYPES.items()
     }
@@ -1248,9 +1235,8 @@ def create_roadmap(body: NewRoadmapIn):
         )
         for dt in plan.day_types.values():
             conn.execute(
-                """INSERT INTO day_types (id, roadmap_id, kind, name, schedule, topics_per_day)
-                   VALUES (%s, %s, %s, %s, %s, %s)""",
-                (dt["id"], rid, dt["kind"], dt["name"], dt["schedule"], dt["topics_per_day"]),
+                "INSERT INTO day_types (id, roadmap_id, kind, name, schedule) VALUES (%s, %s, %s, %s, %s)",
+                (dt["id"], rid, dt["kind"], dt["name"], dt["schedule"]),
             )
         for (tid, cls), history in plan.goals.items():
             for valid_from, minutes in history:

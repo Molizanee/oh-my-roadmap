@@ -118,10 +118,8 @@ test('"Novo roadmap": corpo da prévia e do POST pelo tipo de dia', () => {
     },
     schedules: { work_college: '19:00 a 22:00', work_only: '06:00 a 08:00', work_vacation: '', off: '' },
     periods: [{ kind: 'off', start_date: '2030-04-01', end_date: '2030-04-07', label: 'Folga' }],
-    topics_per_day: { work_college: 1, work_only: 2, work_vacation: 1 },
     sections: [],
   }
-  draft.topics['novo-work-only'] = 2
   assert.deepEqual(newPreviewBody(plan, draft), preview)
   assert.deepEqual(newRoadmapBody(plan, draft), { ...preview, title: 'Roadmap novo', objective: 'Objetivo' })
 })

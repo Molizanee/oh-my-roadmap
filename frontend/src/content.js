@@ -8,7 +8,6 @@
 // ao estado anterior.
 
 import { fmtHours } from './api.js'
-import { goalText } from './roadmapForm.js'
 
 export const NAME_MAX = 120
 export const MATERIAL_TITLE_MAX = 200
@@ -17,7 +16,6 @@ export const MAX_SECTIONS = 50
 export const MAX_NODES = 300
 export const MAX_ITEMS = 3000
 export const MAX_MATERIALS = 50
-export const MAX_TOPICS_PER_DAY = 8
 export const NAME_RULE = 'Dê um nome de 1 a 120 caracteres.'
 export const LINK_RULE = 'Use um link que comece com https://'
 export const SAVE_FAILED = 'Não deu para salvar esta mudança. Nada foi alterado.'
@@ -243,19 +241,6 @@ export function removeSectionText(section) {
 // Trilha vazia e sem material sai sem confirmação; no "Novo roadmap", nada pede confirmação.
 export function needsConfirm(section, creating) {
   return !creating && (section.nodes.length > 0 || section.materials.length > 0)
-}
-
-// ---------------------------------------------------------------- "Tópicos por dia"
-
-// "X por tópico" de uma célula de meta: 180 min e 2 tópicos -> "1h30 por tópico"; 90 e 2 -> "45 min".
-export function perTopicText(minutes, topics) {
-  if (!topics) return ''
-  const m = Math.round(minutes / topics)
-  return `${m < 60 ? `${m} min` : goalText(m)} por tópico`
-}
-
-export function clampTopics(n) {
-  return Math.min(MAX_TOPICS_PER_DAY, Math.max(1, n))
 }
 
 // ---------------------------------------------------------------- corpo do "Gerar timeline"

@@ -48,7 +48,6 @@ test('rascunho inicial é igual ao salvo: o salvar manda o plano sem mudanças',
     end_date: '2030-05-26',
     goals: {},
     schedules: {},
-    topics_per_day: {},
     periods: [
       { id: 'p1', day_type_id: 'off', start_date: '2030-03-18', end_date: '2030-03-24', label: 'Viagem' },
       { id: 'p2', day_type_id: 'vac', start_date: '2030-04-01', end_date: '2030-04-14', label: '' },
@@ -112,9 +111,9 @@ test('salvar e prévia mandam o mesmo rascunho de datas, metas e períodos', () 
     { ...d.periods[0], start_date: '2030-03-18', end_date: '2030-03-31' },
     { ...d.periods[1], day_type_id: 'off', start_date: '2030-04-01', end_date: '2030-04-14' },
   ]
-  const { title, objective, schedules, topics_per_day, base_ids: _base, base_version: _version, ...rest } = saveBody(p, d)
+  const { title, objective, schedules, base_ids: _base, base_version: _version, ...rest } = saveBody(p, d)
   assert.deepEqual(rest, previewBody(p, d))
-  assert.deepEqual([title, objective, schedules, topics_per_day], ['Roadmap de exemplo', 'Objetivo de exemplo', {}, {}])
+  assert.deepEqual([title, objective, schedules], ['Roadmap de exemplo', 'Objetivo de exemplo', {}])
 })
 
 test('"Termina em" vazio vai como null: o servidor calcula o fim depois de metas e períodos', () => {
@@ -212,15 +211,4 @@ test('errorText: texto do backend, lista do pydantic e erro de rede', () => {
   assert.equal(errorText(new Error('[{"loc":["body"]}]')), 'Algum campo tem um valor inválido')
   assert.equal(errorText(new Error('Erro 503')), 'Erro 503')
   assert.equal(errorText(null), 'Erro ao salvar')
-})
-
-test('"Tópicos por dia": rascunho começa em 1 sem número gravado e o salvar manda só os alterados', () => {
-  const types = TYPES.map((t) => (t.id === 'vac' ? { ...t, topics_per_day: 3 } : t))
-  const p = plan({ day_types: types })
-  const d = draftFromPlan(p)
-  assert.deepEqual(d.topics, { vac: 3, col: 1, only: 1 })
-  assert.deepEqual(saveBody(p, d).topics_per_day, {})
-  d.topics.only = 2
-  d.topics.vac = 3
-  assert.deepEqual(saveBody(p, d).topics_per_day, { only: 2 })
 })

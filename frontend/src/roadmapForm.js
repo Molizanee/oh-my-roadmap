@@ -74,8 +74,6 @@ export function draftFromPlan(plan) {
     end_date: plan.end_date,
     goals,
     schedules,
-    // "Tópicos por dia" dos tipos com meta: mínimo 1 (sem número gravado, a tela mostra 1).
-    topics: Object.fromEntries(plan.day_types.filter((t) => t.goals).map((t) => [t.id, t.topics_per_day || 1])),
     periods: plan.periods.map((p) => ({
       key: p.id, id: p.id, day_type_id: p.day_type_id, start_date: p.start_date, end_date: p.end_date, label: p.label || '',
     })),
@@ -91,10 +89,6 @@ export function changedGoals(plan, draft) {
   return plan.day_types
     .filter((t) => t.goals && CLASSES.some(([c]) => draft.goals[t.id]?.[c] !== t.goals[c]))
     .map((t) => t.id)
-}
-
-export function changedTopics(plan, draft) {
-  return plan.day_types.filter((t) => t.goals && draft.topics[t.id] !== (t.topics_per_day || 1)).map((t) => t.id)
 }
 
 export function changedSchedules(plan, draft) {
@@ -156,7 +150,6 @@ export function saveBody(plan, draft) {
     title: draft.title.trim(),
     objective: draft.objective.trim(),
     schedules: Object.fromEntries(changedSchedules(plan, draft).map((id) => [id, draft.schedules[id].trim()])),
-    topics_per_day: Object.fromEntries(changedTopics(plan, draft).map((id) => [id, draft.topics[id]])),
     base_ids: plan.periods.map((p) => p.id),
     base_version: plan.periods_version,
   }

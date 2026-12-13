@@ -1,9 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  addSection, addTopic, allMaterials, applyMaterialChanges, clampTopics, emptyContent, headerText, limits, linkError,
+  addSection, addTopic, allMaterials, applyMaterialChanges, emptyContent, headerText, limits, linkError,
   linkText, materialChanges, materialError, moveSection, moveTopic, moveTopicTo, nameError, needsConfirm, nodeText,
-  perTopicText, removeMaterialChange, removeSection, removeSectionText, removeTopic, removeTopicText, renameSection,
+  removeMaterialChange, removeSection, removeSectionText, removeTopic, removeTopicText, renameSection,
   renameTopic, sectionText, sectionsBody, topicsText, totals,
 } from '../src/content.js'
 
@@ -137,17 +137,6 @@ test('confirmação só no Editar roadmap e só em trilha com conteúdo', () => 
   assert.equal(needsConfirm(c.sections[0], true), false)
   assert.equal(needsConfirm({ nodes: [], materials: [] }, false), false)
   assert.equal(needsConfirm({ nodes: [], materials: [BOOK] }, false), true)
-})
-
-test('"X por tópico" e limites do "Tópicos por dia"', () => {
-  assert.equal(perTopicText(180, 2), '1h30 por tópico')
-  assert.equal(perTopicText(360, 2), '3h por tópico')
-  assert.equal(perTopicText(180, 4), '45 min por tópico')
-  assert.equal(perTopicText(60, 1), '1h por tópico')
-  assert.equal(perTopicText(60, 0), '')
-  assert.equal(clampTopics(0), 1)
-  assert.equal(clampTopics(9), 8)
-  assert.equal(clampTopics(3), 3)
 })
 
 test('corpo do "Gerar timeline": trilhas na ordem, tópicos por nome, link vazio quando não há', () => {

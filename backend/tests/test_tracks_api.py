@@ -350,15 +350,10 @@ NEW_SECTIONS = [
 
 def test_create_with_sections_topics_and_materials(client):
     before = counts()
-    out = create(client, sections=NEW_SECTIONS, topics_per_day={"work_only": 2, "work_college": 0})
+    out = create(client, sections=NEW_SECTIONS)
     assert (out["items_total"], out["hours_left"]) == (3, 3)
     assert out["projected_finish"] is not None
     assert counts()["sections"] != before["sections"]
-    with connect_direct() as conn:
-        types = conn.execute("SELECT kind, topics_per_day FROM day_types WHERE roadmap_id = %s ORDER BY kind",
-                             (out["id"],)).fetchall()
-    assert {t["kind"]: t["topics_per_day"] for t in types} == {
-        "off": None, "work_college": None, "work_only": 2, "work_vacation": None}
     assert not seed_sync(out["id"])
 
     switch(client, out["id"])
@@ -372,9 +367,6 @@ def test_create_with_sections_topics_and_materials(client):
 
 
 @pytest.mark.parametrize("over", [
-    {"topics_per_day": {"off": 1}},
-    {"topics_per_day": {"work_only": 9}},
-    {"topics_per_day": {"work_only": -1}},
     {"sections": [{"title": "", "topics": []}]},
     {"sections": [{"title": "Base", "topics": ["x" * 121]}]},
     {"sections": [{"title": "Base", "materials": [{**COURSE, "url": "http://exemplo.invalid"}]}]},
@@ -407,19 +399,19 @@ def test_preview_with_topics_has_a_forecast(client):
     assert (empty["topics_total"], empty["projected_finish"], empty["pace"]) == (0, None, None)
 
 
-# ---------------------------------------------------------------- "Tópicos por dia" no Editar roadmap
+# ---------------------------------------------------------------- "Tópicos por dia" fora do PR C
 
 
-def test_plan_edit_saves_topics_per_day(client):
+def test_topics_per_day_is_not_written(client):
+    # O campo segue no banco sem uso: o Novo roadmap e o Editar roadmap não gravam o número.
+    out = create(client, topics_per_day={"work_only": 2})
+    with connect_direct() as conn:
+        types = conn.execute("SELECT topics_per_day FROM day_types WHERE roadmap_id = %s", (out["id"],)).fetchall()
+    assert {t["topics_per_day"] for t in types} == {None}
+    switch(client, out["id"])
     types = {t["kind"]: t["id"] for t in client.get("/api/plan").json()["day_types"]}
     ok(client.put("/api/plan/edit", json=edit(client, topics_per_day={types["work_only"]: 3})))
-    got = {t["kind"]: t["topics_per_day"] for t in client.get("/api/plan").json()["day_types"]}
-    assert got["work_only"] == 3
-    ok(client.put("/api/plan/edit", json=edit(client, topics_per_day={types["work_only"]: 0})))
-    got = {t["kind"]: t["topics_per_day"] for t in client.get("/api/plan").json()["day_types"]}
-    assert got["work_only"] is None
-    for bad in ({types["off"]: 1}, {"nao-existe": 1}, {types["work_only"]: 9}):
-        assert client.put("/api/plan/edit", json=edit(client, topics_per_day=bad)).status_code == 422
+    assert {t["topics_per_day"] for t in client.get("/api/plan").json()["day_types"]} == {None}
 
 
 # ---------------------------------------------------------------- lows do PR B

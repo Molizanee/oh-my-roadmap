@@ -95,18 +95,6 @@
 }
 .rf-title:focus { outline: none; }
 
-/* "Tópicos por dia" e "X por tópico" na grade de metas (MOL-92 PR C). */
-.rf-per-topic { display: block; margin-top: 6px; font-size: 12px; white-space: nowrap; }
-.rf-stepper {
-  display: flex; align-items: center; gap: 2px; height: 36px; padding: 0 6px 0 12px; min-width: 84px;
-  border: 1px solid var(--color-hairline-strong); border-radius: var(--radius-md); background: var(--color-surface);
-}
-.rf-stepper output { flex: 1; font-size: 14px; color: var(--color-ink); }
-.rf-stepper button { width: 22px; height: 26px; border: 0; background: none; color: var(--color-body); font-size: 14px; border-radius: 4px; }
-.rf-stepper button:hover:not(:disabled) { background: var(--color-surface-strong); }
-.rf-stepper button:disabled { color: var(--color-muted-soft); }
-.rf-topics-off { display: block; padding-left: 12px; }
-
 /* Previsão de término com tópicos (Novo roadmap). */
 .rf-finish { margin-top: 0; }
 .rf-finish-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
