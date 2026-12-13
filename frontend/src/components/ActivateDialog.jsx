@@ -35,7 +35,7 @@ export default function ActivateDialog({ target, current, source, busy, error, o
 
   return (
     <div className="overlay center ad-overlay">
-      <div className="ad" role="dialog" aria-modal="true" aria-labelledby="ad-title">
+      <dialog className="ad" open aria-modal="true" aria-labelledby="ad-title">
         <p className="caption-upper">{created ? 'Timeline gerada' : 'Roadmap pausado'} · {target.title}</p>
         <h2 className="ad-title" id="ad-title">Tornar este o roadmap ativo?</h2>
         <p className="ad-text">
@@ -71,7 +71,7 @@ export default function ActivateDialog({ target, current, source, busy, error, o
             Com &quot;Agora não&quot;, {target.title} fica salvo e pausado em Roadmaps. {current.title} segue ativo.
           </p>
         )}
-      </div>
+      </dialog>
     </div>
   )
 }

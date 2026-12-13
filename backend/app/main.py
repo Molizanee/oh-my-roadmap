@@ -18,6 +18,7 @@ from . import agenda, engine, streak
 from .db import EXAMPLE_TZ, close_pool, get_conn, init_db, open_pool
 
 STATIC_DIR = Path(os.environ.get("STATIC_DIR", Path(__file__).resolve().parent.parent / "static"))
+TITLE_REQUIRED = "O roadmap precisa de um nome"
 
 Status = Literal["pending", "in_progress", "done", "skipped"]
 GoalMin = Literal[60, 120, 180, 240, 360, 480]  # as 6 opções (engine.GOAL_OPTIONS)
@@ -516,7 +517,7 @@ def put_plan(body: PlanIn):
         start = body.start_date or roadmap["start_date"]
         tz = body.timezone or roadmap["timezone"]
         if not title:
-            raise HTTPException(422, "O roadmap precisa de um nome")
+            raise HTTPException(422, TITLE_REQUIRED)
         if tz not in available_timezones():
             raise HTTPException(422, "Fuso horário desconhecido")
         if body.end_auto:
@@ -774,7 +775,7 @@ def save_plan_edit(body: PlanEditIn):
     numa transação só. Valida o estado final como a prévia; com qualquer erro, nada é gravado."""
     title = body.title.strip()
     if not title:
-        raise HTTPException(422, "O roadmap precisa de um nome")
+        raise HTTPException(422, TITLE_REQUIRED)
     if body.end_date:
         check_plan_dates(body.start_date, body.end_date)
     with get_conn() as conn:
@@ -1137,7 +1138,7 @@ def create_roadmap(body: NewRoadmapIn):
     /api/roadmaps/active). O fuso vem do roadmap ativo."""
     title = body.title.strip()
     if not title:
-        raise HTTPException(422, "O roadmap precisa de um nome")
+        raise HTTPException(422, TITLE_REQUIRED)
     rid = f"r-{secrets.token_hex(6)}"
     plan = new_plan(rid, body)
     with get_conn() as conn:

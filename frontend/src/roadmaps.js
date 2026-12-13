@@ -46,7 +46,8 @@ export function forecastLine(r, today) {
   }
   if (!r.items_total || !r.projected_finish) return { expired: false, text: 'Sem previsão de fim', hint: '' }
   const pace = r.status === 'active' ? PACE_TEXT[r.pace] : ''
-  return { expired: false, text: `Previsão de fim: ${shortDate(r.projected_finish)}${pace ? ` · ${pace}` : ''}`, hint: '' }
+  const text = [`Previsão de fim: ${shortDate(r.projected_finish)}`, pace].filter(Boolean).join(' · ')
+  return { expired: false, text, hint: '' }
 }
 
 // Texto do diálogo "Tornar ativo" sobre o roadmap que fica pausado.
@@ -76,7 +77,7 @@ const DEFAULT_GOAL = { weekday: 60, saturday: 60, sunday: 60 }
 export function newRoadmapPlan(active) {
   const dayTypes = KIND_ORDER.map((kind) => {
     const src = active?.day_types?.find((t) => t.kind === kind)
-    const goals = kind === 'off' ? null : { ...DEFAULT_GOAL, ...(src?.goals || {}) }
+    const goals = kind === 'off' ? null : { ...DEFAULT_GOAL, ...src?.goals }
     return { id: newTypeId(kind), kind, name: DEFAULT_NAMES[kind], goals, schedule: src?.schedule || '' }
   })
   return {

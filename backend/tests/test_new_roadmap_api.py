@@ -42,7 +42,8 @@ def test_create_is_paused_and_changes_nothing_else(client):
     before, acts, data = answers(client), activations(), counts()
     out = create(client)
     rid = out["id"]
-    assert rid.startswith("r-") and len(rid) == 14
+    assert rid.startswith("r-")
+    assert len(rid) == 14
     assert out == {
         "id": rid, "title": "Rust", "status": "paused", "start_date": "2027-03-01", "end_date": "2027-03-14",
         "items_total": 0, "items_done": 0, "hours_left": 0, "projected_finish": None, "pace": "sem_previsao",
@@ -69,7 +70,8 @@ def test_create_is_paused_and_changes_nothing_else(client):
         (f"{rid}-work-only", "work_only", "Trabalho sem faculdade", "06:00 a 08:00"),
         (f"{rid}-work-vacation", "work_vacation", "Férias do trabalho", ""),
     ]
-    assert len(goals) == 9 and {g["vf"] for g in goals} == {"2027-03-01"}
+    assert len(goals) == 9
+    assert {g["vf"] for g in goals} == {"2027-03-01"}
     assert {(g["kind"], g["day_class"]): g["minutes"] for g in goals} == {
         (k, c): m for k, g in GOALS.items() for c, m in g.items()}
     assert [(p["day_type_id"], p["s"], p["e"], p["label"]) for p in periods] == [
@@ -154,7 +156,8 @@ def test_r4_create_switch_and_back_keeps_both(client):
     assert {t["kind"]: t["goals"] for t in plan["day_types"] if t["kind"] != "off"} == GOALS
     assert [(p["label"], p["start_date"]) for p in plan["periods"]] == [("Férias", "2027-03-08"),
                                                                      ("Folga", "2027-03-13")]
-    assert new_before["/api/roadmap"]["nodes"] == [] and new_before["/api/sessions"] == []
+    assert new_before["/api/roadmap"]["nodes"] == []
+    assert new_before["/api/sessions"] == []
 
     switch(client, "ai-engineer")
     assert answers(client) == before
