@@ -51,6 +51,7 @@ test('rascunho inicial é igual ao salvo: o salvar manda o plano sem mudanças',
       { id: 'p1', day_type_id: 'off', start_date: '2030-03-18', end_date: '2030-03-24', label: 'Viagem' },
       { id: 'p2', day_type_id: 'vac', start_date: '2030-04-01', end_date: '2030-04-14', label: '' },
     ],
+    base_ids: ['p1', 'p2'],
   })
 })
 
@@ -74,6 +75,8 @@ test('o salvar manda tudo de uma vez: a lista final de períodos e só as metas 
     { id: 'p1', day_type_id: 'off', start_date: '2030-03-18', end_date: '2030-03-25', label: 'Viagem longa' },
     { id: null, day_type_id: 'off', start_date: '2030-05-01', end_date: '2030-05-03', label: '' },
   ])
+  // os períodos que a tela carregou, com o p2 que saiu: o servidor confere que ninguém mexeu neles
+  assert.deepEqual(body.base_ids, ['p1', 'p2'])
 })
 
 test('salvar e prévia mandam o mesmo rascunho de datas, metas e períodos', () => {
@@ -84,7 +87,7 @@ test('salvar e prévia mandam o mesmo rascunho de datas, metas e períodos', () 
     { ...d.periods[0], start_date: '2030-03-18', end_date: '2030-03-31' },
     { ...d.periods[1], day_type_id: 'off', start_date: '2030-04-01', end_date: '2030-04-14' },
   ]
-  const { title, objective, schedules, ...rest } = saveBody(p, d)
+  const { title, objective, schedules, base_ids: _base, ...rest } = saveBody(p, d)
   assert.deepEqual(rest, previewBody(p, d))
   assert.deepEqual([title, objective, schedules], ['Roadmap de exemplo', 'Objetivo de exemplo', {}])
 })

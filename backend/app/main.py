@@ -28,6 +28,7 @@ NO_DAY_TYPE = "Tipo de dia não existe neste plano"
 NO_PERIOD = "Período não encontrado"
 _ERRORS = {
     404: "Não encontrado",
+    409: "O plano mudou em outra aba desde que a tela abriu",
     422: "Dado inválido (datas, tipo de dia, meta ou período)",
     503: "Plano ainda não criado no banco",
 }
@@ -278,10 +279,12 @@ class PreviewIn(BaseModel):
 class PlanEditIn(PreviewIn):
     """O "Salvar" da tela "Editar roadmap": o rascunho inteiro. `periods` é a lista final (os já
     salvos levam o id; os que faltam são apagados). `goals` e `schedules` só trazem os tipos
-    alterados."""
+    alterados. `base_ids` são os ids dos períodos que a tela carregou: se os gravados mudaram
+    desde então (outra aba criou ou apagou um), o "Salvar" dá 409 em vez de desfazer a outra aba."""
     title: str = Field(max_length=120)
     objective: str = Field(default="", max_length=500)
     schedules: dict[str, Annotated[str, Field(max_length=60)]] = Field(default_factory=dict, max_length=10)
+    base_ids: list[Annotated[str, Field(max_length=100)]] = Field(max_length=PREVIEW_MAX_PERIODS)
 
 
 # ---------------------------------------------------------------- routes
@@ -703,7 +706,11 @@ def preview_plan(body: PreviewIn):
     }
 
 
-@app.put("/api/plan/edit", responses=errors(422, 503))
+PERIODS_CHANGED = ("Os períodos mudaram em outra aba desde que você abriu esta tela. "
+                   "Feche e abra \"Editar roadmap\" de novo para ver a versão atual.")
+
+
+@app.put("/api/plan/edit", responses=errors(409, 422, 503))
 def save_plan_edit(body: PlanEditIn):
     """O "Salvar" da tela "Editar roadmap": nome, datas, metas, horários e a lista final de períodos
     numa transação só. Valida o estado final como a prévia; com qualquer erro, nada é gravado."""
@@ -717,12 +724,17 @@ def save_plan_edit(body: PlanEditIn):
         # Dois "Salvar" ao mesmo tempo: o segundo espera o primeiro e valida sobre o resultado dele.
         conn.execute("SELECT id FROM roadmaps WHERE id = %s FOR UPDATE", (roadmap["id"],))
         current = load_plan(conn, roadmap)
+        if set(body.base_ids) != {p["id"] for p in current.periods}:
+            raise HTTPException(409, PERIODS_CHANGED)
         check_draft_types(current, body)
         periods = draft_periods(current, body.periods)
         t = today(roadmap["timezone"])
+        # Início e fim no mesmo UPDATE: o CHECK end_date >= start_date vale a cada comando. Com
+        # "Termina em" vazio, o fim fica provisório (nunca antes do início) até o auto_end abaixo.
         conn.execute(
-            "UPDATE roadmaps SET title = %s, objective = %s, start_date = %s WHERE id = %s",
-            (title, body.objective.strip(), body.start_date, roadmap["id"]),
+            """UPDATE roadmaps SET title = %s, objective = %s, start_date = %s,
+                   end_date = COALESCE(%s, GREATEST(end_date, %s)) WHERE id = %s""",
+            (title, body.objective.strip(), body.start_date, body.end_date, body.start_date, roadmap["id"]),
         )
         valid_from = max(t, body.start_date)
         for tid, goals in body.goals.items():
@@ -731,12 +743,11 @@ def save_plan_edit(body: PlanEditIn):
             conn.execute("UPDATE day_types SET schedule = %s WHERE id = %s AND roadmap_id = %s",
                          (schedule.strip(), tid, roadmap["id"]))
         write_periods(conn, roadmap["id"], current.periods, periods)
-        end = body.end_date
-        if end is None:
+        if body.end_date is None:
             plan = replace(load_plan(conn, roadmap), start=body.start_date)
             end = auto_end(plan, roadmap_rows(conn), studied_by_day(conn),
                            logged_by_item(item_minutes_by_day(conn)), t)
-        conn.execute("UPDATE roadmaps SET end_date = %s WHERE id = %s", (end, roadmap["id"]))
+            conn.execute("UPDATE roadmaps SET end_date = %s WHERE id = %s", (end, roadmap["id"]))
     return get_plan()
 
 

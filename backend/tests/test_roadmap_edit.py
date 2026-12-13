@@ -239,7 +239,8 @@ GOALS_1H = {"weekday": 60, "saturday": 60, "sunday": 60}
 def edit(client, **over):
     """Corpo do "Salvar": o rascunho da prévia mais nome, objetivo e horários."""
     plan = client.get("/api/plan").json()
-    return {**draft(client), "title": plan["title"], "objective": plan["objective"], "schedules": {}, **over}
+    return {**draft(client), "title": plan["title"], "objective": plan["objective"], "schedules": {},
+            "base_ids": [p["id"] for p in plan["periods"]], **over}
 
 
 def by_label(plan):
@@ -376,3 +377,66 @@ def test_dates_on_the_limits_are_accepted(client):
     body = {"day_type_id": OFF, "start_date": "2100-12-30", "end_date": "2100-12-31", "label": ""}
     assert client.post("/api/periods", json=body).status_code == 201
     assert client.post("/api/periods", json={**body, "start_date": "2000-01-01", "end_date": "2000-01-02"}).status_code == 201
+
+
+# ---------------------------------------------------------------- início depois do fim gravado
+
+@pytest.mark.parametrize("dates", [
+    ("2027-04-01", "2027-06-30"),
+    ("2027-04-01", None),  # "Termina em" vazio: o fim vira a previsão
+    ("2027-03-01", "2027-03-31"),
+    ("2027-03-01", None),
+])
+def test_edit_start_after_the_saved_end(client, dates):
+    """O plano salvo vai de 13/12/2026 a 28/02/2027. O início novo fica depois desse fim: a prévia
+    e o "Salvar" aceitam, e o salvo bate com a prévia."""
+    start, end = dates
+    body = edit(client, start_date=start, end_date=end)
+    preview = client.post("/api/plan/preview", json=body).json()
+    r = client.put("/api/plan/edit", json=body)
+    assert r.status_code == 200
+    saved = r.json()
+    assert (saved["start_date"], saved["end_date"]) == (start, end or preview["end_date"])
+    assert preview["end_date"] == saved["end_date"]
+    assert saved["end_date"] >= start
+
+
+# ---------------------------------------------------------------- duas abas
+
+def test_edit_does_not_undo_a_period_created_in_another_tab(client):
+    """A aba A abre "Editar roadmap"; a aba B cria o "Carnaval" e salva; a aba A só troca o nome e
+    salva: 409 com mensagem clara, e o "Carnaval" fica."""
+    tab_a = edit(client)
+    tab_b = edit(client)
+    tab_b["periods"].append({"day_type_id": OFF, "start_date": "2031-02-24", "end_date": "2031-02-26",
+                             "label": "Carnaval"})
+    assert client.put("/api/plan/edit", json=tab_b).status_code == 200
+    before = snapshot()
+    r = client.put("/api/plan/edit", json={**tab_a, "title": "Outro nome"})
+    assert r.status_code == 409
+    assert "outra aba" in r.json()["detail"]
+    assert snapshot() == before
+    assert "Carnaval" in by_label(client.get("/api/plan").json())
+
+
+def test_edit_after_another_tab_deleted_a_period(client):
+    """A aba B apaga um período que a aba A ainda mostra: a aba A recebe 409 e nada muda."""
+    tab_a = edit(client)
+    tab_b = edit(client)
+    tab_b["periods"] = tab_b["periods"][:-1]
+    assert client.put("/api/plan/edit", json=tab_b).status_code == 200
+    before = snapshot()
+    assert client.put("/api/plan/edit", json=tab_a).status_code == 409
+    assert snapshot() == before
+
+
+def test_edit_reloaded_screen_saves_after_another_tab(client):
+    """Depois de abrir a tela de novo (base_ids atuais), o mesmo "Salvar" passa."""
+    tab_b = edit(client)
+    tab_b["periods"].append({"day_type_id": OFF, "start_date": "2031-02-24", "end_date": "2031-02-26",
+                             "label": "Carnaval"})
+    assert client.put("/api/plan/edit", json=tab_b).status_code == 200
+    r = client.put("/api/plan/edit", json=edit(client, title="Outro nome"))
+    assert r.status_code == 200
+    assert r.json()["title"] == "Outro nome"
+    assert "Carnaval" in by_label(r.json())

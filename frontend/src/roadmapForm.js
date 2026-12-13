@@ -139,13 +139,15 @@ export function previewBody(plan, draft) {
 // Corpo do PUT /api/plan/edit: o rascunho inteiro, gravado numa transação só. O servidor valida
 // o estado final (como na prévia) e, se algo falhar, não grava nada. Metas e horários só dos tipos
 // alterados; os períodos são a lista final (os já salvos levam o id). "Termina em" vazio vai como
-// null: o fim vira a previsão, calculada depois das metas e dos períodos novos.
+// null: o fim vira a previsão, calculada depois das metas e dos períodos novos. `base_ids` são os
+// períodos que a tela carregou: se outra aba criou ou apagou um depois disso, o servidor dá 409.
 export function saveBody(plan, draft) {
   return {
     ...previewBody(plan, draft),
     title: draft.title.trim(),
     objective: draft.objective.trim(),
     schedules: Object.fromEntries(changedSchedules(plan, draft).map((id) => [id, draft.schedules[id].trim()])),
+    base_ids: plan.periods.map((p) => p.id),
   }
 }
 
