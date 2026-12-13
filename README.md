@@ -23,9 +23,9 @@ Learning roadmaps list topics, but they do not say what to study today, whether 
 - **Day types with goals.** Four day types: work and college, work without college, work vacation, and off. Each type has its own goal for Monday to Friday, Saturday and Sunday, chosen from 1h, 2h, 3h, 4h, 6h or 8h. Off days have no goal.
 - **Periods.** Mark a date range as vacation or off. When periods overlap, the most specific one wins. Changing a goal applies from today on and does not rewrite past days.
 - **Calendar.** Every day of the plan with its type, its goal and the minutes you studied.
-- **Daily agenda.** Each study day gets the next items not done yet, in roadmap order, enough to fill its goal: one 45-minute item per 45 minutes of goal (1h is 1 item, 6h is 8 items). What does not fit moves to the next study day. Off days get no items. Finishing an item early moves the rest forward; past days keep what was done on them.
+- **Daily agenda.** Each study day fills its goal with the time left on the next items, in roadmap order. Each item has its own estimate (1h to 10h), and an item that does not fit continues on the next study day: a 3h item with a 1h goal takes 3 days. An item you already studied enters only with what is left (estimate minus the minutes logged on it). Off days get no items, and what does not fit before the end date is shown as unscheduled. Today's goal counts what you already studied today; past days keep what was studied and finished on them. The agenda and the projected finish use the same hours.
 - **Study sessions.** Log the minutes you studied, optionally linked to a roadmap item.
-- **Pace and projected finish.** The app spreads the remaining work over the goals of the coming days. It shows the projected finish date, whether you are on track, the hours left, and how many goal hours fit before the end date.
+- **Pace and projected finish.** The app spreads the remaining work (each item's estimate minus the minutes logged on it) over the goals of the coming days. It shows the projected finish date, whether you are on track, the hours left, and how many goal hours fit before the end date.
 - **Day streak with shields.** A day counts only when its goal is met. Every 3 goals met, in a row or not, earn 1 shield. A shield is used automatically on the first missed study day, so the streak does not break; that day keeps the streak but does not add to it. Off days and days outside the plan do not break it. The day closes at midnight in the plan's time zone.
 - **Your data, your database.** Runs on your machine with Docker, with no account and no login. Data lives in Postgres: a local one by default, or a cloud database on Supabase or Neon.
 
@@ -360,7 +360,7 @@ Os períodos (férias, dias off) mudam pelo `/api/periods`, e as metas pela tela
 | GET/POST | `/api/periods` | Períodos do plano |
 | PUT/DELETE | `/api/periods/{id}` | Editar ou apagar um período |
 | GET | `/api/days?from=&to=` | Tipo e meta de cada dia (até 400 dias por chamada) |
-| GET | `/api/agenda?date=` ou `?from=&to=` | Agenda do dia (padrão hoje) ou de até 400 dias: itens de 45 min, tópicos, trilha, feito/pendente e "dia x/y" de cada tópico |
+| GET | `/api/agenda?date=` ou `?from=&to=` | Agenda do dia (padrão hoje) ou de até 400 dias: por item, minutos no dia, quanto falta, se continua de outro dia e se termina no dia; tópicos, trilha e "dia x/y" de cada tópico; o que não cabe até o fim do plano |
 
 ## Licença
 

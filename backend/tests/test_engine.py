@@ -170,9 +170,28 @@ def test_e12_projection_skips_off_days():
 
 def test_projection_subtracts_what_was_studied_today():
     plan = make_plan(MON, MON + timedelta(days=13))
-    nodes = [{"id": "a", "items": [{"status": "in_progress", "hours": 2}]}]  # metade: 60 min
-    assert engine.project(nodes, plan, {MON.isoformat(): 30}, MON)[1] == (MON + timedelta(days=1)).isoformat()
-    assert engine.project(nodes, plan, {}, MON)[1] == MON.isoformat()
+    nodes = [{"id": "a", "items": [{"id": "a-1", "status": "in_progress", "hours": 2}]}]
+    logged = {"a-1": 60}  # faltam 60 min
+    assert engine.project(nodes, plan, {MON.isoformat(): 30}, MON, logged)[1] == (MON + timedelta(days=1)).isoformat()
+    assert engine.project(nodes, plan, {}, MON, logged)[1] == MON.isoformat()
+    # Sem minutos registrados, o item em andamento conta inteiro (2h = 2 dias de 60 min).
+    assert engine.project(nodes, plan, {}, MON)[1] == (MON + timedelta(days=1)).isoformat()
+
+
+def test_item_left_is_estimate_minus_logged_minutes():
+    assert engine.estimate_min(1.5) == 90
+    assert engine.item_left_min(180, "pending", 0) == 180
+    assert engine.item_left_min(180, "in_progress", 45) == 135
+    assert engine.item_left_min(180, "in_progress", 500) == 0  # nunca abaixo de 0
+    assert engine.item_left_min(180, "done", 0) == 0
+    assert engine.item_left_min(180, "skipped", 0) == 0
+    items = [
+        {"id": "x", "status": "pending", "hours": 1.5},
+        {"id": "y", "status": "in_progress", "hours": 3},
+        {"id": "z", "status": "done", "hours": 10},
+    ]
+    assert engine.remaining_min(items, {"y": 60, "z": 30}) == 90 + 120
+    assert engine.remaining_hours(items) == 4.5
 
 
 def test_projection_goes_past_the_end_and_pace():

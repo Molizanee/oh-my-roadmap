@@ -1,9 +1,10 @@
 """MOL-85: rota /api/agenda sobre o banco do test_plan_api (conteúdo do seed, plano de 13/12/2026
 a 28/02/2027, períodos sintéticos). py-beginner-01 foi feito em 12/12 (antes do plano),
-py-beginner-03 está em andamento.
+py-beginner-03 está em andamento, sem minutos registrados nele.
 
-Metas nesse banco: 13/12 (domingo, férias do trabalho) 3h = 4 itens; 14/12 (segunda, férias do
-trabalho) 6h = 8 itens; 15/12 (terça, trabalho sem faculdade) 3h = 4 itens; 11/01/2027 é Off.
+Horas do seed em py-beginner: 02 = 2h, 03 = 3h, 04 = 2h, 05 = 3h, 06 = 3h.
+Metas nesse banco: 13/12 (domingo, férias do trabalho) 3h; 14/12 (segunda, férias do trabalho)
+6h; 15/12 (terça, trabalho sem faculdade) 3h; 11/01/2027 é Off.
 """
 from datetime import datetime
 
@@ -15,68 +16,104 @@ def at(iso: str) -> datetime:
     return datetime.fromisoformat(iso + "+00:00")
 
 
-def item_ids(day: dict) -> list[str]:
-    return [it["id"] for it in day["items"]]
+def plan_of(day: dict) -> list[tuple[str, int]]:
+    return [(it["id"], it["minutes"]) for it in day["items"]]
 
 
-def test_today_before_the_plan_is_outside(client):
+def test_today_before_the_plan_is_outside_and_the_rest_does_not_fit(client):
+    # Plano curto (13 a 15/12, 12 h de meta): só py-beginner já passa disso, seja qual for o seed.
+    assert client.put("/api/plan", json={"end_date": "2026-12-15"}).status_code == 200
     ag = client.get("/api/agenda").json()
-    assert (ag["today"], ag["from"], ag["to"], ag["item_min"]) == ("2026-12-12", "2026-12-12", "2026-12-12", 45)
-    assert (ag["topics_total"], ag["topics_done"], ag["unscheduled_items"]) == (len(seed.NODES), 0, 0)
+    assert (ag["today"], ag["from"], ag["to"], ag["session_min"]) == ("2026-12-12", "2026-12-12", "2026-12-12", 45)
+    assert (ag["topics_total"], ag["topics_done"]) == (len(seed.NODES), 0)
     (day,) = ag["days"]
-    assert (day["when"], day["in_plan"], day["kind"], day["goal_min"], day["items"]) == (
-        "today", False, "outside", None, [])
-    assert day["studied_min"] == 90
+    assert (day["when"], day["in_plan"], day["kind"], day["goal_min"], day["studied_min"]) == (
+        "today", False, "outside", None, 90)
+    # py-beginner-01 foi feito hoje (12/12), sem sessão no item: fica no histórico do dia, sem minutos.
+    assert plan_of(day) == [("py-beginner-01", 0)]
+    # O que sobra depois de 15/12 vai para unscheduled e não há data de fim.
+    assert ag["finish_date"] is None
+    assert ag["unscheduled_items"] > 0
+    assert 0 < ag["unscheduled_min"] < ag["left_min"]
 
 
-def test_first_days_follow_the_goal_and_roadmap_order(client):
+def test_first_days_fill_the_goal_with_item_hours_and_split_items(client):
     days = client.get("/api/agenda?from=2026-12-13&to=2026-12-15").json()["days"]
-    assert [d["slots"] for d in days] == [4, 8, 4]
-    assert item_ids(days[0]) == [f"py-beginner-0{i}" for i in range(2, 6)]
-    assert item_ids(days[1]) == ["py-beginner-06", "py-beginner-07", "py-beginner-08"] + [
-        f"py-intermediate-0{i}" for i in range(1, 6)]
-    assert item_ids(days[2]) == ["py-intermediate-06", "py-intermediate-07", "py-intermediate-08", "algorithms-01"]
+    assert [d["goal_min"] for d in days] == [180, 360, 180]
+    assert plan_of(days[0]) == [("py-beginner-02", 120), ("py-beginner-03", 60)]
+    assert plan_of(days[1]) == [("py-beginner-03", 120), ("py-beginner-04", 120), ("py-beginner-05", 120)]
+    assert plan_of(days[2]) == [("py-beginner-05", 60), ("py-beginner-06", 120)]
     first = days[0]["items"][1]
-    assert (first["id"], first["status"], first["minutes"], first["section_id"]) == (
-        "py-beginner-03", "in_progress", 45, "swe")
+    assert {k: first[k] for k in ("id", "status", "section_id", "estimate_min", "minutes", "studied_min",
+                                  "left_min", "session_min", "continued", "finishes")} == {
+        "id": "py-beginner-03", "status": "in_progress", "section_id": "swe", "estimate_min": 180,
+        "minutes": 60, "studied_min": 0, "left_min": 180, "session_min": 45, "continued": False, "finishes": False}
     assert first["node_title"]
-    topics = {t["node_id"]: t for t in days[1]["topics"]}
-    assert (topics["py-beginner"]["day_index"], topics["py-beginner"]["day_count"]) == (2, 2)
-    assert (topics["py-intermediate"]["day_index"], topics["py-intermediate"]["day_count"]) == (1, 2)
-    assert topics["py-beginner"]["status"] == "in_progress"
-    assert (days[1]["topics_count"], days[1]["planned_min"]) == (2, 360)
+    again = days[1]["items"][0]
+    assert (again["continued"], again["finishes"]) == (True, True)
+    (topic,) = days[1]["topics"]
+    # Dias do tópico: 12/12 (01 concluído, histórico), 13/12 a 17/12 (agenda).
+    assert (topic["node_id"], topic["status"], topic["day_index"], topic["day_count"], topic["minutes"]) == (
+        "py-beginner", "in_progress", 3, 6, 360)
+    assert [(d["planned_min"], d["items_count"], d["items_finishing"], d["topics_count"]) for d in days] == [
+        (180, 2, 1, 1), (360, 3, 2, 1), (180, 2, 1, 1)]
 
 
 def test_off_day_and_day_after_the_plan_have_no_items(client):
     off = client.get("/api/agenda?date=2027-01-11").json()["days"][0]
-    assert (off["kind"], off["goal_min"], off["slots"], off["items"], off["when"]) == ("off", None, 0, [], "future")
+    assert (off["kind"], off["goal_min"], off["items"], off["planned_min"], off["when"]) == (
+        "off", None, [], 0, "future")
     after = client.get("/api/agenda?date=2027-03-01").json()["days"][0]
     assert (after["in_plan"], after["kind"], after["items"]) == (False, "outside", [])
 
 
-def test_item_done_early_takes_todays_slot_and_day_closes_at_midnight(client, monkeypatch):
+def test_partly_studied_item_enters_with_what_is_left(client, monkeypatch):
+    set_now(monkeypatch, at("2026-12-13T15:00:00"))
+    for minutes in (45, 45):
+        assert client.post("/api/sessions", json={"minutes": minutes, "item_id": "py-beginner-03"}).status_code == 201
+    ag = client.get("/api/agenda?from=2026-12-13&to=2026-12-14").json()
+    today, tomorrow = ag["days"]
+    # Hoje: 90 min já feitos no 03, faltam 90 da meta de 3h. O 02 (2h) cabe só em parte.
+    assert plan_of(today) == [("py-beginner-02", 90), ("py-beginner-03", 90)]
+    done = today["items"][1]
+    assert (done["studied_min"], done["left_min"], done["continued"]) == (90, 90, False)
+    assert (today["studied_min"], today["planned_min"]) == (90, 180)
+    assert plan_of(tomorrow)[:2] == [("py-beginner-02", 30), ("py-beginner-03", 90)]
+    assert (tomorrow["items"][1]["continued"], tomorrow["items"][1]["finishes"]) == (True, True)
+
+
+def test_day_closes_at_midnight_in_sao_paulo(client, monkeypatch):
     set_now(monkeypatch, at("2026-12-14T02:30:00"))  # 13/12, 23:30 em São Paulo
+    assert client.post("/api/sessions", json={"minutes": 60, "item_id": "py-beginner-02"}).status_code == 201
     assert client.put("/api/items/py-intermediate-01/status", json={"status": "done"}).status_code == 200
     days = client.get("/api/agenda?from=2026-12-13&to=2026-12-14").json()["days"]
     assert days[0]["when"] == "today"
-    assert item_ids(days[0]) == ["py-beginner-02", "py-beginner-03", "py-beginner-04", "py-intermediate-01"]
-    assert (days[0]["items_done"], days[0]["done_min"]) == (1, 45)
-    assert item_ids(days[1])[:2] == ["py-beginner-05", "py-beginner-06"]
-    assert "py-intermediate-01" not in item_ids(days[1])
+    assert plan_of(days[0]) == [("py-beginner-02", 120), ("py-beginner-03", 60), ("py-intermediate-01", 0)]
+    assert plan_of(days[1])[:1] == [("py-beginner-03", 120)]
 
     set_now(monkeypatch, at("2026-12-14T03:00:00"))  # 14/12, 00:00 em São Paulo: 13/12 fechou
     days = client.get("/api/agenda?from=2026-12-13&to=2026-12-14").json()["days"]
-    assert (days[0]["when"], item_ids(days[0])) == ("past", ["py-intermediate-01"])
-    # O que não foi feito em 13/12 passa para o dia seguinte.
+    # 13/12 guarda só o que aconteceu; o que faltou passa para hoje.
+    assert (days[0]["when"], plan_of(days[0])) == ("past", [("py-beginner-02", 60), ("py-intermediate-01", 0)])
     assert days[1]["when"] == "today"
-    assert item_ids(days[1])[:3] == ["py-beginner-02", "py-beginner-03", "py-beginner-04"]
+    assert plan_of(days[1])[:3] == [("py-beginner-02", 60), ("py-beginner-03", 180), ("py-beginner-04", 120)]
+    assert days[1]["items"][0]["continued"] is True
 
 
-def test_studied_minutes_come_from_sessions(client, monkeypatch):
+def test_agenda_matches_the_projected_finish(client, monkeypatch):
     set_now(monkeypatch, at("2026-12-13T15:00:00"))
-    assert client.post("/api/sessions", json={"minutes": 45, "item_id": "py-beginner-02"}).status_code == 201
-    day = client.get("/api/agenda").json()["days"][0]
-    assert (day["date"], day["studied_min"]) == ("2026-12-13", 45)
+    client.post("/api/sessions", json={"minutes": 50, "item_id": "py-beginner-03"})
+    summary = client.get("/api/summary").json()
+    ag = client.get("/api/agenda").json()
+    assert round(ag["left_min"] / 60, 1) == summary["hours_left"]
+    assert (ag["finish_date"], summary["pace"]) == (None, "atrasado")
+    # Com um plano longo o bastante, o último minuto da agenda cai na data da previsão.
+    assert client.put("/api/plan", json={"end_date": "2028-12-31"}).status_code == 200
+    ag = client.get("/api/agenda").json()
+    assert ag["unscheduled_items"] == 0
+    assert ag["finish_date"] == client.get("/api/summary").json()["projected_finish"]
+    last = client.get(f"/api/agenda?date={ag['finish_date']}").json()["days"][0]
+    assert last["items"][-1]["finishes"] is True
 
 
 def test_query_limits(client):
