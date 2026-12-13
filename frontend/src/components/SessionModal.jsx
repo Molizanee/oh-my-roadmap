@@ -3,10 +3,10 @@ import { api, fmtDate, fmtMin } from '../api.js'
 
 const PRESETS = [30, 60, 90, 120, 180, 240]
 
-// item e initialMinutes vêm do card "Estudo de hoje" (MOL-86): a sessão fica registrada no item.
-export default function SessionModal({ initialDay, today, initialNodeId, item, initialMinutes, nodes, onClose, onChanged }) {
+// Registro manual de estudo (Registrar estudo, calendário e tópico). A sessão com timer do card é o SessionTimer.
+export default function SessionModal({ initialDay, today, initialNodeId, nodes, onClose, onChanged }) {
   const [day, setDay] = useState(initialDay)
-  const [minutes, setMinutes] = useState(initialMinutes || 60)
+  const [minutes, setMinutes] = useState(60)
   const [nodeId, setNodeId] = useState(initialNodeId || '')
   const [note, setNote] = useState('')
   const [list, setList] = useState([])
@@ -30,8 +30,7 @@ export default function SessionModal({ initialDay, today, initialNodeId, item, i
     setSaving(true)
     setError('')
     try {
-      const itemId = item && item.node_id === nodeId ? item.id : null
-      await api.addSession({ day, minutes: Number(minutes), node_id: nodeId || null, item_id: itemId, note })
+      await api.addSession({ day, minutes: Number(minutes), node_id: nodeId || null, note })
       setNote('')
       await load(day)
       onChanged()
@@ -59,7 +58,6 @@ export default function SessionModal({ initialDay, today, initialNodeId, item, i
           <button type="button" className="btn-text" onClick={onClose}>Fechar</button>
         </div>
         <h3 className="display-sm">Quanto você estudou?</h3>
-        {item && <p className="caption muted">Item: {item.title}</p>}
 
         <label className="field">
           <span className="caption">Dia</span>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from './api.js'
 import Hero from './components/Hero.jsx'
 import Roadmap from './components/Roadmap.jsx'
@@ -7,7 +7,40 @@ import SessionModal from './components/SessionModal.jsx'
 import CalendarStrip from './components/CalendarStrip.jsx'
 import Settings from './components/Settings.jsx'
 import TodayCard from './components/TodayCard.jsx'
+import SessionTimer from './components/SessionTimer.jsx'
+import { unlockAudio } from './alarm.js'
 import { AGENDA_DAYS, addDays, localIso } from './today.js'
+import {
+  STORAGE_KEY, createTimer, loadTimer, notificationState, positionInToday, saveTimer, sessionLength, zonedIso,
+} from './timer.js'
+
+const NOTIFY_ASKED_KEY = 'omr.notify-asked'
+
+// O pedido de permissão de notificação sai uma vez só, no primeiro "Começar sessão" (MOL-87).
+function askedBefore() {
+  try {
+    return localStorage.getItem(NOTIFY_ASKED_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+function markAsked() {
+  try {
+    localStorage.setItem(NOTIFY_ASKED_KEY, '1')
+  } catch {
+    // Sem localStorage: o navegador pode perguntar de novo na próxima sessão, sem outro efeito.
+  }
+}
+
+async function requestNotify() {
+  try {
+    await window.Notification.requestPermission()
+  } catch {
+    // Navegador antigo ou pedido recusado pelo navegador: o estado abaixo mostra o aviso certo.
+  }
+  return notificationState(window)
+}
 
 export default function App() {
   const [roadmap, setRoadmap] = useState(null)
@@ -17,9 +50,37 @@ export default function App() {
   const [plan, setPlan] = useState(null)
   const [error, setError] = useState('')
   const [openNodeId, setOpenNodeId] = useState(null)
-  const [session, setSession] = useState(null) // { day, nodeId, item, minutes } quando o modal está aberto
+  const [session, setSession] = useState(null) // { day, nodeId } quando o modal de registro manual está aberto
   const [agenda, setAgenda] = useState(null)
   const [agendaError, setAgendaError] = useState('')
+  // Timer da sessão (MOL-87): um só, ligado a um item, guardado no localStorage para sobreviver à recarga.
+  const [timer, setTimerState] = useState(() => loadTimer(localStorage))
+  const timerRef = useRef(timer)
+  const [notify, setNotify] = useState(() => notificationState(window))
+
+  const setTimer = useCallback((t) => {
+    timerRef.current = t
+    saveTimer(localStorage, t)
+    setTimerState(t)
+  }, [])
+  const closeTimer = useCallback(() => setTimer(null), [setTimer])
+
+  // Outra aba começou, pausou ou fechou a sessão: esta aba acompanha.
+  useEffect(() => {
+    const onStorage = (e) => {
+      if (e.key !== STORAGE_KEY && e.key !== null) return
+      const t = loadTimer(localStorage)
+      timerRef.current = t
+      setTimerState(t)
+    }
+    const onFocus = () => setNotify(notificationState(window))
+    window.addEventListener('storage', onStorage)
+    window.addEventListener('focus', onFocus)
+    return () => {
+      window.removeEventListener('storage', onStorage)
+      window.removeEventListener('focus', onFocus)
+    }
+  }, [])
 
   // A agenda tem carga e erro próprios: se ela falhar, só o card "Estudo de hoje" mostra o erro.
   const loadAgenda = useCallback(async () => {
@@ -77,9 +138,21 @@ export default function App() {
   }
 
   const openSession = (opts = {}) => setSession({ day: opts.day || summary?.today, nodeId: opts.nodeId || '' })
-  // "Começar sessão" do card: o timer é do MOL-87. Até lá, abre o registro manual já com o item e os minutos.
-  const startSession = (item, minutes) =>
-    setSession({ day: agenda?.today || summary?.today, nodeId: item.node_id, item, minutes })
+  // "Começar sessão" e "Adiantar um item" do card abrem o timer. Com um timer aberto, não começa outro.
+  const startSession = async (item, minutes) => {
+    if (timerRef.current || sessionLength(item, minutes) === 0) return
+    unlockAudio() // o som do alarme precisa de um clique do usuário para ser liberado
+    const day = plan?.timezone ? zonedIso(Date.now(), plan.timezone) : agenda?.today || localIso()
+    const section = roadmap?.sections.find((s) => s.id === item.section_id)?.title || ''
+    setTimer(createTimer({ item, minutes, day, section, position: positionInToday(agenda, item.id) }, Date.now()))
+    window.scrollTo(0, 0)
+    if (notify === 'default' && !askedBefore()) {
+      markAsked()
+      setNotify(await requestNotify())
+    }
+  }
+  const allowNotify = async () => setNotify(await requestNotify())
+  const todayDay = agenda?.days.find((d) => d.date === agenda.today) || null
   const openNode = roadmap?.nodes.find((n) => n.id === openNodeId)
 
   return (
@@ -114,6 +187,21 @@ export default function App() {
         </div>
       </header>
 
+      {timer ? (
+        <main id="top" className="session-main">
+          <SessionTimer
+            key={timer.startedAt}
+            timer={timer}
+            onChange={setTimer}
+            onClose={closeTimer}
+            onSaved={reload}
+            today={todayDay}
+            streak={streak}
+            notifyState={notify}
+            onAllowNotify={allowNotify}
+          />
+        </main>
+      ) : (
       <main id="top">
         {error && (
           <div className="container">
@@ -138,8 +226,9 @@ export default function App() {
           <div className="container">Objetivo: {summary?.objective}</div>
         </footer>
       </main>
+      )}
 
-      {openNode && (
+      {openNode && !timer && (
         <NodeDrawer
           node={openNode}
           section={roadmap.sections.find((s) => s.id === openNode.section_id)}
@@ -148,13 +237,11 @@ export default function App() {
           onLog={() => openSession({ nodeId: openNode.id })}
         />
       )}
-      {session && roadmap && (
+      {session && roadmap && !timer && (
         <SessionModal
           initialDay={session.day}
           today={summary?.today}
           initialNodeId={session.nodeId}
-          item={session.item}
-          initialMinutes={session.minutes}
           nodes={roadmap.nodes}
           onClose={() => setSession(null)}
           onChanged={reload}
