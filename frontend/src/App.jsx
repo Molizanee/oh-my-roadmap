@@ -54,16 +54,16 @@ export default function App() {
   const [agenda, setAgenda] = useState(null)
   const [agendaError, setAgendaError] = useState('')
   // Timer da sessão (MOL-87): um só, ligado a um item, guardado no localStorage para sobreviver à recarga.
-  const [timer, setTimerState] = useState(() => loadTimer(localStorage))
+  const [timer, setTimer] = useState(() => loadTimer(localStorage))
   const timerRef = useRef(timer)
   const [notify, setNotify] = useState(() => notificationState(window))
 
-  const setTimer = useCallback((t) => {
+  const changeTimer = useCallback((t) => {
     timerRef.current = t
     saveTimer(localStorage, t)
-    setTimerState(t)
+    setTimer(t)
   }, [])
-  const closeTimer = useCallback(() => setTimer(null), [setTimer])
+  const closeTimer = useCallback(() => changeTimer(null), [changeTimer])
 
   // Outra aba começou, pausou ou fechou a sessão: esta aba acompanha.
   useEffect(() => {
@@ -71,7 +71,7 @@ export default function App() {
       if (e.key !== STORAGE_KEY && e.key !== null) return
       const t = loadTimer(localStorage)
       timerRef.current = t
-      setTimerState(t)
+      setTimer(t)
     }
     const onFocus = () => setNotify(notificationState(window))
     window.addEventListener('storage', onStorage)
@@ -144,7 +144,7 @@ export default function App() {
     unlockAudio() // o som do alarme precisa de um clique do usuário para ser liberado
     const day = plan?.timezone ? zonedIso(Date.now(), plan.timezone) : agenda?.today || localIso()
     const section = roadmap?.sections.find((s) => s.id === item.section_id)?.title || ''
-    setTimer(createTimer({ item, minutes, day, section, position: positionInToday(agenda, item.id) }, Date.now()))
+    changeTimer(createTimer({ item, minutes, day, section, position: positionInToday(agenda, item.id) }, Date.now()))
     window.scrollTo(0, 0)
     if (notify === 'default' && !askedBefore()) {
       markAsked()
@@ -192,7 +192,7 @@ export default function App() {
           <SessionTimer
             key={timer.startedAt}
             timer={timer}
-            onChange={setTimer}
+            onChange={changeTimer}
             onClose={closeTimer}
             onSaved={reload}
             today={todayDay}

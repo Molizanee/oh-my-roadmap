@@ -68,16 +68,16 @@ function AlarmNotice({ state, onAllow }) {
     return <p className="session-hint"><BellIcon />O alarme toca no fim, mesmo com a aba em segundo plano</p>
   }
   return (
-    <div className="session-notice" role="status">
+    <output className="session-notice">
       <BellOffIcon />
-      <div className="session-notice-text">
+      <span className="session-notice-text">
         <strong>O alarme só toca com esta aba aberta</strong>
         <span>{NOTIFY_TEXT[state]}</span>
-      </div>
+      </span>
       {state === 'default' && (
         <button type="button" className="btn-text session-notice-link" onClick={onAllow}>Permitir notificações</button>
       )}
-    </div>
+    </output>
   )
 }
 
@@ -133,6 +133,69 @@ function SessionFooter({ today, streak }) {
       )}
     </footer>
   )
+}
+
+/** Botões da sessão: Pausar ou Continuar e Encerrar; no fim, Parar alarme e Voltar para hoje. */
+function SessionButtons({ phase, ringing, busy, error, act }) {
+  if (phase === 'finished') {
+    return (
+      <>
+        {ringing && (
+          <button type="button" className="btn btn-primary session-btn" onClick={act.silence}><BellOffIcon size={16} />Parar alarme</button>
+        )}
+        <button type="button" className={`btn ${ringing ? 'btn-outline' : 'btn-primary'} session-btn`} onClick={act.close} disabled={busy || !!error}>
+          Voltar para hoje
+        </button>
+      </>
+    )
+  }
+  return (
+    <>
+      {phase === 'paused' ? (
+        <button type="button" className="btn btn-primary session-btn" onClick={act.resume} disabled={busy}>
+          <PlayIcon />Continuar
+        </button>
+      ) : (
+        <button type="button" className="btn btn-primary session-btn" onClick={act.pause} disabled={busy}>
+          <PauseIcon />Pausar
+        </button>
+      )}
+      <button type="button" className="btn btn-outline session-btn" onClick={act.end} disabled={busy}>
+        Encerrar sessão
+      </button>
+    </>
+  )
+}
+
+/** Linha abaixo dos botões: aviso do alarme, tempo pausado, minutos salvos ou erro ao salvar. */
+function SessionHint({ timer, now, busy, error, ringing, notifyState, onAllowNotify, act }) {
+  const finished = timer.phase === 'finished'
+  if (finished && busy) return <p className="session-hint">Salvando a sessão…</p>
+  if (error) {
+    return (
+      <div className="session-notice error" role="alert">
+        <div className="session-notice-text">
+          <strong>Não deu para salvar a sessão</strong>
+          <span>{error}</span>
+        </div>
+        <button type="button" className="btn-text session-notice-link" onClick={act.retry}>Tentar de novo</button>
+        <button type="button" className="btn-text session-notice-link" onClick={act.close}>Descartar sessão</button>
+      </div>
+    )
+  }
+  if (finished) {
+    const saved = `${timer.savedMinutes} min salvos`
+    return <output className="session-hint"><BellIcon />{ringing ? `Alarme tocando · ${saved}` : saved}</output>
+  }
+  if (timer.phase === 'paused') {
+    return (
+      <p className="session-hint">
+        <PausedIcon />
+        Pausada há {clock(pausedFor(timer, now))}. O tempo pausado não conta. Encerrar agora soma {wholeMinutes(timer, now)} min.
+      </p>
+    )
+  }
+  return <AlarmNotice state={notifyState} onAllow={onAllowNotify} />
 }
 
 export default function SessionTimer({ timer, onChange, onClose, onSaved, today, streak, notifyState, onAllowNotify }) {
@@ -225,7 +288,6 @@ export default function SessionTimer({ timer, onChange, onClose, onSaved, today,
 
   useEffect(() => () => stopAlarm.current?.(), [])
 
-  const finished = timer.phase === 'finished'
   const paused = timer.phase === 'paused'
   const done = elapsed(timer, now)
   const pct = timer.durationMs ? done / timer.durationMs : 0
@@ -237,62 +299,13 @@ export default function SessionTimer({ timer, onChange, onClose, onSaved, today,
     onClose()
   }
 
-  let hint
-  if (finished && busy) hint = <p className="session-hint">Salvando a sessão…</p>
-  else if (error) {
-    hint = (
-      <div className="session-notice error" role="alert">
-        <div className="session-notice-text">
-          <strong>Não deu para salvar a sessão</strong>
-          <span>{error}</span>
-        </div>
-        <button type="button" className="btn-text session-notice-link" onClick={() => complete()}>Tentar de novo</button>
-        <button type="button" className="btn-text session-notice-link" onClick={close}>Descartar sessão</button>
-      </div>
-    )
-  } else if (finished) {
-    const saved = `${timer.savedMinutes} min salvos`
-    hint = <p className="session-hint" role="status"><BellIcon />{ringing ? `Alarme tocando · ${saved}` : saved}</p>
-  } else if (paused) {
-    hint = (
-      <p className="session-hint">
-        <PausedIcon />
-        Pausada há {clock(pausedFor(timer, now))}. O tempo pausado não conta. Encerrar agora soma {wholeMinutes(timer, now)} min.
-      </p>
-    )
-  } else {
-    hint = <AlarmNotice state={notifyState} onAllow={onAllowNotify} />
-  }
-
-  let buttons
-  if (finished) {
-    buttons = (
-      <>
-        {ringing && (
-          <button type="button" className="btn btn-primary session-btn" onClick={silence}><BellOffIcon size={16} />Parar alarme</button>
-        )}
-        <button type="button" className={`btn ${ringing ? 'btn-outline' : 'btn-primary'} session-btn`} onClick={close} disabled={busy || !!error}>
-          Voltar para hoje
-        </button>
-      </>
-    )
-  } else {
-    buttons = (
-      <>
-        {paused ? (
-          <button type="button" className="btn btn-primary session-btn" onClick={() => onChange(resume(timer, Date.now()))} disabled={busy}>
-            <PlayIcon />Continuar
-          </button>
-        ) : (
-          <button type="button" className="btn btn-primary session-btn" onClick={() => onChange(pause(timer, Date.now()))} disabled={busy}>
-            <PauseIcon />Pausar
-          </button>
-        )}
-        <button type="button" className="btn btn-outline session-btn" onClick={() => complete({ early: true })} disabled={busy}>
-          Encerrar sessão
-        </button>
-      </>
-    )
+  const act = {
+    pause: () => onChange(pause(timer, Date.now())),
+    resume: () => onChange(resume(timer, Date.now())),
+    end: () => complete({ early: true }),
+    retry: () => complete(),
+    silence,
+    close,
   }
 
   return (
@@ -305,18 +318,18 @@ export default function SessionTimer({ timer, onChange, onClose, onSaved, today,
         </div>
         <div className="session-timer">
           <p className="session-clock" aria-live="off">{clock(remaining(timer, now), true)}</p>
-          <div className="session-bar" role="progressbar" aria-label="Tempo da sessão"
-            aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(pct * 100)}>
-            <span style={{ width: `${pct * 100}%` }} />
-          </div>
+          <progress className="session-bar" aria-label="Tempo da sessão" value={pct} max={1} />
           <div className="session-caption">
             <span>{clock(done)} feitos</span>
             <span className="muted">de {clock(timer.durationMs)} desta sessão</span>
           </div>
         </div>
         <div className="session-actions">
-          <div className="session-buttons">{buttons}</div>
-          {hint}
+          <div className="session-buttons">
+            <SessionButtons phase={timer.phase} ringing={ringing} busy={busy} error={error} act={act} />
+          </div>
+          <SessionHint timer={timer} now={now} busy={busy} error={error} ringing={ringing}
+            notifyState={notifyState} onAllowNotify={onAllowNotify} act={act} />
         </div>
       </section>
       <SessionFooter today={today} streak={streak} />

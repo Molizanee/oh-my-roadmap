@@ -139,6 +139,16 @@ test('timer salvo sobrevive à recarga, dado inválido é ignorado', () => {
   delete noItem.itemId
   assert.equal(bad(JSON.stringify(noItem)), null)
 
+  assert.equal(bad(JSON.stringify({ ...t, itemId: '<img src=x>' })), null)
+  assert.equal(bad(JSON.stringify({ ...t, phase: 'running', runningSince: null })), null)
+  assert.equal(bad(JSON.stringify({ ...t, phase: '__proto__' })), null)
+  const extra = loadTimer(memoryStorage({ [STORAGE_KEY]: JSON.stringify({ ...t, extra: 'x', saved: 'sim', position: { index: 9, total: 3 } }) }))
+  assert.equal('extra' in extra, false)
+  assert.equal(extra.saved, false)
+  assert.equal(extra.position, null)
+  saveTimer(storage, { ...t, itemId: 42 }) // inválido não é gravado
+  assert.equal(loadTimer(storage), null)
+
   const broken = { getItem: () => { throw new Error('bloqueado') }, setItem: () => { throw new Error('cheio') }, removeItem: () => null }
   assert.equal(loadTimer(broken), null)
   assert.doesNotThrow(() => saveTimer(broken, t))

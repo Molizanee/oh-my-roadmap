@@ -104,25 +104,59 @@ export function leftAfterText(t) {
 
 // ------------------------------------------------------------------ persistência
 
-const KEYS = ['itemId', 'title', 'day', 'startedAt', 'durationMs', 'elapsedMs', 'phase']
+// O timer salvo passa sempre por cleanTimer, na leitura e na escrita: só campos conhecidos, com tipo e formato
+// conferidos. Dado de outra versão, editado à mão ou de outra aba com formato errado vira null.
+const PHASES = { running: 'running', paused: 'paused', finished: 'finished' }
+const ID_RE = /^[\w.:-]{1,200}$/
+const DAY_RE = /^(\d{4})-(\d{2})-(\d{2})$/
+
+const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null)
+const id = (v) => (typeof v === 'string' && ID_RE.test(v) ? v : null)
+const text = (v) => (typeof v === 'string' ? v.slice(0, 300) : '')
+
+function cleanDay(v) {
+  const m = typeof v === 'string' ? DAY_RE.exec(v) : null
+  return m ? `${m[1]}-${m[2]}-${m[3]}` : null
+}
+
+function cleanPosition(p) {
+  const index = num(p?.index)
+  const total = num(p?.total)
+  return index !== null && total !== null && index >= 1 && index <= total
+    ? { index: Math.floor(index), total: Math.floor(total) }
+    : null
+}
+
+/** Timer só com campos válidos, ou null. */
+export function cleanTimer(t) {
+  if (!t || typeof t !== 'object') return null
+  const out = {
+    itemId: id(t.itemId),
+    nodeId: id(t.nodeId),
+    title: text(t.title),
+    section: text(t.section),
+    position: cleanPosition(t.position),
+    day: cleanDay(t.day),
+    startedAt: num(t.startedAt),
+    durationMs: num(t.durationMs),
+    leftBeforeMin: num(t.leftBeforeMin),
+    elapsedMs: num(t.elapsedMs),
+    runningSince: num(t.runningSince),
+    pausedAt: num(t.pausedAt),
+    phase: Object.hasOwn(PHASES, t.phase) ? PHASES[t.phase] : null,
+    savedMinutes: num(t.savedMinutes),
+    saved: t.saved === true,
+  }
+  const ok = out.itemId && out.day && out.phase && out.startedAt !== null && out.elapsedMs !== null
+    && out.durationMs > 0 && (out.phase !== 'running' || out.runningSince !== null)
+  return ok ? out : null
+}
 
 /** Lê o timer salvo. Dado inválido ou de outra versão vira null (e não quebra a página). */
 export function loadTimer(storage) {
-  let raw
   try {
-    raw = storage.getItem(STORAGE_KEY)
-  } catch {
-    return null
-  }
-  if (!raw) return null
-  try {
-    const t = JSON.parse(raw)
-    const ok = t && typeof t === 'object' && KEYS.every((k) => k in t)
-      && ['running', 'paused', 'finished'].includes(t.phase)
-      && Number.isFinite(t.durationMs) && t.durationMs > 0 && Number.isFinite(t.elapsedMs)
-      && Number.isFinite(t.startedAt)
-      && /^\d{4}-\d{2}-\d{2}$/.test(t.day)
-    return ok ? t : null
+    const raw = storage.getItem(STORAGE_KEY)
+    return raw ? cleanTimer(JSON.parse(raw)) : null
   } catch {
     return null
   }
@@ -130,7 +164,8 @@ export function loadTimer(storage) {
 
 export function saveTimer(storage, t) {
   try {
-    if (t) storage.setItem(STORAGE_KEY, JSON.stringify(t))
+    const clean = t ? cleanTimer(t) : null
+    if (clean) storage.setItem(STORAGE_KEY, JSON.stringify(clean))
     else storage.removeItem(STORAGE_KEY)
   } catch {
     // Sem localStorage (modo privado cheio, bloqueio): o timer segue só na memória.

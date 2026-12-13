@@ -311,11 +311,16 @@ p.caption { margin: 8px 0 0; }
   font-size: clamp(96px, 18vw, 200px); line-height: 1; letter-spacing: -0.03em; color: var(--color-ink);
   font-variant-numeric: tabular-nums;
 }
-.session-bar { height: 6px; border-radius: var(--radius-pill); background: var(--color-hairline); overflow: hidden; }
-.session-bar span { display: block; height: 100%; border-radius: inherit; background: var(--color-ink); }
+.session-bar {
+  appearance: none; display: block; width: 100%; height: 6px; border: 0; border-radius: var(--radius-pill);
+  background: var(--color-hairline); color: var(--color-ink); overflow: hidden;
+}
+.session-bar::-webkit-progress-bar { background: var(--color-hairline); border-radius: var(--radius-pill); }
+.session-bar::-webkit-progress-value { background: currentColor; border-radius: var(--radius-pill); }
+.session-bar::-moz-progress-bar { background: currentColor; border-radius: var(--radius-pill); }
 .session-caption { display: flex; justify-content: space-between; gap: var(--spacing-sm); font-size: var(--text-sm); line-height: 20px; color: var(--color-body); }
 .session-screen.paused .session-clock { color: var(--color-muted-soft); }
-.session-screen.paused .session-bar span { background: var(--color-muted-soft); }
+.session-screen.paused .session-bar { color: var(--color-muted-soft); }
 .session-actions { display: flex; flex-direction: column; align-items: center; gap: var(--spacing-base); }
 .session-buttons { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--spacing-sm); }
 .btn.session-btn { height: auto; padding: 12px 24px; gap: var(--spacing-xs); line-height: 20px; }
