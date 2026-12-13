@@ -45,6 +45,63 @@ These are planned and not built yet:
 - Backend: FastAPI and Postgres (psycopg 3).
 - One Docker image: FastAPI serves the API under `/api` and the React build under `/`.
 
+## How this project was built
+
+This app was built by a team of AI agents running on OpenBot, orchestrated by me. I acted as the product owner and the only person who approves what reaches `main`. The agents planned, designed, coded, reviewed and tested; I set the direction, made the product decisions and validated every merge.
+
+### The team
+
+Each agent has one job, its own instructions and only the tools that job needs. They talk in a shared project channel and hand work to each other, like a small company.
+
+| Agent | Responsibility | Main tools |
+|---|---|---|
+| CEO | Single point of contact with me. Routes requests to the right lead and returns one consolidated answer. | Team channel |
+| CPO | Owns the product: what gets built and in which order. | Team channel, GitHub Issues |
+| CTO | Owns engineering: breaks epics into pull requests, assigns work, checks results. | GitHub, CI results |
+| Product Manager | Turns a request into an issue with scope, out of scope and acceptance criteria. | GitHub Issues and Projects |
+| Scope Writer | Writes dated scope documents that wait for my approval. | GitHub Issues |
+| UX & UI Designer | Designs every screen and state before code starts. | Paper (design tool, via MCP) |
+| Software Engineer | Plans and implements features in small pull requests, with tests. | Git, Docker, GitHub, test runners |
+| Research Engineer | Checks official docs, versions and trade-offs before a technical decision. | Web search |
+| Bug Fixer | Finds the cause of a reported failure and proves the fix on it. | Git, test runners |
+| DevOps Engineer | Keeps the dev and test environments in Docker, inside a fixed CPU and memory budget. | Docker |
+| Change Reviewer | Reviews each diff for bugs, with the trigger and the smallest fix. | `gh pr diff` |
+| Security Reviewer | Reviews each diff for security risks, with code evidence and a fix. | `gh pr diff`, code scanning |
+| QA Tester | Tests the running app against the acceptance criteria and gives pass or fail with screenshots. | Headless browser |
+| PR Shepherd | Keeps open pull requests moving to green. | GitHub |
+
+### From a request to `main`
+
+```mermaid
+flowchart LR
+    A[My request] --> B[CEO]
+    B --> C[CPO and Product Manager:<br/>issue with acceptance criteria]
+    C --> D[UX & UI Designer:<br/>screens in Paper]
+    D --> E[CTO: split into PRs]
+    E --> F[Software Engineer:<br/>branch, code, tests]
+    F --> G[CI: tests, build,<br/>CodeQL, SonarCloud]
+    G --> H[Change Reviewer and<br/>Security Reviewer]
+    H --> I[QA Tester on a<br/>test environment]
+    I --> J{My approval}
+    J -->|approved| K[Merge to main]
+    J -->|changes| F
+```
+
+1. **Scope first.** Every feature starts as a GitHub issue with what is in, what is out and how "done" is checked. Large epics are split into slices, and each slice becomes one or more small pull requests.
+2. **Design before code.** The designer delivers every screen and state (empty, error, loading, limits) before implementation. Open questions come back to me as numbered decisions, not guesses.
+3. **Small, verified changes.** The engineer works on its own branch and worktree, writes tests with each change and runs the full backend and frontend suites before opening the pull request. The pull request says what changed, what ran, and what was not verified.
+4. **Independent review.** The code is reviewed by agents that did not write it: one for bugs, one for security. Findings are fixed in the code or recorded as follow-up issues.
+5. **QA on a running app.** The QA agent tests the build on a separate test environment with sample data, never on the real one.
+6. **I merge.** No agent merges on its own. A pull request reaches `main` only after I review and approve it.
+
+### Guardrails
+
+- **Protected `main`.** A repository ruleset requires a pull request for every change, blocks force pushes and branch deletion, requires the branch to be up to date with `main`, and blocks the merge on high-severity CodeQL alerts.
+- **Automated checks on every pull request.** Backend tests against a disposable Postgres, frontend build and tests, CodeQL and SonarCloud. Issues are fixed in the code; nothing is marked as a false positive to make a check pass.
+- **Separated permissions.** Review and QA agents report findings; the fixes go back to the engineers, who write code only on their own branches. Production changes need my explicit OK and a backup first.
+- **Public by default, safe by default.** No secrets, personal data or real dates in the repository. Test data is fictional, and test databases are created per run and removed afterwards.
+- **Shared memory and decisions.** Product decisions are written down once in the team channel and reused by every agent, so the same question is not asked twice.
+
 Setup and development docs below are in Brazilian Portuguese.
 
 ## Rodar
