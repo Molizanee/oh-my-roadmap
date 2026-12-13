@@ -1,0 +1,96 @@
+/* Tela "Editar roadmap" (MOL-91). Layout do artboard "Novo roadmap" do Paper. */
+/* Abre por cima da tela principal, abaixo da barra do topo (64px), com rolagem própria. */
+.rf { position: fixed; top: 64px; right: 0; bottom: 0; left: 0; z-index: 9; overflow-y: auto; background: var(--color-canvas); padding: 32px 0 96px; }
+.rf-back { font-size: 14px; color: var(--color-muted); margin-bottom: 24px; }
+.rf-back:hover { color: var(--color-ink); }
+.rf-title { margin-top: 0; }
+.rf-grid {
+  display: grid; grid-template-columns: minmax(0, 712px) minmax(0, 520px);
+  justify-content: space-between; gap: 64px; margin-top: 48px; align-items: start;
+}
+.rf-main { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+
+.rf-field { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.rf-label { font-size: 14px; font-weight: 500; color: var(--color-ink); }
+.rf-field .input { width: 100%; }
+.rf-field p.caption { margin: 0; }
+.input.rf-name { height: 52px; font-family: var(--font-display); font-size: 22px; }
+.rf-row { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+.rf-error { margin: 4px 0 0; color: var(--color-error); font-size: 13px; line-height: 18px; }
+.input[aria-invalid="true"] { border-color: var(--color-error); }
+
+.rf-section { border-top: 1px solid var(--color-hairline); padding-top: 32px; margin-top: 12px; }
+.rf-section > p.caption { margin: 12px 0 0; }
+.rf-section-head { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; margin-bottom: 16px; }
+.rf-section-head h2 { margin: 0; }
+.rf-card { background: var(--color-surface); border: 1px solid var(--color-hairline); border-radius: var(--radius-lg); }
+
+.rf-goals th, .rf-goals td { padding: 14px 8px; border-top: 1px solid var(--color-hairline); }
+.rf-goals thead th { border-top: 0; padding-top: 12px; padding-bottom: 12px; font-weight: 400; }
+.rf-goals th:first-child, .rf-goals td:first-child { padding-left: 20px; }
+.rf-goals th:last-child, .rf-goals td:last-child { padding-right: 20px; }
+.rf-goals select { height: 36px; padding: 6px 10px; }
+.rf-goals select:focus { padding: 5px 9px; }
+.rf-type { display: flex; gap: 12px; align-items: flex-start; }
+.rf-type > div { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.rf-type .rf-swatch { margin-top: 5px; }
+.input.rf-schedule { height: 32px; padding: 4px 10px; font-size: 13px; font-weight: 400; width: 100%; max-width: 220px; }
+.input.rf-schedule:focus { padding: 3px 9px; }
+
+.rf-periods { list-style: none; margin: 0; padding: 0; }
+.rf-period { padding: 12px 20px; border-top: 1px solid var(--color-hairline); }
+.rf-period:first-child { border-top: 0; }
+.rf-period-fields {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.2fr) 32px; gap: 8px; align-items: center;
+  grid-template-areas: "label label label remove" "start end type .";
+}
+.rf-p-label { grid-area: label; }
+.rf-p-start { grid-area: start; }
+.rf-p-end { grid-area: end; }
+.rf-p-type { grid-area: type; }
+.rf-period-fields .rf-remove { grid-area: remove; }
+.rf-period-fields .input { height: 36px; padding: 6px 10px; font-size: 14px; min-width: 0; }
+.rf-period-fields .input:focus { padding: 5px 9px; }
+.btn-icon.rf-remove { width: 32px; height: 32px; font-size: 18px; line-height: 1; }
+
+.rf-actions { display: flex; justify-content: flex-end; align-items: center; gap: 12px; flex-wrap: wrap;
+  border-top: 1px solid var(--color-hairline); padding-top: 24px; margin-top: 12px; }
+.rf-actions .rf-error { margin: 0 auto 0 0; }
+
+.rf-preview { padding: 32px; position: sticky; top: 24px; }
+.rf-preview:hover { box-shadow: none; }
+.rf-preview p { margin: 0; }
+.rf-preview .rf-total { font-family: var(--font-display); font-size: 48px; line-height: 1.1; letter-spacing: -0.96px; color: var(--color-ink); margin-top: 16px; }
+.rf-preview .rf-sub { margin: 8px 0 24px; }
+.rf-strip { display: flex; gap: 2px; height: 28px; }
+.rf-seg { min-width: 2px; border-radius: 2px; }
+.rf-dist { list-style: none; margin: 24px 0 0; padding: 0; }
+.rf-dist li { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-top: 1px solid var(--color-hairline); font-size: 14px; }
+.rf-dist-name { flex: 1; color: var(--color-ink); }
+.rf-dist strong { width: 64px; text-align: right; color: var(--color-ink); }
+.rf-box { background: var(--color-surface-strong); border-radius: var(--radius-lg); padding: 20px; margin: 16px 0 20px; }
+.rf-hours { list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.rf-hours li { display: flex; gap: 10px; align-items: flex-start; background: var(--color-surface); border-radius: var(--radius-md); padding: 10px 14px; }
+.rf-hours .rf-swatch { margin-top: 4px; }
+.rf-hours-name { font-size: 14px; font-weight: 500; color: var(--color-ink); }
+.rf-hours p.caption { margin: 0; font-size: 12px; }
+.rf-preview .rf-forecast { font-size: 15px; color: var(--color-ink); margin-bottom: 12px; }
+.rf-late { color: var(--color-error); }
+
+.rf-swatch { display: inline-block; width: 12px; height: 12px; border-radius: 3px; flex-shrink: 0; }
+.rf-work_vacation { background: var(--color-primary); }
+.rf-work_only { background: var(--color-muted-soft); }
+.rf-work_college { background: var(--color-hairline-strong); }
+.rf-off { background: var(--color-surface); border: 1px dashed var(--color-muted-soft); }
+
+@media (max-width: 1024px) {
+  .rf-grid { grid-template-columns: 1fr; gap: 32px; }
+  .rf-preview { position: static; }
+}
+@media (max-width: 640px) {
+  .rf-row { grid-template-columns: 1fr; }
+  .rf-period-fields { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 32px;
+    grid-template-areas: "label label remove" "start end ." "type type ."; }
+  .rf-goals { font-size: 13px; }
+}
+.rf-title:focus { outline: none; }

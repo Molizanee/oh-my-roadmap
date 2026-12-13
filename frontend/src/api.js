@@ -30,6 +30,12 @@ export const api = {
   updatePeriod: (id, payload) =>
     request(`/periods/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(payload) }),
   deletePeriod: (id) => request(`/periods/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  // Tela "Editar roadmap" (MOL-91).
+  savePlan: (payload) => request('/plan', { method: 'PUT', body: JSON.stringify(payload) }),
+  saveDayType: (dayTypeId, payload) =>
+    request(`/day-types/${encodeURIComponent(dayTypeId)}`, { method: 'PUT', body: JSON.stringify(payload) }),
+  previewPlan: (payload, signal) =>
+    request('/plan/preview', { method: 'POST', body: JSON.stringify(payload), signal }),
 }
 
 export function fmtMin(min) {

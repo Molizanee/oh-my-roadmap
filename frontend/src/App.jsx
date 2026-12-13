@@ -5,7 +5,7 @@ import Roadmap from './components/Roadmap.jsx'
 import NodeDrawer from './components/NodeDrawer.jsx'
 import SessionModal from './components/SessionModal.jsx'
 import CalendarStrip from './components/CalendarStrip.jsx'
-import Settings from './components/Settings.jsx'
+import RoadmapForm from './components/RoadmapForm.jsx'
 import TodayCard from './components/TodayCard.jsx'
 import { AGENDA_DAYS, addDays, localIso } from './today.js'
 
@@ -81,6 +81,9 @@ export default function App() {
   const startSession = (item, minutes) =>
     setSession({ day: agenda?.today || summary?.today, nodeId: item.node_id, item, minutes })
   const openNode = roadmap?.nodes.find((n) => n.id === openNodeId)
+  // Tela "Editar roadmap" (MOL-91), aberta pela engrenagem.
+  const [editing, setEditing] = useState(false)
+  const closeEditing = useCallback(() => setEditing(false), [])
 
   return (
     <>
@@ -96,20 +99,18 @@ export default function App() {
             <button type="button" aria-disabled="true" title="Em breve">Explorar</button>
           </nav>
           <div className="nav-actions">
-            {/* Importar (MOL-81) e Novo roadmap (MOL-78) ainda não têm fluxo: ficam visíveis, sem ação. */}
+            {/* Importar (MOL-81) ainda não tem fluxo: fica visível, sem ação. "Novo roadmap" volta com o MOL-92. */}
             <button className="btn btn-outline" type="button" aria-disabled="true" title="Em breve">
               Importar do roadmap.sh
             </button>
-            <button className="btn btn-primary" type="button" aria-disabled="true" title="Em breve">
-              Novo roadmap
-            </button>
-            <a className="btn-icon" href="#metas" aria-label="Configurações" title="Configurações">
+            <button className="btn-icon" type="button" aria-label="Editar roadmap" title="Editar roadmap"
+              aria-expanded={editing} onClick={() => setEditing(true)} disabled={!plan}>
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                 strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <circle cx="12" cy="12" r="3" />
                 <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
               </svg>
-            </a>
+            </button>
           </div>
         </div>
       </header>
@@ -133,7 +134,7 @@ export default function App() {
           onToggle={(item) => setStatus(item.id, item.status === 'done' ? 'pending' : 'done')}
         />
         {calendar && <CalendarStrip calendar={calendar} onPickDay={(day) => openSession({ day })} />}
-        {plan && <Settings plan={plan} onSaved={reload} />}
+        {editing && plan && <RoadmapForm plan={plan} onClose={closeEditing} onSaved={reload} />}
         <footer className="footer">
           <div className="container">Objetivo: {summary?.objective}</div>
         </footer>
