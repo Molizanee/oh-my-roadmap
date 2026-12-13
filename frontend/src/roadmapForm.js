@@ -111,10 +111,12 @@ export function periodError(periods, index, dayTypes) {
   return `As datas se cruzam com o período "${name}" (${brDate(hit.start_date)} a ${brDate(hit.end_date)}), do mesmo tipo de dia`
 }
 
-export function validateDraft(draft, dayTypes) {
+// `requireEnd`: na tela "Novo roadmap" o fim é obrigatório (sem itens, não há previsão para virar o fim).
+export function validateDraft(draft, dayTypes, { requireEnd = false } = {}) {
   const errors = {}
   if (!draft.title.trim()) errors.title = 'Dê um nome ao roadmap'
   if (!draft.start_date) errors.start_date = 'Escolha a data de início'
+  if (requireEnd && !draft.end_date) errors.end_required = 'Escolha a data de fim'
   if (draft.start_date && draft.end_date) {
     if (draft.end_date < draft.start_date) errors.end_date = 'O fim do plano não pode ser antes do início'
     else if (daysBetween(draft.start_date, draft.end_date) > MAX_PLAN_DAYS) errors.end_date = 'O plano pode ter no máximo 3 anos'

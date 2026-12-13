@@ -1,0 +1,67 @@
+/* Tela "Seus roadmaps" e diálogo "Tornar ativo" (MOL-92). Medidas dos artboards do Paper. */
+.rl { padding-top: 56px; padding-bottom: 96px; }
+.rl-count { margin: 0; }
+.rl-title {
+  font-family: var(--font-display); font-weight: 400; font-size: 64px; line-height: 1.1;
+  letter-spacing: -0.02em; color: var(--color-ink); margin: 16px 0 16px;
+}
+.rl-lead { font-size: 16px; line-height: 24px; max-width: 520px; color: var(--color-body); }
+.rl-list { list-style: none; margin: 32px 0 0; padding: 0; display: flex; flex-direction: column; gap: 16px; }
+
+.rl-card {
+  display: flex; align-items: center; gap: 48px; padding: 28px 32px;
+  background: var(--color-surface); border: 1px solid var(--color-hairline); border-radius: var(--radius-lg);
+}
+.rl-card.active { border: 1.5px solid var(--color-ink); padding: 34px 32px; }
+.rl-identity { width: 440px; flex-shrink: 0; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.rl-eyebrow { display: flex; align-items: center; gap: 10px; margin: 0; }
+.rl-badge {
+  display: inline-flex; align-items: center; height: 20px; padding: 0 10px; border-radius: var(--radius-pill);
+  background: var(--color-ink); color: #fff; font-size: 11px; font-weight: 600; letter-spacing: 0.88px; text-transform: uppercase;
+}
+.rl-name {
+  font-family: var(--font-display); font-weight: 400; font-size: 36px; line-height: 1.17; letter-spacing: -0.36px;
+  color: var(--color-ink); margin: 0; overflow-wrap: anywhere;
+}
+.rl-name.small { font-size: 28px; line-height: 1.2; letter-spacing: -0.28px; }
+.rl-sub { margin: 0; font-size: 14px; line-height: 20px; color: var(--color-muted); }
+
+.rl-progress { flex: 1 1 0; min-width: 0; max-width: 434px; display: flex; flex-direction: column; gap: 10px; }
+.rl-progress-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.rl-items { font-size: 14px; font-weight: 500; line-height: 20px; color: var(--color-ink); }
+.rl-left { font-size: 12px; line-height: 16px; color: var(--color-muted); white-space: nowrap; }
+.rl-bar { height: 4px; }
+.rl-card:not(.active) .rl-bar > span { background: var(--color-muted-soft); }
+.rl-note { margin: 0; font-size: 13px; line-height: 18px; color: var(--color-muted); }
+.rl-expired { display: flex; align-items: flex-start; gap: 8px; color: var(--color-body); }
+.rl-expired svg { flex-shrink: 0; margin-top: 2px; color: var(--color-ink); }
+.rl-expired strong { color: var(--color-ink); font-weight: 600; }
+
+.rl-actions { margin-left: auto; width: 260px; flex-shrink: 0; display: flex; justify-content: flex-end; align-items: center; gap: 12px; }
+.rl-new { background: transparent; border-style: dashed; border-color: var(--color-hairline-strong); justify-content: space-between; }
+.rl-new-title { margin: 0 0 4px; font-size: 15px; font-weight: 500; color: var(--color-ink); }
+.rl-new .rl-actions { width: auto; gap: 20px; }
+.btn-text.rl-link { text-decoration: underline 1px; font-size: 14px; cursor: default; }
+
+/* Diálogo "Tornar ativo" */
+.ad-overlay { z-index: 30; align-items: center; }
+.ad {
+  position: static; margin: 0; border: 0; color: inherit;
+  width: min(540px, 100%); padding: 36px; background: var(--color-surface); border-radius: 20px;
+  box-shadow: 0 24px 64px rgba(12, 10, 9, 0.18);
+}
+.ad .caption-upper { margin: 0; }
+.ad-title {
+  font-family: var(--font-display); font-weight: 400; font-size: 36px; line-height: 1.17; letter-spacing: -0.36px;
+  color: var(--color-ink); margin: 12px 0 12px;
+}
+.ad-text { margin: 0; font-size: 15px; line-height: 22px; color: var(--color-body); }
+.ad-box { list-style: none; margin: 24px 0 0; padding: 0; border: 1px solid var(--color-hairline); border-radius: var(--radius-lg); }
+.ad-box li { display: flex; gap: 12px; padding: 18px 16px; }
+.ad-box li + li { border-top: 1px solid var(--color-hairline); }
+.ad-box svg { flex-shrink: 0; margin-top: 2px; color: var(--color-body); }
+.ad-row-title { margin: 0 0 4px; font-size: 15px; font-weight: 500; line-height: 22px; color: var(--color-ink); }
+.ad-row-text { margin: 0; font-size: 14px; line-height: 20px; color: var(--color-body); }
+.ad-actions { display: flex; justify-content: flex-end; gap: 12px; margin-top: 24px; }
+.ad-actions .btn { height: 44px; padding: 0 24px; }
+.ad-foot { margin: 20px 0 0; font-size: 13px; line-height: 18px; color: var(--color-muted); text-align: right; }

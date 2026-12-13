@@ -36,6 +36,13 @@ export const api = {
   saveRoadmapEdit: (payload) => request('/plan/edit', { method: 'PUT', body: JSON.stringify(payload) }),
   previewPlan: (payload, signal) =>
     request('/plan/preview', { method: 'POST', body: JSON.stringify(payload), signal }),
+  // Vários roadmaps (MOL-92): lista, criar (nasce pausado) e trocar o ativo.
+  roadmaps: () => request('/roadmaps'),
+  createRoadmap: (payload) => request('/roadmaps', { method: 'POST', body: JSON.stringify(payload) }),
+  previewNewRoadmap: (payload, signal) =>
+    request('/roadmaps/preview', { method: 'POST', body: JSON.stringify(payload), signal }),
+  setActiveRoadmap: (roadmapId) =>
+    request('/roadmaps/active', { method: 'PUT', body: JSON.stringify({ roadmap_id: roadmapId }) }),
 }
 
 export function fmtMin(min) {

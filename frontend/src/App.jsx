@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from './api.js'
 import { toggleStatus } from './status.js'
 import Hero from './components/Hero.jsx'
@@ -6,9 +6,12 @@ import Timeline from './components/Timeline.jsx'
 import NodeDrawer from './components/NodeDrawer.jsx'
 import SessionModal from './components/SessionModal.jsx'
 import RoadmapForm from './components/RoadmapForm.jsx'
-import { openWithFreshPlan } from './roadmapForm.js'
 import TodayCard from './components/TodayCard.jsx'
 import SessionTimer from './components/SessionTimer.jsx'
+import RoadmapList from './components/RoadmapList.jsx'
+import ActivateDialog from './components/ActivateDialog.jsx'
+import { newRoadmapPlan } from './roadmaps.js'
+import { errorText, openWithFreshPlan } from './roadmapForm.js'
 import { unlockAudio } from './alarm.js'
 import { AGENDA_DAYS, addDays, localIso } from './today.js'
 import {
@@ -16,6 +19,16 @@ import {
 } from './timer.js'
 
 const NOTIFY_ASKED_KEY = 'omr.notify-asked'
+const LIST_HASH = '#roadmaps'
+
+// Tela pelo endereço (MOL-92): "#roadmaps" é a lista; o resto é a tela principal e suas âncoras.
+function viewFromHash() {
+  return window.location.hash === LIST_HASH ? 'list' : 'main'
+}
+
+function go(hash) {
+  window.location.hash = hash
+}
 
 // O pedido de permissão de notificação sai uma vez só, no primeiro "Começar sessão" (MOL-87).
 function askedBefore() {
@@ -174,12 +187,94 @@ export default function App() {
   }
   const todayDay = agenda?.days.find((d) => d.date === agenda.today) || null
   const openNode = roadmap?.nodes.find((n) => n.id === openNodeId)
-  // Tela "Editar roadmap" (MOL-91), aberta pela engrenagem.
+  // Tela "Editar roadmap" (MOL-91), aberta pela engrenagem ou pelo "Editar" da lista.
   const [editing, setEditing] = useState(false)
   const closeEditing = useCallback(() => setEditing(false), [])
-  // Com o timer aberto (nesta aba ou em outra), a edição fecha e a engrenagem fica desativada:
-  // o formulário não reabre sozinho quando a sessão acaba.
-  if (timer && editing) setEditing(false)
+  // Lista de roadmaps, "Novo roadmap" e o diálogo "Tornar ativo" (MOL-92).
+  const [view, setView] = useState(viewFromHash)
+  const [roadmaps, setRoadmaps] = useState(null)
+  const [listError, setListError] = useState('')
+  const [creating, setCreating] = useState(false)
+  const [activating, setActivating] = useState(null) // { target, source: 'list' | 'created' }
+  const [switching, setSwitching] = useState(false)
+  const [switchError, setSwitchError] = useState('')
+  // Com o timer aberto (nesta aba ou em outra), as telas por cima fecham e os botões ficam
+  // desativados: nada reabre sozinho quando a sessão acaba.
+  if (timer && (editing || creating || activating)) {
+    setEditing(false)
+    setCreating(false)
+    setActivating(null)
+  }
+
+  const loadRoadmaps = useCallback(async () => {
+    try {
+      setRoadmaps(await api.roadmaps())
+      setListError('')
+    } catch (e) {
+      setListError(errorText(e))
+    }
+  }, [])
+
+  useEffect(() => {
+    // Um link do topo fecha as telas por cima ("Editar" e "Novo roadmap").
+    const onHash = () => {
+      setView(viewFromHash())
+      setEditing(false)
+      setCreating(false)
+    }
+    window.addEventListener('hashchange', onHash)
+    return () => window.removeEventListener('hashchange', onHash)
+  }, [])
+
+  useEffect(() => {
+    if (view === 'list') {
+      loadRoadmaps()
+      window.scrollTo(0, 0)
+      return
+    }
+    // Voltando da lista por "Hoje" ou "Progresso": a âncora só existe depois que a tela principal volta.
+    const id = window.location.hash.slice(1)
+    if (id) document.getElementById(id)?.scrollIntoView()
+  }, [view, loadRoadmaps])
+
+  const openCreate = () => setCreating(true)
+  const closeCreate = useCallback(() => {
+    setCreating(false)
+    go(LIST_HASH)
+  }, [])
+  const created = async (roadmap) => {
+    await loadRoadmaps()
+    setSwitchError('')
+    setActivating({ target: roadmap, source: 'created' })
+  }
+  const askActivate = (roadmap) => {
+    setSwitchError('')
+    setActivating({ target: roadmap, source: 'list' })
+  }
+  // "Cancelar" e "Agora não": nada muda. Depois de "Gerar timeline", as duas saídas vão para a lista.
+  const closeDialog = useCallback(() => {
+    setActivating(null)
+    setCreating(false)
+    go(LIST_HASH)
+  }, [])
+  const confirmActivate = async () => {
+    setSwitching(true)
+    try {
+      setRoadmaps(await api.setActiveRoadmap(activating.target.id))
+    } catch (e) {
+      setSwitching(false)
+      setSwitchError(errorText(e))
+      return
+    }
+    setSwitching(false)
+    closeDialog()
+    reload()
+  }
+  const saved = useCallback(() => Promise.all([reload(), loadRoadmaps()]), [reload, loadRoadmaps])
+  const newPlan = useMemo(() => (creating && plan ? newRoadmapPlan(plan) : null), [creating, plan])
+  const activeRoadmap = roadmaps?.find((r) => r.status === 'active') || null
+  const onList = view === 'list' && !timer
+  const listToday = plan?.today || localIso()
 
   return (
     <>
@@ -189,15 +284,18 @@ export default function App() {
             Oh My <em>Roadmap</em>
           </a>
           <nav className="nav-links" aria-label="Principal">
-            {/* Atalhos da tela principal (MOL-90): a timeline, o card "Estudo de hoje" e o progresso do topo. */}
-            <a href="#roadmap" aria-current="page">Roadmaps</a>
+            {/* "Roadmaps" abre a lista e fica marcado só nela; "Hoje" e "Progresso" são atalhos da tela principal. */}
+            <a href="#roadmaps" aria-current={onList && !editing && !creating ? 'page' : undefined}>Roadmaps</a>
             <a href="#hoje">Hoje</a>
             <a href="#top">Progresso</a>
           </nav>
           <div className="nav-actions">
-            {/* Importar (MOL-81) ainda não tem fluxo: fica visível, sem ação. "Novo roadmap" volta com o MOL-92. */}
+            {/* Importar (MOL-93) ainda não tem fluxo: fica visível, sem ação. */}
             <button className="btn btn-outline" type="button" aria-disabled="true" title="Em breve">
-              Importar do roadmap.sh
+              Importar roadmap
+            </button>
+            <button className="btn btn-primary" type="button" onClick={openCreate} disabled={!plan || Boolean(timer)}>
+              Novo roadmap
             </button>
             <button className="btn-icon" type="button" aria-label="Editar roadmap" title="Editar roadmap"
               aria-expanded={editing} onClick={() => openWithFreshPlan(loadMain, () => setEditing(true))} disabled={!plan || Boolean(timer)}>
@@ -211,7 +309,7 @@ export default function App() {
         </div>
       </header>
 
-      {timer ? (
+      {timer && (
         <main id="top" className="session-main">
           <SessionTimer
             key={timer.startedAt}
@@ -226,7 +324,21 @@ export default function App() {
             onAllowNotify={allowNotify}
           />
         </main>
-      ) : (
+      )}
+      {onList && (
+        <main id="top">
+          <RoadmapList
+            roadmaps={roadmaps}
+            today={listToday}
+            error={listError}
+            onEdit={() => openWithFreshPlan(loadMain, () => setEditing(true))}
+            onOpen={() => go('#top')}
+            onActivate={askActivate}
+            onNew={openCreate}
+          />
+        </main>
+      )}
+      {!timer && !onList && (
       <main id="top">
         {error && (
           <div className="container">
@@ -243,13 +355,27 @@ export default function App() {
           onMarkDone={(item) => setStatus(item.id, toggleStatus(item))}
           onToggle={(item) => setStatus(item.id, toggleStatus(item))}
         />
-        {editing && plan && <RoadmapForm plan={plan} onClose={closeEditing} onSaved={reload} />}
         <footer className="footer">
           <div className="container">Objetivo: {summary?.objective}</div>
         </footer>
       </main>
       )}
 
+      {editing && plan && !timer && <RoadmapForm plan={plan} onClose={closeEditing} onSaved={saved} />}
+      {newPlan && !timer && (
+        <RoadmapForm key="novo" mode="create" plan={newPlan} onClose={closeCreate} onCreated={created} />
+      )}
+      {activating && !timer && (
+        <ActivateDialog
+          target={activating.target}
+          current={activeRoadmap?.id === activating.target.id ? null : activeRoadmap}
+          source={activating.source}
+          busy={switching}
+          error={switchError}
+          onConfirm={confirmActivate}
+          onCancel={closeDialog}
+        />
+      )}
       {openNode && !timer && (
         <NodeDrawer
           node={openNode}
