@@ -210,13 +210,11 @@ export default function RoadmapForm({ plan, mode = 'edit', onClose, onSaved, onC
   }
 
   const sectionOf = (nodeId) => content.sections.find((x) => x.nodes.some((n) => n.id === nodeId))?.id
-  const putMaterials = async (changes, first) => {
-    // A trilha que recebe o material grava primeiro: se a segunda chamada falhar, o material fica
-    // duplicado, mas não se perde.
+  const putMaterials = (changes, first) => {
+    // A trilha que recebe o material grava primeiro, uma chamada depois da outra: se a segunda
+    // falhar, o material fica duplicado, mas não se perde.
     const ids = [first, ...Object.keys(changes).filter((id) => id !== first)]
-    let out = null
-    for (const id of ids) out = await api.saveMaterials(id, changes[id])
-    return out
+    return ids.reduce((prev, id) => prev.then(() => api.saveMaterials(id, changes[id])), Promise.resolve(null))
   }
   const actions = {
     addSection: (title) => change((c) => ops.addSection(c, title), () => api.addSection(title)),
