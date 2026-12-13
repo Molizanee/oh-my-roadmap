@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { api } from './api.js'
+import { toggleStatus } from './status.js'
 import Hero from './components/Hero.jsx'
 import Roadmap from './components/Roadmap.jsx'
 import NodeDrawer from './components/NodeDrawer.jsx'
@@ -129,8 +130,8 @@ export default function App() {
           error={agendaError}
           onRetry={retryAgenda}
           onStart={startSession}
-          onMarkDone={(item) => setStatus(item.id, 'done')}
-          onToggle={(item) => setStatus(item.id, item.status === 'done' ? 'pending' : 'done')}
+          onMarkDone={(item) => setStatus(item.id, toggleStatus(item))}
+          onToggle={(item) => setStatus(item.id, toggleStatus(item))}
         />
         {calendar && <CalendarStrip calendar={calendar} onPickDay={(day) => openSession({ day })} />}
         {plan && <Settings plan={plan} onSaved={reload} />}
