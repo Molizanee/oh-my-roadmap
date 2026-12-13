@@ -108,24 +108,34 @@ export function trackPills(agendaDays, dates, sectionId, today) {
   for (const d of agendaDays || []) {
     const i = col.get(d.date)
     if (i === undefined) continue
-    for (const t of d.topics || []) {
-      if (t.section_id !== sectionId) continue
-      const prev = open.get(t.node_id)
-      if (prev && prev.start + prev.span === i) {
-        prev.span += 1
-        prev.items += t.items
-        if (d.date === today) prev.day = { index: t.day_index, count: t.day_count }
-        continue
-      }
-      const pill = {
-        key: `${t.node_id}:${d.date}`, nodeId: t.node_id, title: t.title, status: t.status, start: i, span: 1,
-        items: t.items, day: { index: t.day_index, count: t.day_count },
-      }
-      open.set(t.node_id, pill)
-      pills.push(pill)
-    }
+    const topics = (d.topics || []).filter((t) => t.section_id === sectionId)
+    for (const t of topics) addTopicDay(pills, open, t, d.date, i, today)
   }
   pills.sort((a, b) => a.start - b.start)
+  assignLanes(pills)
+  return pills
+}
+
+/** Estende a pílula do tópico que terminou no dia anterior, ou abre uma nova na coluna `i`. */
+function addTopicDay(pills, open, t, date, i, today) {
+  const day = { index: t.day_index, count: t.day_count }
+  const prev = open.get(t.node_id)
+  if (prev && prev.start + prev.span === i) {
+    prev.span += 1
+    prev.items += t.items
+    if (date === today) prev.day = day
+    return
+  }
+  const pill = {
+    key: `${t.node_id}:${date}`, nodeId: t.node_id, title: t.title, status: t.status, start: i, span: 1,
+    items: t.items, day,
+  }
+  open.set(t.node_id, pill)
+  pills.push(pill)
+}
+
+/** Primeira linha livre da trilha para cada pílula (pílulas já ordenadas pela coluna inicial). */
+function assignLanes(pills) {
   const ends = [] // última coluna ocupada em cada linha
   for (const p of pills) {
     let lane = ends.findIndex((end) => end < p.start)
@@ -133,7 +143,6 @@ export function trackPills(agendaDays, dates, sectionId, today) {
     ends[lane] = p.start + p.span - 1
     p.lane = lane
   }
-  return pills
 }
 
 const CHAR_PX = 7 // largura média de um caractere a 13 px
