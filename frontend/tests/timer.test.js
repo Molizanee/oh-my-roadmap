@@ -160,7 +160,7 @@ test('fim grava a sessão com o item e os minutos inteiros, uma vez só', async 
   saveTimer(storage, t)
   const { calls, post } = recorder()
   const done = await finishAndSave(t, T0 + 12 * MIN + 46 * SEC, { storage, post })
-  assert.deepEqual(calls, [{ day: '2026-12-14', minutes: 12, item_id: 'i1', note: '' }])
+  assert.deepEqual(calls, [{ day: '2026-12-14', minutes: 12, item_id: 'i1', note: '', started_at: '2026-12-14T13:00:00.000Z' }])
   assert.equal(done.saved, true)
   assert.equal(done.savedMinutes, 12)
   assert.deepEqual(loadTimer(storage), done)
@@ -205,7 +205,7 @@ test('POST com erro deixa a sessão encerrada para tentar de novo com os mesmos 
 
   const { calls, post } = recorder()
   const done = await finishAndSave(stored, T0 + 40 * MIN, { storage, post })
-  assert.deepEqual(calls, [{ day: '2026-12-14', minutes: 12, item_id: 'i1', note: '' }])
+  assert.deepEqual(calls, [{ day: '2026-12-14', minutes: 12, item_id: 'i1', note: '', started_at: '2026-12-14T13:00:00.000Z' }])
   assert.equal(done.saved, true)
 })
 
@@ -227,6 +227,32 @@ test('gravação usa o Web Lock quando o navegador tem', async () => {
   await finishAndSave(t, T0 + 50 * MIN, { storage, post, locks })
   assert.deepEqual(names, [LOCK_NAME])
   assert.equal(calls.length, 1)
+})
+
+test('sem Web Lock, duas abas mandam a mesma chave e o servidor grava uma vez', async () => {
+  // http fora do localhost: navigator.locks não existe e as duas abas podem gravar juntas.
+  const storage = memoryStorage()
+  const t = timer()
+  saveTimer(storage, t)
+  const saved = new Map()
+  const calls = []
+  const post = async (payload) => {
+    calls.push(payload)
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    if (!saved.has(payload.started_at)) saved.set(payload.started_at, { id: saved.size + 1, ...payload })
+    return saved.get(payload.started_at)
+  }
+  const tabA = timer()
+  const tabB = loadTimer(storage)
+  const [a, b] = await Promise.all([
+    finishAndSave(tabA, T0 + 30 * MIN, { storage, post }),
+    finishAndSave(tabB, T0 + 30 * MIN + 2 * SEC, { storage, post }),
+  ])
+  assert.equal(calls.length, 2)
+  assert.equal(calls[0].started_at, '2026-12-14T13:00:00.000Z')
+  assert.equal(calls[1].started_at, calls[0].started_at)
+  assert.equal(saved.size, 1)
+  assert.equal(a.saved && b.saved, true)
 })
 
 test('estado da notificação do navegador', () => {

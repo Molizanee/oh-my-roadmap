@@ -188,6 +188,8 @@ export const LOCK_NAME = 'omr-session-timer'
  * Encerra a sessão e grava os minutos inteiros com o item (POST /api/sessions). Sessão de 0 min não é gravada.
  * Com o app aberto em duas abas, só uma grava: a gravação roda sob um Web Lock (quando o navegador tem) e
  * confere no localStorage se esta sessão ainda é a atual e se outra aba já gravou.
+ * Sem Web Lock (http fora do localhost), duas abas podem mandar o POST juntas: o início da sessão vai como
+ * `started_at`, a chave de idempotência, e o banco grava a sessão uma vez só.
  * Devolve o timer gravado, ou null quando a sessão já foi fechada em outra aba.
  * Se o POST falhar, o timer fica salvo como encerrado e não gravado: tentar de novo grava os mesmos minutos.
  */
@@ -200,7 +202,13 @@ export async function finishAndSave(t, now, { storage, post, locks }) {
     const closed = stored.phase === 'finished' ? stored : finish(stored, now)
     saveTimer(storage, closed)
     if (closed.savedMinutes > 0) {
-      await post({ day: closed.day, minutes: closed.savedMinutes, item_id: closed.itemId, note: '' })
+      await post({
+        day: closed.day,
+        minutes: closed.savedMinutes,
+        item_id: closed.itemId,
+        note: '',
+        started_at: new Date(closed.startedAt).toISOString(),
+      })
     }
     const done = { ...closed, saved: true }
     saveTimer(storage, done)
