@@ -184,7 +184,7 @@ def test_delete_session_of_paused_roadmap_keeps_it(client):
     add_other_roadmap()
     sid = client.post("/api/sessions", json={"minutes": 30}).json()["id"]
     switch(client, "outro")
-    assert client.delete(f"/api/sessions/{sid}").status_code == 204
+    assert client.delete(f"/api/sessions/{sid}").status_code == 404
     assert sid in [s["id"] for s in client.get("/api/sessions", params={"all": 1}).json()]
     switch(client, "ai-engineer")
     assert client.delete(f"/api/sessions/{sid}").status_code == 204

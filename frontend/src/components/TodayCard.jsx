@@ -223,7 +223,7 @@ function TodayContent({ agenda, onStart, onMarkDone, onToggle }) {
         <Shell
           eyebrow={eyebrow}
           title="Fora do plano"
-          text="Hoje está fora das datas do plano. Ajuste as datas em Metas para voltar a ter agenda."
+          text="Hoje está fora das datas do plano. Ajuste as datas em Editar roadmap para voltar a ter agenda."
         />
       )
     case 'goal_met':

@@ -43,6 +43,24 @@ export const api = {
     request('/roadmaps/preview', { method: 'POST', body: JSON.stringify(payload), signal }),
   setActiveRoadmap: (roadmapId) =>
     request('/roadmaps/active', { method: 'PUT', body: JSON.stringify({ roadmap_id: roadmapId }) }),
+  // Trilhas, tópicos e materiais do roadmap ativo (MOL-92 PR C). Cada rota devolve as trilhas como ficaram.
+  sections: () => request('/sections'),
+  addSection: (title) => request('/sections', { method: 'POST', body: JSON.stringify({ title }) }),
+  renameSection: (id, title) => request(`/sections/${enc(id)}`, { method: 'PUT', body: JSON.stringify({ title }) }),
+  deleteSection: (id) => request(`/sections/${enc(id)}`, { method: 'DELETE' }),
+  orderSections: (ids) => request('/sections/order', { method: 'PUT', body: JSON.stringify({ ids }) }),
+  orderNodes: (sectionId, ids) =>
+    request(`/sections/${enc(sectionId)}/nodes/order`, { method: 'PUT', body: JSON.stringify({ ids }) }),
+  saveMaterials: (sectionId, materials) =>
+    request(`/sections/${enc(sectionId)}/materials`, { method: 'PUT', body: JSON.stringify({ materials }) }),
+  addNode: (sectionId, title) =>
+    request('/nodes', { method: 'POST', body: JSON.stringify({ section_id: sectionId, title }) }),
+  editNode: (id, payload) => request(`/nodes/${enc(id)}`, { method: 'PUT', body: JSON.stringify(payload) }),
+  deleteNode: (id) => request(`/nodes/${enc(id)}`, { method: 'DELETE' }),
+}
+
+function enc(id) {
+  return encodeURIComponent(id)
 }
 
 export function fmtMin(min) {

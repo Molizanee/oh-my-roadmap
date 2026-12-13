@@ -8,11 +8,15 @@ from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Annotated, Literal, get_args
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, available_timezones
 
-from fastapi import FastAPI, HTTPException, Query, Response
+import psycopg
+from fastapi import FastAPI, HTTPException, Query, Request, Response
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import AwareDatetime, BaseModel, Field
+from psycopg.types.json import Jsonb
+from pydantic import AfterValidator, AwareDatetime, BaseModel, Field, StringConstraints
 
 from . import agenda, engine, streak
 from .db import EXAMPLE_TZ, close_pool, get_conn, init_db, open_pool
@@ -29,6 +33,7 @@ MAX_PERIODS = 500  # períodos por roadmap: mais que isso deixa o motor lento se
 PlanDate = Annotated[date, Field(ge=date(2000, 1, 1), le=date(2100, 12, 31))]
 NO_DAY_TYPE = "Tipo de dia não existe neste plano"
 NO_PERIOD = "Período não encontrado"
+NO_GOAL_TYPE = "Tipo de dia sem meta ou inexistente"
 _ERRORS = {
     404: "Não encontrado",
     409: "O plano mudou em outra aba desde que a tela abriu",
@@ -53,6 +58,13 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="Oh My Roadmap", lifespan=lifespan)
+
+
+@app.exception_handler(psycopg.DataError)
+async def invalid_data(_request: Request, _exc: psycopg.DataError) -> JSONResponse:
+    """Texto que o Postgres recusa (ex.: o caractere NUL) ou valor fora da faixa da coluna: é dado
+    inválido do pedido, não erro do servidor. Nada é gravado (a transação volta)."""
+    return JSONResponse(status_code=422, content={"detail": "Dado inválido: texto com caractere não permitido"})
 
 
 # ---------------------------------------------------------------- helpers
@@ -261,6 +273,44 @@ def check_day_type(conn, roadmap: dict, day_type_id: str) -> dict:
 
 
 # ---------------------------------------------------------------- schemas
+
+MAX_SECTIONS = 50  # trilhas por roadmap; os limites deixam o motor rápido, mesmo critério do MAX_PERIODS
+MAX_NODES = 300  # tópicos por roadmap
+MAX_ITEMS = 3000  # itens por roadmap
+MAX_MATERIALS = 50  # materiais por trilha
+NEW_TOPIC_HOURS = 1  # tópico criado pela tela: 1 item de 1 h, com o mesmo nome
+NAME_RULE = "Dê um nome de 1 a 120 caracteres."
+LINK_RULE = "Use um link que comece com https://"
+
+
+def _no_nul(value: str) -> str:
+    if "\x00" in value:
+        raise ValueError("Texto com caractere não permitido")
+    return value
+
+
+def _https_link(value: str) -> str:
+    """Link de material: vazio (sem link) ou https com site. Nada de javascript:, data: nem http."""
+    value = value.strip()
+    if not value:
+        return ""
+    parts = urlsplit(value)
+    if (not value.startswith("https://") or not parts.hostname
+            or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in value)):
+        raise ValueError(LINK_RULE)
+    return value
+
+
+# Nome de trilha ou tópico: 1 a 120 caracteres depois de tirar os espaços das pontas.
+Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120), AfterValidator(_no_nul)]
+
+
+class MaterialIn(BaseModel):
+    kind: Literal["course", "book", "other"]
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200),
+                     AfterValidator(_no_nul)]
+    url: Annotated[str, Field(max_length=2000), AfterValidator(_https_link)] = ""
+
 
 class StatusIn(BaseModel):
     status: Status
@@ -698,7 +748,7 @@ def draft_goals(current: engine.Plan, changed: dict, start: date, valid_from: da
     for tid, g in changed.items():
         dt = current.day_types.get(tid)
         if dt is None or dt["kind"] == "off":
-            raise HTTPException(422, "Tipo de dia sem meta ou inexistente")
+            raise HTTPException(422, NO_GOAL_TYPE)
         for cls, minutes in g.model_dump().items():
             goals[(tid, cls)] = engine.apply_goal(goals.get((tid, cls), []), start, valid_from, minutes)
     return goals
@@ -820,7 +870,7 @@ def check_draft_types(current: engine.Plan, body: PlanEditIn) -> None:
     for tid in body.goals:
         dt = current.day_types.get(tid)
         if dt is None or dt["kind"] == "off":
-            raise HTTPException(422, "Tipo de dia sem meta ou inexistente")
+            raise HTTPException(422, NO_GOAL_TYPE)
     if any(tid not in current.day_types for tid in body.schedules):
         raise HTTPException(422, NO_DAY_TYPE)
 
@@ -968,12 +1018,16 @@ def add_session(body: SessionIn, response: Response):
         return row
 
 
-@app.delete("/api/sessions/{session_id}", status_code=204, responses=errors(503))
+@app.delete("/api/sessions/{session_id}", status_code=204, responses=errors(404, 503))
 def delete_session(session_id: int):
-    """Só apaga sessão do roadmap ativo; a de outro roadmap fica (resposta igual, 204)."""
+    """Só apaga sessão do roadmap ativo; a de outro roadmap (ou que não existe) fica e dá 404."""
     with get_conn() as conn:
         rid = load_roadmap(conn)["id"]
-        conn.execute("DELETE FROM sessions WHERE id = %s AND roadmap_id = %s", (session_id, rid))
+        deleted = conn.execute(
+            "DELETE FROM sessions WHERE id = %s AND roadmap_id = %s RETURNING id", (session_id, rid)
+        ).fetchone()
+        if deleted is None:
+            raise HTTPException(404, "Sessão não encontrada")
 
 
 class ActiveIn(BaseModel):
@@ -1077,13 +1131,22 @@ class NewPeriodIn(BaseModel):
     label: str = Field(default="", max_length=200)
 
 
+class NewSectionIn(BaseModel):
+    """Trilha do roadmap novo: cada tópico nasce com 1 item de 1 h, com o mesmo nome."""
+    title: Name
+    topics: list[Name] = Field(default_factory=list, max_length=MAX_NODES)
+    materials: list[MaterialIn] = Field(default_factory=list, max_length=MAX_MATERIALS)
+
+
 class NewDraftIn(BaseModel):
-    """Rascunho da tela "Novo roadmap": as 3 metas de cada tipo e os períodos, por tipo de dia."""
+    """Rascunho da tela "Novo roadmap": as 3 metas de cada tipo, os períodos (por tipo de dia), os
+    tópicos por dia e as trilhas com tópicos e materiais."""
     start_date: PlanDate
-    end_date: PlanDate  # sem itens ainda, não há previsão para calcular o fim
+    end_date: PlanDate
     goals: dict[GoalKind, GoalsIn]
     schedules: dict[Kind, Annotated[str, Field(max_length=60)]] = Field(default_factory=dict)
     periods: list[NewPeriodIn] = Field(default_factory=list, max_length=PREVIEW_MAX_PERIODS)
+    sections: list[NewSectionIn] = Field(default_factory=list, max_length=MAX_SECTIONS)
 
 
 class NewRoadmapIn(NewDraftIn):
@@ -1096,6 +1159,8 @@ def new_plan(rid: str, body: NewDraftIn) -> engine.Plan:
     check_plan_dates(body.start_date, body.end_date)
     if set(body.goals) != set(get_args(GoalKind)):
         raise HTTPException(422, "Informe as metas dos 3 tipos de dia com meta")
+    if sum(len(s.topics) for s in body.sections) > MAX_NODES:
+        raise HTTPException(422, f"Limite de {MAX_NODES} tópicos por roadmap.")
     ids = {k: f"{rid}-{suffix}" for k, (suffix, _) in NEW_DAY_TYPES.items()}
     types = {
         ids[k]: {"id": ids[k], "kind": k, "name": name, "topics_per_day": None,
@@ -1115,10 +1180,14 @@ def new_plan(rid: str, body: NewDraftIn) -> engine.Plan:
 
 @app.post("/api/roadmaps/preview", responses=errors(422, 503))
 def preview_new_roadmap(body: NewDraftIn):
-    """Prévia "Como vai ficar" da tela "Novo roadmap", sem gravar nada. Sem itens, sem previsão."""
+    """Prévia "Como vai ficar" da tela "Novo roadmap", sem gravar nada. Com tópicos, a previsão
+    usa o mesmo cálculo da lista de roadmaps (1 h por tópico); sem tópicos, não há previsão."""
     with get_conn() as conn:
         t = today(load_roadmap(conn)["timezone"])
+        studied = studied_by_day(conn)
     plan = new_plan("novo", body)
+    nodes = new_nodes(body)
+    finish = engine.project(nodes, plan, studied, t)[1] if nodes else None
     return {
         "start_date": plan.start.isoformat(),
         "end_date": plan.end.isoformat(),
@@ -1126,24 +1195,36 @@ def preview_new_roadmap(body: NewDraftIn):
         "today": t.isoformat(),
         "totals": engine.totals(plan),
         "segments": engine.segments(plan),
-        "projected_finish": None,
-        "pace": None,
-        "days_late": None,
+        "topics_total": len(nodes),
+        "hours_total": len(nodes) * NEW_TOPIC_HOURS,
+        "projected_finish": finish,
+        "pace": engine.pace(finish, plan.end) if nodes else None,
+        "days_late": max((date.fromisoformat(finish) - plan.end).days, 0) if finish else None,
     }
+
+
+def new_nodes(body: NewDraftIn) -> list[dict]:
+    """Os tópicos do rascunho no formato do motor, na ordem das trilhas (a ordem de estudo)."""
+    return [
+        {"id": f"n{i}", "items": [{"id": f"i{i}", "hours": NEW_TOPIC_HOURS, "status": "pending"}]}
+        for i, _ in enumerate(t for s in body.sections for t in s.topics)
+    ]
 
 
 @app.post("/api/roadmaps", status_code=201, responses=errors(422))
 def create_roadmap(body: NewRoadmapIn):
-    """Cria um roadmap pausado, sem trilhas nem itens: o ativo não muda ("Tornar ativo" é o PUT
-    /api/roadmaps/active). O fuso vem do roadmap ativo."""
+    """Cria um roadmap pausado, com as trilhas, os tópicos e os materiais do rascunho: o ativo não
+    muda ("Tornar ativo" é o PUT /api/roadmaps/active). O fuso vem do roadmap ativo."""
     title = body.title.strip()
     if not title:
         raise HTTPException(422, TITLE_REQUIRED)
     rid = f"r-{secrets.token_hex(6)}"
     plan = new_plan(rid, body)
     with get_conn() as conn:
-        # Trava os roadmaps, como a troca do ativo: dois "Gerar timeline" juntos não passam do teto.
-        rows = conn.execute("SELECT id, active, timezone FROM roadmaps ORDER BY id FOR UPDATE").fetchall()
+        # Dois "Gerar timeline" juntos não passam do teto: a trava da tabela (e não das linhas) faz o
+        # segundo esperar o primeiro terminar e contar o roadmap que ele criou.
+        conn.execute("LOCK TABLE roadmaps IN SHARE ROW EXCLUSIVE MODE")
+        rows = conn.execute("SELECT id, active, timezone FROM roadmaps ORDER BY id").fetchall()
         if len(rows) >= MAX_ROADMAPS:
             raise HTTPException(422, f"No máximo {MAX_ROADMAPS} roadmaps")
         tz = next((r["timezone"] for r in rows if r["active"]), EXAMPLE_TZ)
@@ -1164,8 +1245,304 @@ def create_roadmap(body: NewRoadmapIn):
                     (tid, cls, valid_from, minutes),
                 )
         write_periods(conn, rid, [], plan.periods)
+        write_new_content(conn, rid, body.sections)
         row = conn.execute(f"SELECT {ROADMAP_COLS} FROM roadmaps WHERE id = %s", (rid,)).fetchone()
         return roadmap_out(conn, row, studied_by_day(conn))
+
+
+# ---------------------------------------------------------------- trilhas, tópicos e materiais (MOL-92 PR C)
+#
+# Operam no roadmap ativo. Cada mudança é salva na hora e devolve as trilhas como ficaram
+# (sections_out). Remover trilha ou tópico apaga os tópicos e os itens; progresso e sessões ficam
+# no banco, então o streak e o total estudado não mudam.
+
+NO_SECTION = "Trilha não encontrada"
+NO_NODE = "Tópico não encontrado"
+CONTENT_CHANGED = 'O roadmap ativo mudou em outra aba. Feche e abra "Editar roadmap" de novo.'
+WRONG_ORDER = "A nova ordem precisa ter cada id da lista uma vez, sem faltar nem sobrar"
+
+
+def new_id(prefix: str) -> str:
+    return f"{prefix}-{secrets.token_hex(6)}"
+
+
+def material_out(m: MaterialIn) -> dict:
+    return {"kind": m.kind, "title": m.title, "url": m.url or None}
+
+
+def write_new_content(conn, rid: str, sections: list[NewSectionIn]) -> None:
+    """Trilhas, tópicos (1 item de 1 h cada) e materiais do roadmap novo. A posição dos tópicos é
+    a ordem de estudo: trilha por trilha, na ordem da tela."""
+    npos = 0
+    for spos, s in enumerate(sections):
+        sid = new_id("s")
+        conn.execute(
+            """INSERT INTO sections (id, title, subtitle, position, materials, roadmap_id)
+               VALUES (%s, %s, '', %s, %s, %s)""",
+            (sid, s.title, spos, Jsonb([material_out(m) for m in s.materials]), rid),
+        )
+        for title in s.topics:
+            insert_node(conn, rid, sid, title, npos)
+            npos += 1
+
+
+def insert_node(conn, rid: str, section_id: str, title: str, position: int) -> None:
+    nid = new_id("n")
+    conn.execute(
+        """INSERT INTO nodes (id, section_id, title, description, materials, position, roadmap_id)
+           VALUES (%s, %s, %s, '', '[]'::jsonb, %s, %s)""",
+        (nid, section_id, title, position, rid),
+    )
+    conn.execute(
+        "INSERT INTO items (id, node_id, title, hours, position, roadmap_id) VALUES (%s, %s, %s, %s, 0, %s)",
+        (new_id("i"), nid, title, NEW_TOPIC_HOURS, rid),
+    )
+
+
+def edit_roadmap(conn) -> str:
+    """O roadmap ativo, travado até o fim da transação: duas abas editando entram uma de cada vez,
+    e limites e posições são conferidos sobre o resultado da outra. A primeira edição que dá certo
+    tira o roadmap do sync do seed (seed_sync = false): um restart não desfaz a edição."""
+    rid = load_roadmap(conn)["id"]
+    row = conn.execute(
+        "UPDATE roadmaps SET seed_sync = false WHERE id = %s AND active RETURNING id", (rid,)
+    ).fetchone()
+    if row is None:
+        raise HTTPException(409, CONTENT_CHANGED)
+    return rid
+
+
+def check_limits(conn, rid: str, sections: int = 0, nodes: int = 0) -> None:
+    """Trilhas, tópicos e itens a mais não passam dos limites. Tópico novo traz 1 item."""
+    n = conn.execute(
+        """SELECT (SELECT count(*) FROM sections WHERE roadmap_id = %(r)s) AS s,
+                  (SELECT count(*) FROM nodes WHERE roadmap_id = %(r)s) AS n,
+                  (SELECT count(*) FROM items WHERE roadmap_id = %(r)s) AS i""",
+        {"r": rid},
+    ).fetchone()
+    if n["s"] + sections > MAX_SECTIONS:
+        raise HTTPException(422, f"Limite de {MAX_SECTIONS} trilhas por roadmap.")
+    if n["n"] + nodes > MAX_NODES:
+        raise HTTPException(422, f"Limite de {MAX_NODES} tópicos por roadmap.")
+    if n["i"] + nodes > MAX_ITEMS:
+        raise HTTPException(422, f"Limite de {MAX_ITEMS} itens por roadmap.")
+
+
+def check_section(conn, rid: str, section_id: str, status: int = 404) -> None:
+    if not conn.execute("SELECT 1 FROM sections WHERE id = %s AND roadmap_id = %s", (section_id, rid)).fetchone():
+        raise HTTPException(status, NO_SECTION)
+
+
+def check_order(current: list[str], wanted: list[str]) -> None:
+    """Reordenar recebe a lista completa: falta, sobra, repetido ou id de outro roadmap dá 422."""
+    if len(wanted) != len(set(wanted)) or set(wanted) != set(current):
+        raise HTTPException(422, WRONG_ORDER)
+
+
+def sections_out(conn, rid: str) -> dict:
+    """As trilhas do roadmap, na ordem, com os tópicos (na ordem de estudo), as horas e os itens com
+    progresso de cada tópico (status diferente de pendente ou com sessão), e os materiais."""
+    sections = conn.execute(
+        "SELECT id, title, materials FROM sections WHERE roadmap_id = %s ORDER BY position, id", (rid,)
+    ).fetchall()
+    nodes = conn.execute(
+        """SELECT n.id, n.section_id, n.title, count(i.id) AS items, COALESCE(sum(i.hours), 0) AS hours,
+                  count(i.id) FILTER (WHERE COALESCE(p.status, 'pending') <> 'pending'
+                                         OR s.item_id IS NOT NULL) AS with_progress
+           FROM nodes n
+           LEFT JOIN items i ON i.node_id = n.id AND i.roadmap_id = n.roadmap_id
+           LEFT JOIN progress p ON p.item_id = i.id
+           LEFT JOIN (SELECT DISTINCT item_id FROM sessions WHERE roadmap_id = %(r)s) s ON s.item_id = i.id
+           WHERE n.roadmap_id = %(r)s
+           GROUP BY n.id ORDER BY n.position, n.id""",
+        {"r": rid},
+    ).fetchall()
+    out = {s["id"]: {"id": s["id"], "title": s["title"], "materials": s["materials"], "nodes": []} for s in sections}
+    for n in nodes:
+        out[n["section_id"]]["nodes"].append({
+            "id": n["id"], "title": n["title"], "items": n["items"], "hours": float(n["hours"]),
+            "with_progress": n["with_progress"],
+        })
+    return {
+        "sections": list(out.values()),
+        "totals": {
+            "sections": len(out),
+            "nodes": len(nodes),
+            "items": sum(n["items"] for n in nodes),
+            "hours": round(sum(float(n["hours"]) for n in nodes), 1),
+        },
+    }
+
+
+class SectionIn(BaseModel):
+    title: Name
+
+
+class OrderIn(BaseModel):
+    ids: list[Annotated[str, Field(max_length=100)]] = Field(max_length=MAX_NODES)
+
+
+class NodeIn(BaseModel):
+    section_id: str = Field(max_length=100)
+    title: Name
+
+
+class NodeEditIn(BaseModel):
+    """Renomear e/ou mover para outra trilha."""
+    title: Name | None = None
+    section_id: str | None = Field(default=None, max_length=100)
+
+
+class MaterialsIn(BaseModel):
+    materials: list[MaterialIn] = Field(max_length=MAX_MATERIALS)
+
+
+@app.get("/api/sections", responses=errors(503))
+def list_sections():
+    with get_conn() as conn:
+        return sections_out(conn, load_roadmap(conn)["id"])
+
+
+@app.post("/api/sections", status_code=201, responses=errors(409, 422, 503))
+def add_section(body: SectionIn):
+    """Trilha nova, vazia, no fim da lista."""
+    with get_conn() as conn:
+        rid = edit_roadmap(conn)
+        check_limits(conn, rid, sections=1)
+        conn.execute(
+            """INSERT INTO sections (id, title, subtitle, position, roadmap_id) VALUES (%(id)s, %(t)s, '',
+                   (SELECT COALESCE(max(position), -1) + 1 FROM sections WHERE roadmap_id = %(r)s), %(r)s)""",
+            {"id": new_id("s"), "t": body.title, "r": rid},
+        )
+        return sections_out(conn, rid)
+
+
+@app.put("/api/sections/order", responses=errors(409, 422, 503))
+def order_sections(body: OrderIn):
+    """Ordem das trilhas na tela. A ordem de estudo dos tópicos não muda."""
+    with get_conn() as conn:
+        rid = edit_roadmap(conn)
+        current = [r["id"] for r in conn.execute("SELECT id FROM sections WHERE roadmap_id = %s", (rid,))]
+        check_order(current, body.ids)
+        for pos, sid in enumerate(body.ids):
+            conn.execute("UPDATE sections SET position = %s WHERE id = %s AND roadmap_id = %s", (pos, sid, rid))
+        return sections_out(conn, rid)
+
+
+@app.put("/api/sections/{section_id}", responses=errors(404, 409, 422, 503))
+def rename_section(section_id: str, body: SectionIn):
+    with get_conn() as conn:
+        rid = edit_roadmap(conn)
+        row = conn.execute(
+            "UPDATE sections SET title = %s WHERE id = %s AND roadmap_id = %s RETURNING id",
+            (body.title, section_id, rid),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(404, NO_SECTION)
+        return sections_out(conn, rid)
+
+
+@app.delete("/api/sections/{section_id}", responses=errors(404, 409, 503))
+def delete_section(section_id: str):
+    """Remove a trilha com os tópicos, os itens e os materiais dela."""
+    with get_conn() as conn:
+        rid = edit_roadmap(conn)
+        check_section(conn, rid, section_id)
+        conn.execute(
+            """DELETE FROM items WHERE roadmap_id = %(r)s
+               AND node_id IN (SELECT id FROM nodes WHERE roadmap_id = %(r)s AND section_id = %(s)s)""",
+            {"r": rid, "s": section_id},
+        )
+        conn.execute("DELETE FROM nodes WHERE roadmap_id = %s AND section_id = %s", (rid, section_id))
+        conn.execute("DELETE FROM sections WHERE roadmap_id = %s AND id = %s", (rid, section_id))
+        return sections_out(conn, rid)
+
+
+@app.put("/api/sections/{section_id}/materials", responses=errors(404, 409, 422, 503))
+def put_materials(section_id: str, body: MaterialsIn):
+    """A lista inteira de materiais da trilha (adicionar, editar e remover mandam a lista nova)."""
+    with get_conn() as conn:
+        rid = edit_roadmap(conn)
+        row = conn.execute(
+            "UPDATE sections SET materials = %s WHERE id = %s AND roadmap_id = %s RETURNING id",
+            (Jsonb([material_out(m) for m in body.materials]), section_id, rid),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(404, NO_SECTION)
+        return sections_out(conn, rid)
+
+
+@app.put("/api/sections/{section_id}/nodes/order", responses=errors(404, 409, 422, 503))
+def order_nodes(section_id: str, body: OrderIn):
+    """Nova ordem dos tópicos da trilha. Os tópicos trocam de lugar entre si, nas posições que a
+    trilha já ocupava na ordem de estudo: os tópicos das outras trilhas não mudam de lugar."""
+    with get_conn() as conn:
+        rid = edit_roadmap(conn)
+        check_section(conn, rid, section_id)
+        # Posições sem repetição (o seed antigo podia repetir), na mesma ordem de antes.
+        conn.execute(
+            """UPDATE nodes n SET position = o.pos FROM (
+                   SELECT id, row_number() OVER (ORDER BY position, id) - 1 AS pos FROM nodes WHERE roadmap_id = %(r)s
+               ) o WHERE n.id = o.id AND n.roadmap_id = %(r)s""",
+            {"r": rid},
+        )
+        rows = conn.execute(
+            "SELECT id, position FROM nodes WHERE roadmap_id = %s AND section_id = %s ORDER BY position",
+            (rid, section_id),
+        ).fetchall()
+        check_order([r["id"] for r in rows], body.ids)
+        for r, nid in zip(rows, body.ids):
+            conn.execute("UPDATE nodes SET position = %s WHERE id = %s AND roadmap_id = %s", (r["position"], nid, rid))
+        return sections_out(conn, rid)
+
+
+@app.post("/api/nodes", status_code=201, responses=errors(409, 422, 503))
+def add_node(body: NodeIn):
+    """Tópico novo no fim da ordem de estudo, com 1 item de 1 h com o mesmo nome."""
+    with get_conn() as conn:
+        rid = edit_roadmap(conn)
+        check_section(conn, rid, body.section_id, 422)
+        check_limits(conn, rid, nodes=1)
+        last = conn.execute(
+            "SELECT COALESCE(max(position), -1) AS p FROM nodes WHERE roadmap_id = %s", (rid,)
+        ).fetchone()["p"]
+        insert_node(conn, rid, body.section_id, body.title, last + 1)
+        return sections_out(conn, rid)
+
+
+@app.put("/api/nodes/{node_id}", responses=errors(404, 409, 422, 503))
+def edit_node(node_id: str, body: NodeEditIn):
+    """Renomeia e/ou move o tópico para outra trilha. Mover mantém o lugar na ordem de estudo."""
+    if body.title is None and body.section_id is None:
+        raise HTTPException(422, "Informe o nome novo ou a trilha de destino")
+    with get_conn() as conn:
+        rid = edit_roadmap(conn)
+        node = conn.execute(
+            "SELECT id FROM nodes WHERE id = %s AND roadmap_id = %s", (node_id, rid)
+        ).fetchone()
+        if node is None:
+            raise HTTPException(404, NO_NODE)
+        if body.section_id is not None:
+            check_section(conn, rid, body.section_id, 422)
+            conn.execute("UPDATE nodes SET section_id = %s WHERE id = %s AND roadmap_id = %s",
+                         (body.section_id, node_id, rid))
+        if body.title is not None:
+            # Como no desenho: o item criado junto com o tópico fica com o nome antigo.
+            conn.execute("UPDATE nodes SET title = %s WHERE id = %s AND roadmap_id = %s", (body.title, node_id, rid))
+        return sections_out(conn, rid)
+
+
+@app.delete("/api/nodes/{node_id}", responses=errors(404, 409, 503))
+def delete_node(node_id: str):
+    """Remove o tópico e os itens dele. Progresso e sessões ficam."""
+    with get_conn() as conn:
+        rid = edit_roadmap(conn)
+        conn.execute("DELETE FROM items WHERE node_id = %s AND roadmap_id = %s", (node_id, rid))
+        if conn.execute(
+            "DELETE FROM nodes WHERE id = %s AND roadmap_id = %s RETURNING id", (node_id, rid)
+        ).fetchone() is None:
+            raise HTTPException(404, NO_NODE)
+        return sections_out(conn, rid)
 
 
 # Front-end (build do Vite) servido pelo próprio FastAPI: um monólito, uma porta.

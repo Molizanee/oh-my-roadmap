@@ -201,7 +201,8 @@ def test_m1_goal_saved_on_first_goal_day_keeps_past(client, monkeypatch, now, go
         if now[:10] > "2026-12-12":
             extra["2026-12-12"] = 270  # sábado de férias, 6h (já tinha 1h30)
         for day, minutes in extra.items():
-            conn.execute("INSERT INTO sessions (day, minutes, note) VALUES (%s, %s, '')", (day, minutes))
+            conn.execute("INSERT INTO sessions (day, minutes, note, roadmap_id) SELECT %s, %s, '', id FROM roadmaps WHERE active",
+                         (day, minutes))
     set_now(monkeypatch, datetime.fromisoformat(now))
     today = client.get("/api/plan").json()["today"]
     before = past_state(client, "2026-12-05", today)
