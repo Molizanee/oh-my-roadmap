@@ -99,7 +99,8 @@ def test_end_auto_uses_the_projection_once(client):
     summary = client.get("/api/summary").json()
     preview = client.post("/api/plan/preview", json=draft(client, end_date=None)).json()
     assert preview["end_auto"] is True
-    assert preview["pace"] is None and preview["days_late"] is None
+    assert preview["pace"] is None
+    assert preview["days_late"] is None
     plan = client.put("/api/plan", json={"end_auto": True}).json()
     assert plan["end_date"] == preview["end_date"] == preview["projected_finish"] == summary["projected_finish"]
     # o fim não é recalculado depois: mudar uma meta não mexe no fim salvo
@@ -133,7 +134,8 @@ def test_periods_of_same_type_cannot_overlap(client):
     body = {"day_type_id": OFF, "start_date": "2027-01-15", "end_date": "2027-01-20", "label": "Folga"}
     r = client.post("/api/periods", json=body)
     assert r.status_code == 422
-    assert "Off" in r.json()["detail"] and "11/01/2027 a 17/01/2027" in r.json()["detail"]
+    assert "Off" in r.json()["detail"]
+    assert "11/01/2027 a 17/01/2027" in r.json()["detail"]
     # tipo diferente pode se cruzar: vale o mais específico
     r = client.post("/api/periods", json={**body, "day_type_id": VACATION})
     assert r.status_code == 201
@@ -201,7 +203,8 @@ def test_preview_overlap_message_names_the_period(client):
                {"day_type_id": OFF, "start_date": "2027-01-04", "end_date": "2027-01-09", "label": "Outra"}]
     r = client.post("/api/plan/preview", json=draft(client, periods=periods))
     assert r.status_code == 422
-    assert "Viagem" in r.json()["detail"] and "01/01/2027 a 05/01/2027" in r.json()["detail"]
+    assert "Viagem" in r.json()["detail"]
+    assert "01/01/2027 a 05/01/2027" in r.json()["detail"]
 
 
 # ---------------------------------------------------------------- metas: plano antes das metas

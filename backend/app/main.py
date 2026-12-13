@@ -601,6 +601,33 @@ def put_day_type(day_type_id: str, body: DayTypeIn):
     return day_type_out(plan, plan.day_types[day_type_id], today(roadmap["timezone"]))
 
 
+def draft_goals(current: engine.Plan, changed: dict, start: date, valid_from: date) -> dict:
+    """Metas do rascunho: as alteradas valem de `valid_from` em diante, como no PUT da meta."""
+    goals = dict(current.goals)
+    for tid, g in changed.items():
+        dt = current.day_types.get(tid)
+        if dt is None or dt["kind"] == "off":
+            raise HTTPException(422, "Tipo de dia sem meta ou inexistente")
+        for cls, minutes in g.model_dump().items():
+            goals[(tid, cls)] = engine.apply_goal(goals.get((tid, cls), []), start, valid_from, minutes)
+    return goals
+
+
+def draft_periods(current: engine.Plan, items: list) -> list[dict]:
+    """Períodos do rascunho, com as mesmas validações do POST e do PUT de período."""
+    periods: list[dict] = []
+    for i, p in enumerate(items):
+        if p.end_date < p.start_date:
+            raise HTTPException(422, "O fim do período não pode ser antes do início")
+        dt = current.day_types.get(p.day_type_id)
+        if dt is None:
+            raise HTTPException(422, "Tipo de dia não existe neste plano")
+        check_overlap(periods, dt["name"], p, None)
+        periods.append({"id": p.id or f"novo-{i}", "day_type_id": p.day_type_id, "start_date": p.start_date,
+                        "end_date": p.end_date, "label": p.label.strip()})
+    return periods
+
+
 @app.post("/api/plan/preview", responses=errors(422, 503))
 def preview_plan(body: PreviewIn):
     """Prévia "Como vai ficar" do rascunho, sem gravar nada: as metas alteradas valem de hoje
@@ -615,24 +642,8 @@ def preview_plan(body: PreviewIn):
     start = body.start_date
     if body.end_date:
         check_plan_dates(start, body.end_date)
-    valid_from = max(t, start)
-    goals = dict(current.goals)
-    for tid, g in body.goals.items():
-        dt = current.day_types.get(tid)
-        if dt is None or dt["kind"] == "off":
-            raise HTTPException(422, "Tipo de dia sem meta ou inexistente")
-        for cls, minutes in g.model_dump().items():
-            goals[(tid, cls)] = engine.apply_goal(goals.get((tid, cls), []), start, valid_from, minutes)
-    periods: list[dict] = []
-    for i, p in enumerate(body.periods):
-        if p.end_date < p.start_date:
-            raise HTTPException(422, "O fim do período não pode ser antes do início")
-        dt = current.day_types.get(p.day_type_id)
-        if dt is None:
-            raise HTTPException(422, "Tipo de dia não existe neste plano")
-        check_overlap(periods, dt["name"], p, None)
-        periods.append({"id": p.id or f"novo-{i}", "day_type_id": p.day_type_id, "start_date": p.start_date,
-                        "end_date": p.end_date, "label": p.label.strip()})
+    goals = draft_goals(current, body.goals, start, max(t, start))
+    periods = draft_periods(current, body.periods)
     draft = replace(current, start=start, end=body.end_date or start, periods=periods, goals=goals)
     end = body.end_date or auto_end(draft, nodes, studied, logged, t)
     draft = replace(draft, end=end)
