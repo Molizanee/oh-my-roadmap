@@ -6,6 +6,8 @@ import NodeDrawer from './components/NodeDrawer.jsx'
 import SessionModal from './components/SessionModal.jsx'
 import CalendarStrip from './components/CalendarStrip.jsx'
 import Settings from './components/Settings.jsx'
+import TodayCard from './components/TodayCard.jsx'
+import { AGENDA_DAYS, addDays, localIso } from './today.js'
 
 export default function App() {
   const [roadmap, setRoadmap] = useState(null)
@@ -15,9 +17,27 @@ export default function App() {
   const [plan, setPlan] = useState(null)
   const [error, setError] = useState('')
   const [openNodeId, setOpenNodeId] = useState(null)
-  const [session, setSession] = useState(null) // { day, nodeId } quando o modal está aberto
+  const [session, setSession] = useState(null) // { day, nodeId, item, minutes } quando o modal está aberto
+  const [agenda, setAgenda] = useState(null)
+  const [agendaError, setAgendaError] = useState('')
 
-  const reload = useCallback(async () => {
+  // A agenda tem carga e erro próprios: se ela falhar, só o card "Estudo de hoje" mostra o erro.
+  const loadAgenda = useCallback(async () => {
+    try {
+      setAgenda(await api.agenda(addDays(localIso(), AGENDA_DAYS)))
+      setAgendaError('')
+    } catch (e) {
+      setAgendaError(e.message)
+    }
+  }, [])
+
+  const retryAgenda = () => {
+    setAgenda(null)
+    setAgendaError('')
+    return loadAgenda()
+  }
+
+  const loadMain = useCallback(async () => {
     try {
       const [r, s, c, p, st] = await Promise.all([
         api.roadmap(), api.summary(), api.calendar(), api.plan(), api.streak(),
@@ -32,6 +52,8 @@ export default function App() {
       setError(e.message)
     }
   }, [])
+
+  const reload = useCallback(() => Promise.all([loadMain(), loadAgenda()]), [loadMain, loadAgenda])
 
   useEffect(() => {
     reload()
@@ -55,6 +77,9 @@ export default function App() {
   }
 
   const openSession = (opts = {}) => setSession({ day: opts.day || summary?.today, nodeId: opts.nodeId || '' })
+  // "Começar sessão" do card: o timer é do MOL-87. Até lá, abre o registro manual já com o item e os minutos.
+  const startSession = (item, minutes) =>
+    setSession({ day: agenda?.today || summary?.today, nodeId: item.node_id, item, minutes })
   const openNode = roadmap?.nodes.find((n) => n.id === openNodeId)
 
   return (
@@ -99,6 +124,14 @@ export default function App() {
         {roadmap && (
           <Roadmap roadmap={roadmap} onOpenNode={setOpenNodeId} onToggleItem={setStatus} />
         )}
+        <TodayCard
+          agenda={agenda}
+          error={agendaError}
+          onRetry={retryAgenda}
+          onStart={startSession}
+          onMarkDone={(item) => setStatus(item.id, 'done')}
+          onToggle={(item) => setStatus(item.id, item.status === 'done' ? 'pending' : 'done')}
+        />
         {calendar && <CalendarStrip calendar={calendar} onPickDay={(day) => openSession({ day })} />}
         {plan && <Settings plan={plan} onSaved={reload} />}
         <footer className="footer">
@@ -120,6 +153,8 @@ export default function App() {
           initialDay={session.day}
           today={summary?.today}
           initialNodeId={session.nodeId}
+          item={session.item}
+          initialMinutes={session.minutes}
           nodes={roadmap.nodes}
           onClose={() => setSession(null)}
           onChanged={reload}

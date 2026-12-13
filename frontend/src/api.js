@@ -16,6 +16,8 @@ export const api = {
   streak: (days = 7) => request(`/streak?days=${days}`),
   calendar: () => request('/calendar'),
   sessions: (day) => request(`/sessions?day=${day}`),
+  // De hoje (data do servidor) até `to`.
+  agenda: (to) => request(`/agenda?${new URLSearchParams({ to })}`),
   setStatus: (itemId, status) =>
     request(`/items/${itemId}/status`, { method: 'PUT', body: JSON.stringify({ status }) }),
   addSession: (payload) => request('/sessions', { method: 'POST', body: JSON.stringify(payload) }),
