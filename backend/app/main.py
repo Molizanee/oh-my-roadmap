@@ -19,6 +19,7 @@ STATIC_DIR = Path(os.environ.get("STATIC_DIR", Path(__file__).resolve().parent.p
 Status = Literal["pending", "in_progress", "done", "skipped"]
 GoalMin = Literal[60, 120, 180, 240, 360, 480]  # as 6 opções (engine.GOAL_OPTIONS)
 MAX_DAYS = 400  # limite do /api/days por chamada
+MAX_PERIODS = 500  # períodos por roadmap: mais que isso deixa o motor lento sem uso real
 _ERRORS = {
     404: "Não encontrado",
     422: "Dado inválido (datas, tipo de dia, meta ou período)",
@@ -486,6 +487,11 @@ def add_period(body: PeriodIn):
     with get_conn() as conn:
         roadmap = load_roadmap(conn)
         _check_period(conn, roadmap, body)
+        count = conn.execute(
+            "SELECT count(*) AS n FROM plan_periods WHERE roadmap_id = %s", (roadmap["id"],)
+        ).fetchone()["n"]
+        if count >= MAX_PERIODS:
+            raise HTTPException(422, f"O roadmap pode ter no máximo {MAX_PERIODS} períodos")
         row = conn.execute(
             """INSERT INTO plan_periods (id, roadmap_id, day_type_id, start_date, end_date, label)
                VALUES (%s, %s, %s, %s, %s, %s) RETURNING *""",
