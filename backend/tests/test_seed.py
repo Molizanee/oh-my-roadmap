@@ -21,6 +21,16 @@ REMOVED_ITEMS = {
     "cube": [2, 3, 4, 5],
 }
 
+# Ids que saíram no corte (PR #8). Lista fixa, separada do snapshot acima: um id daqui nunca pode
+# voltar ao seed, senão o item novo herda o progresso e as sessões órfãs do item antigo.
+RETIRED_IDS = frozenset({
+    "airflow-02", "airflow-03", "airflow-04", "airflow-05", "aws-03", "aws-04", "aws-06", "aws-07",
+    "cube-02", "cube-03", "cube-04", "cube-05", "databases-03", "databases-04", "databases-06",
+    "databases-08", "fluent-python-01", "fluent-python-02", "fluent-python-03", "fluent-python-04",
+    "fluent-python-05", "kafka-01", "kafka-02", "kafka-03", "kafka-04", "kafka-05", "redash-01", "redash-02",
+    "redash-03", "spark-02", "spark-03", "spark-04", "spark-05",
+})
+
 
 def item_ids() -> list[str]:
     return [it["id"] for n in seed.NODES for it in n["items"]]
@@ -68,3 +78,9 @@ def test_ids_are_unique_and_follow_the_topic():
     for n in seed.NODES:
         assert all(it["id"].startswith(n["id"] + "-") for it in n["items"])
     assert len({n["id"] for n in seed.NODES}) == len(seed.NODES)
+
+
+def test_retired_ids_are_never_reused():
+    assert len(RETIRED_IDS) == 33
+    assert not RETIRED_IDS & set(item_ids())
+    assert RETIRED_IDS == removed_ids()  # a lista fixa bate com o corte reconstruído do snapshot

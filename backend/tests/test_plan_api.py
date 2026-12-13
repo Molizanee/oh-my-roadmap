@@ -177,6 +177,28 @@ def test_periods_crud(client):
     assert len(client.get("/api/periods").json()) == 5
 
 
+def test_periods_are_capped_per_roadmap(client):
+    def count():
+        with connect_direct() as conn:
+            return conn.execute("SELECT count(*) AS n FROM plan_periods").fetchone()["n"]
+
+    with connect_direct() as conn:
+        conn.execute(
+            """INSERT INTO plan_periods (id, roadmap_id, day_type_id, start_date, end_date, label)
+               SELECT 'cap-' || g, r.id, r.id || '-off', DATE '2027-01-01', DATE '2027-01-01', ''
+               FROM roadmaps r, generate_series(1, %s - (SELECT count(*) FROM plan_periods)) g""",
+            (main.MAX_PERIODS - 1,),
+        )
+    assert count() == main.MAX_PERIODS - 1
+    body = {"day_type_id": "ai-engineer-off", "start_date": "2027-02-20", "end_date": "2027-02-21", "label": ""}
+    assert client.post("/api/periods", json=body).status_code == 201  # o 500º ainda entra
+    r = client.post("/api/periods", json=body)
+    assert r.status_code == 422
+    assert r.json()["detail"] == "O roadmap pode ter no máximo 500 períodos"
+    assert count() == main.MAX_PERIODS
+    assert client.put("/api/periods/cap-1", json=body).status_code == 200  # editar continua liberado
+
+
 @pytest.mark.parametrize(
     "change",
     [{"end_date": "2027-02-19"}, {"day_type_id": "nao-existe"}, {"start_date": "2027-13-01"}],
