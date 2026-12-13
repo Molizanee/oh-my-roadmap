@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { addDays, daysBetween } from '../src/today.js'
 import {
-  chunkRanges, clampWeek, dayCenterPct, goalLabel, headerCaption, initialWeek, monthMarks, offLabel,
+  chunkRanges, clampWeek, dayCenterPct, goalLabel, headerCaption, initialWeek, monthMarks, offLabel, offMarks,
   planRangeLabel, planStatus, progressLine, rangeLabel, segments, shortDate, weekCount, weekdayShort,
   windowDates, windowLabel, windowSegments, windowWeeks,
 } from '../src/timeline.js'
@@ -146,4 +146,36 @@ test('meta do dia segue o tipo e a classe do dia', () => {
   assert.equal(goalLabel({ in_plan: true, kind: 'off', goal_min: null }), 'Off')
   assert.equal(goalLabel({ in_plan: false, kind: null, goal_min: null }), '—')
   assert.equal(goalLabel(undefined), '—')
+})
+
+test('rótulos de dois Off vizinhos ficam em linhas diferentes, sem sobreposição e com o texto inteiro', () => {
+  // Plano de 78 dias (datas fictícias) com dois Off seguidos e um Off longe deles.
+  const total = 78
+  const segs = [
+    { kind: 'work_college', index: 0, days: 9, from: '2030-12-13', to: '2030-12-21', label: 'Trabalho e faculdade' },
+    { kind: 'off', index: 9, days: 8, from: '2030-12-22', to: '2030-12-29', label: 'Viagem' },
+    { kind: 'off', index: 17, days: 7, from: '2030-12-30', to: '2031-01-05', label: 'Ano novo' },
+    { kind: 'work_college', index: 24, days: 40, from: '2031-01-06', to: '2031-02-14', label: 'Trabalho e faculdade' },
+    { kind: 'off', index: 64, days: 3, from: '2031-02-15', to: '2031-02-17', label: 'Carnaval' },
+  ]
+  const marks = offMarks(segs, total)
+  assert.deepEqual(marks.map((m) => [m.text, m.lane]), [
+    ['Off, viagem 22 a 29 dez', 0],
+    ['Off, ano novo 30 dez a 5 jan', 1],
+    ['Off, carnaval 15 a 17 fev', 0],
+  ])
+  // cada rótulo vai no máximo até o próximo da mesma linha (ou o fim da faixa)
+  assert.ok(Math.abs(marks[0].maxWidth - (64 - 9) / total * 100) < 1e-9)
+  assert.ok(Math.abs(marks[1].maxWidth - (100 - (17 / total) * 100)) < 1e-9)
+  assert.ok(Math.abs(marks[2].maxWidth - (100 - (64 / total) * 100)) < 1e-9)
+  for (const m of marks) assert.ok(m.left + m.maxWidth <= 100 + 1e-9)
+})
+
+test('rótulos Off longe um do outro ficam na mesma linha', () => {
+  const segs = [
+    { kind: 'off', index: 0, days: 5, from: '2030-03-04', to: '2030-03-08', label: 'Off' },
+    { kind: 'work_only', index: 5, days: 50, from: '2030-03-09', to: '2030-04-27', label: 'Trabalho' },
+    { kind: 'off', index: 55, days: 5, from: '2030-04-28', to: '2030-05-02', label: 'Off' },
+  ]
+  assert.deepEqual(offMarks(segs, 84).map((m) => m.lane), [0, 0])
 })

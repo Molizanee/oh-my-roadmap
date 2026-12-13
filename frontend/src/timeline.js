@@ -191,3 +191,27 @@ export function offLabel(seg) {
   const name = seg.label && seg.label.toLowerCase() !== 'off' ? `Off, ${seg.label.toLowerCase()}` : 'Off'
   return `${name} ${rangeLabel(seg.from, seg.to)}`
 }
+
+// Espaço que um rótulo Off costuma ocupar na faixa, em % da largura.
+export const OFF_LABEL_GAP_PCT = 25
+
+/**
+ * Rótulos Off da faixa "Plano completo" sem sobreposição. Um rótulo que começa a menos de
+ * OFF_LABEL_GAP_PCT do anterior desce para a segunda linha. `maxWidth` (em %) vai até o próximo
+ * rótulo da mesma linha ou até o fim da faixa: se o texto não couber, a tela corta com reticências
+ * e o texto inteiro fica no `title`.
+ */
+export function offMarks(segs, total) {
+  const lastLeft = [-Infinity, -Infinity]
+  const marks = segs.filter((s) => s.kind === 'off').map((s) => {
+    const left = (s.index / total) * 100
+    let lane = lastLeft.findIndex((l) => left - l >= OFF_LABEL_GAP_PCT)
+    if (lane < 0) lane = lastLeft[0] <= lastLeft[1] ? 0 : 1
+    lastLeft[lane] = left
+    return { key: s.from, left, lane, text: offLabel(s) }
+  })
+  return marks.map((m, i) => {
+    const next = marks.slice(i + 1).find((n) => n.lane === m.lane)
+    return { ...m, maxWidth: (next ? next.left : 100) - m.left }
+  })
+}

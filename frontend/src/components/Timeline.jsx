@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useState } from 'react'
 import { api, fmtDate } from '../api.js'
 import {
-  chunkRanges, clampWeek, dayCenterPct, dayNumber, goalLabel, initialWeek, monthMarks, offLabel, pct, planLength,
+  chunkRanges, clampWeek, dayCenterPct, dayNumber, goalLabel, initialWeek, monthMarks, offMarks, pct, planLength,
   planRangeLabel, planStatus, segments, shortDate, weekdayShort, windowDates, windowLabel, windowSegments,
   windowWeeks, WINDOW_WEEKS,
 } from '../timeline.js'
 import './Timeline.css'
+
+const OFF_LANE_PX = 18 // altura de uma linha de rótulos Off, a mesma do .tl-under no CSS
 
 // Timeline da tela principal (MOL-89, artboard "Roadmap horizontal, semanas"): faixa do plano completo,
 // semanas, dias, tipo do dia e meta do dia. As trilhas com os itens entram no MOL-90.
@@ -45,6 +47,8 @@ export default function Timeline({ plan }) {
   const today = plan.today
   const todayIn = status.state === 'active'
   const lastWeek = clampWeek(plan, Infinity)
+  const offs = offMarks(segs, total)
+  const offLanes = offs.some((m) => m.lane > 0) ? 2 : 1
 
   return (
     <section className="timeline" aria-label="Timeline do plano">
@@ -97,9 +101,12 @@ export default function Timeline({ plan }) {
             />
             {todayIn && <span className="tl-now" style={{ left: `${dayCenterPct(plan, today)}%` }} aria-hidden="true" />}
           </div>
-          <div className="tl-under caption muted">
-            {segs.filter((s) => s.kind === 'off').map((s) => (
-              <span key={s.from} style={{ left: `${(s.index / total) * 100}%` }}>{offLabel(s)}</span>
+          <div className="tl-under caption muted" style={{ height: `${offLanes * OFF_LANE_PX}px` }}>
+            {offs.map((m) => (
+              <span key={m.key} title={m.text}
+                style={{ left: `${m.left}%`, top: `${m.lane * OFF_LANE_PX}px`, maxWidth: `${m.maxWidth}%` }}>
+                {m.text}
+              </span>
             ))}
           </div>
           <p className="caption muted tl-window-label">Janela visível: {windowLabel(plan, week)}</p>
