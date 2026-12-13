@@ -1,5 +1,6 @@
 import { useRef } from 'react'
 import { fmtDate } from '../api.js'
+import { toggleStatus } from '../status.js'
 
 function StatusDot({ status }) {
   return <span className={`dot dot-${status}`} aria-hidden />
@@ -13,8 +14,8 @@ function ItemStack({ node, position, onToggleItem }) {
           <li key={it.id}>
             <button
               className={`item item-${it.status}`}
-              title={`${it.title} · clique para marcar como ${it.status === 'done' ? 'pendente' : 'concluído'}`}
-              onClick={() => onToggleItem(it.id, it.status === 'done' ? 'pending' : 'done')}
+              title={`${it.title} · clique para ${it.status === 'done' ? 'desmarcar' : 'marcar como concluído'}`}
+              onClick={() => onToggleItem(it.id, toggleStatus(it))}
             >
               <StatusDot status={it.status} />
               <span>{it.title}</span>

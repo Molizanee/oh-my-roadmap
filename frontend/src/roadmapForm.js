@@ -1,6 +1,8 @@
 // Tela "Editar roadmap" (MOL-91): rascunho, validação, prévia e a ordem de gravação.
 // Funções puras, testadas em tests/roadmapForm.test.js.
 
+import { fmtHours } from './api.js'
+
 export const CLASSES = [
   ['weekday', 'Seg a sex'],
   ['saturday', 'Sábado'],
@@ -15,7 +17,6 @@ export const SCHEDULE_MAX = 60
 export const LABEL_MAX = 200
 
 const MONTHS = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez']
-const HOURS = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 })
 const DAY_MS = 86400000
 
 function toUtc(iso) {
@@ -37,9 +38,9 @@ function shortDate(iso) {
   return `${d} ${MONTHS[m - 1]}`
 }
 
-// 12540 min -> "209 h"; 90 -> "1,5 h".
+// Minutos em horas no formato pt-BR do resto do app (fmtHours): 12540 -> "209 h"; 90 -> "1,5 h".
 export function hoursText(min) {
-  return `${HOURS.format((min || 0) / 60)} h`
+  return fmtHours((min || 0) / 60)
 }
 
 // 180 -> "3h", 90 -> "1h30".

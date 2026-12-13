@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import { STATUS_LABEL, fmtDate } from '../api.js'
+import { STATUS_LABEL, fmtDate, fmtHours } from '../api.js'
 
 const STATUSES = ['pending', 'in_progress', 'done', 'skipped']
 
@@ -22,7 +22,7 @@ export default function NodeDrawer({ node, section, onClose, onStatus, onLog }) 
         <h3 className="display-md">{node.title}</h3>
         <p className="body">{node.description}</p>
         <p className="caption muted">
-          ~{Math.round(hours * 10) / 10}h estimadas · previsão de término {fmtDate(node.projected_end)}
+          ~{fmtHours(hours)} estimadas · previsão de término {fmtDate(node.projected_end)}
         </p>
 
         {node.materials.length > 0 && (
@@ -40,7 +40,7 @@ export default function NodeDrawer({ node, section, onClose, onStatus, onLog }) 
             <li key={it.id} className="item-row">
               <div>
                 <p className={`item-row-title ${it.status === 'skipped' ? 'struck' : ''}`}>{it.title}</p>
-                <p className="caption muted">~{it.hours}h</p>
+                <p className="caption muted">~{fmtHours(it.hours)}</p>
               </div>
               <div className="segmented" role="group" aria-label={`Status de ${it.title}`}>
                 {STATUSES.map((st) => (

@@ -137,6 +137,8 @@ test('previsão: dentro do prazo, dias depois do fim e só a data quando o fim �
 test('textos da prévia: horas, resumo, distribuição e horas por dia', () => {
   assert.equal(hoursText(12540), '209 h')
   assert.equal(hoursText(90), '1,5 h')
+  assert.equal(hoursText(74070), '1.234,5 h') // mesmo formato pt-BR do fmtHours (#11)
+  assert.equal(hoursText(null), '0 h')
   const preview = {
     start_date: '2030-03-04',
     end_date: '2030-05-26',
