@@ -127,6 +127,34 @@ def test_goal_change_keeps_past_days(client, monkeypatch):
     assert [d["goal_min"] for d in days] == [240, 180]
 
 
+def test_b1_goal_change_with_plan_started_before_first_goal(client):
+    # B1: plano começa em 05/12, metas iniciais valem desde 13/12 e hoje é 12/12. Salvar a meta
+    # não pode mudar os dias passados (05 a 09/12 são Trabalho e faculdade) e tem que valer para
+    # os dias futuros desse tipo.
+    college = "ai-engineer-work-college"
+    assert client.put("/api/plan", json={"start_date": "2026-12-05"}).status_code == 200
+    past = {"from": "2026-12-05", "to": "2026-12-11"}
+    future = {"from": "2026-12-13", "to": "2027-02-28"}
+    past_before = [(d["date"], d["day_type_id"], d["goal_min"]) for d in client.get("/api/days", params=past).json()]
+    assert ("2026-12-05", college, 60) in past_before
+    future_before = {d["date"]: d["goal_min"] for d in client.get("/api/days", params=future).json()}
+
+    goals = {"weekday": 120, "saturday": 240, "sunday": 180}
+    r = client.put(f"/api/day-types/{college}/goal", json=goals)
+    assert r.status_code == 200
+    assert r.json()["goals"] == goals
+
+    past_after = [(d["date"], d["day_type_id"], d["goal_min"]) for d in client.get("/api/days", params=past).json()]
+    assert past_after == past_before
+    future_after = client.get("/api/days", params=future).json()
+    ours = [d for d in future_after if d["day_type_id"] == college]
+    assert ours, "o intervalo precisa ter dias de Trabalho e faculdade"
+    for d in ours:
+        cls = {6: "saturday", 7: "sunday"}.get(date.fromisoformat(d["date"]).isoweekday(), "weekday")
+        assert d["goal_min"] == goals[cls], d["date"]
+    assert all(d["goal_min"] == future_before[d["date"]] for d in future_after if d["day_type_id"] != college)
+
+
 def test_periods_crud(client):
     body = {"day_type_id": "ai-engineer-off", "start_date": "2027-02-20", "end_date": "2027-02-21", "label": " Folga "}
     r = client.post("/api/periods", json=body)
