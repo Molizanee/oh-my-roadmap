@@ -2,11 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from './api.js'
 import { toggleStatus } from './status.js'
 import Hero from './components/Hero.jsx'
-import Roadmap from './components/Roadmap.jsx'
 import Timeline from './components/Timeline.jsx'
 import NodeDrawer from './components/NodeDrawer.jsx'
 import SessionModal from './components/SessionModal.jsx'
-import CalendarStrip from './components/CalendarStrip.jsx'
 import RoadmapForm from './components/RoadmapForm.jsx'
 import TodayCard from './components/TodayCard.jsx'
 import SessionTimer from './components/SessionTimer.jsx'
@@ -48,7 +46,6 @@ export default function App() {
   const [roadmap, setRoadmap] = useState(null)
   const [summary, setSummary] = useState(null)
   const [streak, setStreak] = useState(null)
-  const [calendar, setCalendar] = useState(null)
   const [plan, setPlan] = useState(null)
   const [error, setError] = useState('')
   const [openNodeId, setOpenNodeId] = useState(null)
@@ -102,13 +99,10 @@ export default function App() {
 
   const loadMain = useCallback(async () => {
     try {
-      const [r, s, c, p, st] = await Promise.all([
-        api.roadmap(), api.summary(), api.calendar(), api.plan(), api.streak(),
-      ])
+      const [r, s, p, st] = await Promise.all([api.roadmap(), api.summary(), api.plan(), api.streak()])
       setRoadmap(r)
       setSummary(s)
       setStreak(st)
-      setCalendar(c)
       setPlan(p)
       setError('')
     } catch (e) {
@@ -171,10 +165,10 @@ export default function App() {
             Oh My <em>Roadmap</em>
           </a>
           <nav className="nav-links" aria-label="Principal">
+            {/* Atalhos da tela principal (MOL-90): a timeline, o card "Estudo de hoje" e o progresso do topo. */}
             <a href="#roadmap" aria-current="page">Roadmaps</a>
-            <a href="#calendario">Hoje</a>
+            <a href="#hoje">Hoje</a>
             <a href="#top">Progresso</a>
-            <button type="button" aria-disabled="true" title="Em breve">Explorar</button>
           </nav>
           <div className="nav-actions">
             {/* Importar (MOL-81) ainda não tem fluxo: fica visível, sem ação. "Novo roadmap" volta com o MOL-92. */}
@@ -215,10 +209,7 @@ export default function App() {
           </div>
         )}
         {summary && <Hero summary={summary} plan={plan} agenda={agenda} streak={streak} onLog={() => openSession()} />}
-        {plan && <Timeline plan={plan} />}
-        {roadmap && (
-          <Roadmap roadmap={roadmap} onOpenNode={setOpenNodeId} onToggleItem={setStatus} />
-        )}
+        {plan && <Timeline plan={plan} roadmap={roadmap} agenda={agenda} onOpenNode={setOpenNodeId} />}
         <TodayCard
           agenda={agenda}
           error={agendaError}
@@ -227,7 +218,6 @@ export default function App() {
           onMarkDone={(item) => setStatus(item.id, toggleStatus(item))}
           onToggle={(item) => setStatus(item.id, toggleStatus(item))}
         />
-        {calendar && <CalendarStrip calendar={calendar} onPickDay={(day) => openSession({ day })} />}
         {editing && plan && <RoadmapForm plan={plan} onClose={closeEditing} onSaved={reload} />}
         <footer className="footer">
           <div className="container">Objetivo: {summary?.objective}</div>

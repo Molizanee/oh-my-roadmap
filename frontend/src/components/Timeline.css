@@ -47,8 +47,10 @@
 /* eixo da janela: semanas, dias, tipo do dia e meta do dia */
 .tl-grid { margin-top: var(--spacing-lg); overflow-x: auto; }
 .tl-row {
-  display: grid; grid-template-columns: 112px repeat(14, minmax(44px, 1fr)); align-items: center;
-  min-width: 760px; border-top: 1px solid var(--color-hairline); padding: var(--spacing-xs) 0;
+  display: grid; align-items: center; border-top: 1px solid var(--color-hairline); padding: var(--spacing-xs) 0;
+  /* 14 colunas na visão Semanas, 7 na visão Dias (--tl-cols vem do componente) */
+  grid-template-columns: var(--tl-label, 176px) repeat(var(--tl-cols, 14), minmax(44px, 1fr));
+  min-width: 820px;
 }
 .tl-row-label { grid-column: 1; }
 .tl-weeks { border-top: 0; }
@@ -75,5 +77,56 @@
 .tl-type-name { overflow: hidden; text-overflow: ellipsis; font-weight: var(--font-weight-medium); }
 .tl-type-until { opacity: 0.8; }
 
-.tl-goal { text-align: center; font-size: var(--text-sm); color: var(--color-body); }
+.tl-goal {
+  display: flex; flex-direction: column; align-items: center; gap: 2px;
+  text-align: center; font-size: var(--text-sm); color: var(--color-body);
+}
 .tl-goal.tl-is-today { font-weight: var(--font-weight-semibold); color: var(--color-ink); }
+
+/* ---------- MOL-90: Dias / Semanas, trilhas, pílulas e linha de hoje ---------- */
+.tl-mode {
+  display: inline-flex; gap: 2px; margin: 0 var(--spacing-xs) 0 0; padding: 3px; border: 0; min-width: 0;
+  background: var(--color-surface-strong); border-radius: var(--radius-pill);
+}
+.tl-mode button {
+  border: 0; background: transparent; padding: 6px 14px; border-radius: var(--radius-pill);
+  font-size: 13px; font-weight: var(--font-weight-medium); color: var(--color-muted); cursor: pointer;
+}
+.tl-mode button.active { background: var(--color-surface); color: var(--color-ink); box-shadow: 0 1px 2px rgb(0 0 0 / 8%); }
+
+.tl-goal-topics { font-size: var(--text-caption); line-height: var(--leading-caption); color: var(--color-muted); font-weight: 400; }
+
+.tl-tracks { position: relative; min-width: 820px; }
+.tl-tracks-head { padding-bottom: 0; }
+.tl-track { min-height: 72px; row-gap: var(--spacing-xs); padding: 16px 0; align-items: stretch; }
+.tl-track-label { display: flex; flex-direction: column; justify-content: center; gap: 2px; min-width: 0; padding-right: var(--spacing-sm); }
+.tl-track-name { font-size: 15px; font-weight: var(--font-weight-medium); color: var(--color-ink); }
+.tl-track-count, .tl-track-now { font-size: 13px; color: var(--color-muted); }
+.tl-track-now { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.tl-pill {
+  display: inline-flex; align-items: center; gap: 8px; min-width: 0; height: 40px; margin: 0 2px;
+  padding: 0 14px; border: 1px solid transparent; border-radius: var(--radius-pill);
+  font-size: 13px; font-weight: var(--font-weight-medium); white-space: nowrap; overflow: hidden; cursor: pointer;
+  position: relative; z-index: 1;
+}
+.tl-pill-name { overflow: hidden; text-overflow: ellipsis; }
+.tl-pill-day { flex: none; font-size: 12px; opacity: 0.8; }
+.tl-pill-done { background: var(--color-surface-strong); color: var(--color-muted); }
+.tl-pill-in_progress { background: var(--color-ink); color: var(--on-dark); }
+.tl-pill-pending { background: var(--color-surface); border-color: var(--color-hairline-strong); color: var(--color-muted); }
+.tl-pill-short { justify-content: center; padding: 0 6px; font-size: 12px; }
+.tl-pill:hover { box-shadow: var(--shadow); }
+.tl-pill:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+
+/* linha vertical de hoje: cruza as trilhas no meio da coluna do dia, por baixo das pílulas */
+.tl-today-line {
+  position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--color-ink);
+  left: calc(var(--tl-label) + (100% - var(--tl-label)) * (var(--tl-today) + 0.5) / var(--tl-cols));
+  pointer-events: none; z-index: 0;
+}
+
+.tl-legend { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spacing-base); margin-top: var(--spacing-base); }
+.tl-legend > span { display: inline-flex; align-items: center; gap: var(--spacing-xs); }
+.tl-pill-sample { height: 28px; min-width: 44px; margin: 0; cursor: default; }
+.tl-pill-sample:hover { box-shadow: none; }

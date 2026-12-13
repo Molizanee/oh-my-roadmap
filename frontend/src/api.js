@@ -14,11 +14,12 @@ export const api = {
   roadmap: () => request('/roadmap'),
   summary: () => request('/summary'),
   streak: (days = 7) => request(`/streak?days=${days}`),
-  calendar: () => request('/calendar'),
   days: (from, to) => request(`/days?${new URLSearchParams({ from, to })}`),
   sessions: (day) => request(`/sessions?day=${day}`),
   // De hoje (data do servidor) até `to`.
   agenda: (to) => request(`/agenda?${new URLSearchParams({ to })}`),
+  // Dias de `from` a `to` (timeline, MOL-90): a janela visível, que pode estar no passado.
+  agendaRange: (from, to) => request(`/agenda?${new URLSearchParams({ from, to })}`),
   setStatus: (itemId, status) =>
     request(`/items/${itemId}/status`, { method: 'PUT', body: JSON.stringify({ status }) }),
   addSession: (payload) => request('/sessions', { method: 'POST', body: JSON.stringify(payload) }),
