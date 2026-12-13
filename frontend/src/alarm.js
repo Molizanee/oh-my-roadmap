@@ -50,16 +50,31 @@ export function startAlarm() {
   }
 }
 
-/** Notificação do sistema. Só com permissão dada; em qualquer erro, fica só o som e a tela. */
+/**
+ * Notificação do sistema, para a aba em segundo plano. Só com permissão dada; em qualquer erro, fica só o
+ * som e a tela. Fica na tela até um clique (requireInteraction) e avisa de novo no fim da extensão (renotify,
+ * com a mesma tag, troca a notificação anterior em vez de empilhar). Devolve a notificação, ou null.
+ */
 export function notify(title, body) {
   try {
-    if (globalThis.Notification?.permission !== 'granted') return
-    const n = new globalThis.Notification(title, { body, tag: 'omr-session' })
+    if (globalThis.Notification?.permission !== 'granted') return null
+    const n = new globalThis.Notification(title, { body, tag: 'omr-session', renotify: true, requireInteraction: true })
     n.onclick = () => {
       globalThis.focus?.()
       n.close()
     }
+    return n
   } catch {
     // Alguns navegadores (Android) só aceitam notificação por service worker: fica só o som e a tela.
+    return null
+  }
+}
+
+/** Fecha a notificação quando a pessoa já viu a tela (Parar alarme, voltar para a aba). */
+export function closeNotice(n) {
+  try {
+    n?.close()
+  } catch {
+    // Notificação já fechada pelo sistema.
   }
 }

@@ -343,6 +343,29 @@ p.caption { margin: 8px 0 0; }
   flex-shrink: 0; padding-left: 10px; font-size: var(--text-sm); line-height: 20px; white-space: nowrap;
   text-decoration: underline 1px;
 }
+/* Tempo esgotado (MOL-88, Paper "Sessão: tempo esgotado"): brilho pêssego atrás do relógio. */
+.session-screen.finished .session-body { position: relative; isolation: isolate; }
+.session-screen.finished .session-body::before {
+  content: ''; position: absolute; z-index: -1; pointer-events: none;
+  top: 50%; left: 50%; width: min(800px, 100%); height: 460px; transform: translate(-50%, -55%);
+  background: radial-gradient(closest-side, rgb(244 197 168 / 0.9) 0%, rgb(244 197 168 / 0.4) 60%, rgb(244 197 168 / 0) 100%);
+  filter: blur(48px);
+}
+.session-screen.finished .session-legend { color: var(--color-ink); font-weight: var(--font-weight-semibold); }
+.session-done { color: var(--color-ink); }
+.session-ring { display: inline-flex; align-items: center; gap: 2px; height: 14px; }
+.session-ring span { display: block; width: 3px; border-radius: var(--radius-pill); background: var(--color-ink); }
+.session-ring span:nth-child(1) { height: 8px; }
+.session-ring span:nth-child(2) { height: 14px; }
+.session-ring span:nth-child(3) { height: 10px; }
+@media (prefers-reduced-motion: no-preference) {
+  .session-ring span { animation: session-ring 0.9s ease-in-out infinite alternate; }
+  .session-ring span:nth-child(2) { animation-delay: 0.3s; }
+  .session-ring span:nth-child(3) { animation-delay: 0.6s; }
+}
+@keyframes session-ring { to { transform: scaleY(0.5); } }
+.session-explain { max-width: 560px; margin: 0; font-size: var(--text-sm); line-height: 20px; color: var(--color-body); }
+.session-explain strong { font-weight: var(--font-weight-semibold); color: var(--color-ink); }
 .session-footer {
   display: flex; align-items: center; justify-content: space-between; gap: var(--spacing-lg); flex-wrap: wrap;
   padding: 20px 64px; background: var(--color-surface); border-top: 1px solid var(--color-hairline);

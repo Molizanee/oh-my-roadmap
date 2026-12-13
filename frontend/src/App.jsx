@@ -13,7 +13,7 @@ import SessionTimer from './components/SessionTimer.jsx'
 import { unlockAudio } from './alarm.js'
 import { AGENDA_DAYS, addDays, localIso } from './today.js'
 import {
-  STORAGE_KEY, createTimer, loadTimer, notificationState, positionInToday, saveTimer, sessionLength, zonedIso,
+  STORAGE_KEY, createTimer, extend, loadTimer, notificationState, positionInToday, saveTimer, sessionLength, zonedIso,
 } from './timer.js'
 
 const NOTIFY_ASKED_KEY = 'omr.notify-asked'
@@ -65,7 +65,17 @@ export default function App() {
     saveTimer(localStorage, t)
     setTimer(t)
   }, [])
-  const closeTimer = useCallback(() => changeTimer(null), [changeTimer])
+  // Fechar a sessão (Voltar para hoje, Marcar como feito, Encerrar sessão) leva ao card "Estudo de hoje".
+  const backToToday = useRef(false)
+  const closeTimer = useCallback(() => {
+    backToToday.current = true
+    changeTimer(null)
+  }, [changeTimer])
+  useEffect(() => {
+    if (timer || !backToToday.current) return
+    backToToday.current = false
+    document.getElementById('hoje')?.scrollIntoView({ block: 'start' })
+  }, [timer])
 
   // Outra aba começou, pausou ou fechou a sessão: esta aba acompanha.
   useEffect(() => {
@@ -140,11 +150,13 @@ export default function App() {
   }
 
   const openSession = (opts = {}) => setSession({ day: opts.day || summary?.today, nodeId: opts.nodeId || '' })
+  // Dia da sessão: a data de agora no fuso do roadmap.
+  const sessionDay = () => (plan?.timezone ? zonedIso(Date.now(), plan.timezone) : agenda?.today || localIso())
   // "Começar sessão" e "Adiantar um item" do card abrem o timer. Com um timer aberto, não começa outro.
   const startSession = async (item, minutes) => {
     if (timerRef.current || sessionLength(item, minutes) === 0) return
     unlockAudio() // o som do alarme precisa de um clique do usuário para ser liberado
-    const day = plan?.timezone ? zonedIso(Date.now(), plan.timezone) : agenda?.today || localIso()
+    const day = sessionDay()
     const section = roadmap?.sections.find((s) => s.id === item.section_id)?.title || ''
     changeTimer(createTimer({ item, minutes, day, section, position: positionInToday(agenda, item.id) }, Date.now()))
     window.scrollTo(0, 0)
@@ -154,6 +166,17 @@ export default function App() {
     }
   }
   const allowNotify = async () => setNotify(await requestNotify())
+  // "+10 min" (MOL-88): extensão no mesmo item. Se outra aba já estendeu ou fechou esta sessão, segue a outra aba.
+  const extendSession = (t) => {
+    const stored = loadTimer(localStorage)
+    if (stored && stored.startedAt !== t.startedAt) {
+      timerRef.current = stored
+      setTimer(stored)
+      return
+    }
+    const next = extend(stored || t, Date.now(), sessionDay())
+    if (next) changeTimer(next)
+  }
   const todayDay = agenda?.days.find((d) => d.date === agenda.today) || null
   const openNode = roadmap?.nodes.find((n) => n.id === openNodeId)
   // Tela "Editar roadmap" (MOL-91), aberta pela engrenagem.
@@ -201,6 +224,7 @@ export default function App() {
             onChange={changeTimer}
             onClose={closeTimer}
             onSaved={reload}
+            onExtend={extendSession}
             today={todayDay}
             streak={streak}
             notifyState={notify}

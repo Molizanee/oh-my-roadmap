@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, fmtMin } from '../api.js'
-import { notify, startAlarm, unlockAudio } from '../alarm.js'
+import { closeNotice, notify, startAlarm, unlockAudio } from '../alarm.js'
 import {
-  clock, elapsed, finish, finishAndSave, isExpired, leftAfterText, legend, pause, pausedFor, remaining, resume, wholeMinutes,
+  clock, doneText, elapsed, finish, finishAndSave, goalLeftText, isExpired, leftAfterText, legend, markDoneText,
+  markItemDone, onOpen, pause, pausedFor, remaining, resume, wholeMinutes,
 } from '../timer.js'
 
 // Tela da sessão com timer (MOL-87, Paper "Sessão: timer rodando", "pausada" e "sem permissão de notificação").
-// O fim do tempo grava a sessão e toca o alarme. A tela completa de "tempo esgotado" (+10 min, Marcar como
-// feito, brilho) é do MOL-88: aqui o fim mostra 00:00, os minutos salvos, "Parar alarme" e "Voltar para hoje".
+// O fim do tempo grava a sessão e toca o alarme. "Sessão: tempo esgotado" (MOL-88): brilho pêssego, 00:00,
+// barra cheia, "Alarme tocando · x min concluídos", "Parar alarme" (só silencia), "Marcar como feito" (conclui
+// o item inteiro e volta ao card) e "+10 min" (extensão no mesmo item, gravada como outra sessão).
 
 const RING_MS = 60000
 
@@ -44,6 +46,15 @@ function BellOffIcon({ size = 18 }) {
       <path d="M6.5 13.2c.3.6.9 1 1.5 1s1.2-.4 1.5-1" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
       <path d="M2.5 2.5l11 11" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
     </svg>
+  )
+}
+
+/** Três barras do "alarme tocando" (Paper). */
+function RingBars() {
+  return (
+    <span className="session-ring" aria-hidden="true">
+      <span /><span /><span />
+    </span>
   )
 }
 
@@ -97,9 +108,11 @@ function ShieldIcon() {
   )
 }
 
-function goalText(today) {
+function goalText(today, finished) {
   if (!today) return null
   if (!today.goal_min) return <>Hoje: <strong>{today.studied_min} min</strong> · {today.label || 'sem meta'}</>
+  // No tempo esgotado, o rodapé já tem os minutos desta sessão e mostra quanto falta para a meta.
+  if (finished) return <>Hoje: <strong>{today.studied_min} de {today.goal_min} min</strong> · {goalLeftText(today)}</>
   const items = today.items_count ?? today.items?.length ?? 0
   return (
     <>
@@ -110,13 +123,13 @@ function goalText(today) {
 }
 
 /** Rodapé: meta de hoje, dias seguidos e shields (dados reais de /api/agenda e /api/streak). */
-function SessionFooter({ today, streak }) {
+function SessionFooter({ today, streak, finished }) {
   const pct = today?.goal_min ? Math.min(1, today.studied_min / today.goal_min) : 0
   const every = streak?.shield_every || 3
   return (
     <footer className="session-footer">
       <div className="session-footer-goal">
-        <span>{goalText(today)}</span>
+        <span>{goalText(today, finished)}</span>
         {today?.goal_min > 0 && (
           <span className="session-footer-bar" aria-hidden="true"><span style={{ width: `${pct * 100}%` }} /></span>
         )}
@@ -135,16 +148,27 @@ function SessionFooter({ today, streak }) {
   )
 }
 
-/** Botões da sessão: Pausar ou Continuar e Encerrar; no fim, Parar alarme e Voltar para hoje. */
+/**
+ * Botões da sessão: Pausar ou Continuar e Encerrar. No tempo esgotado: Parar alarme (enquanto toca) ou
+ * Voltar para hoje, Marcar como feito e +10 min. Os dois últimos esperam a sessão estar gravada.
+ */
 function SessionButtons({ phase, ringing, busy, error, act }) {
   if (phase === 'finished') {
+    const blocked = busy || !!error
     return (
       <>
-        {ringing && (
+        {ringing ? (
           <button type="button" className="btn btn-primary session-btn" onClick={act.silence}><BellOffIcon size={16} />Parar alarme</button>
+        ) : (
+          <button type="button" className="btn btn-primary session-btn" onClick={act.close} disabled={blocked}>
+            Voltar para hoje
+          </button>
         )}
-        <button type="button" className={`btn ${ringing ? 'btn-outline' : 'btn-primary'} session-btn`} onClick={act.close} disabled={busy || !!error}>
-          Voltar para hoje
+        <button type="button" className="btn btn-outline session-btn" onClick={act.markDone} disabled={blocked}>
+          Marcar como feito
+        </button>
+        <button type="button" className="btn btn-outline session-btn" onClick={act.extend} disabled={blocked}>
+          +10 min
         </button>
       </>
     )
@@ -167,10 +191,21 @@ function SessionButtons({ phase, ringing, busy, error, act }) {
   )
 }
 
-/** Linha abaixo dos botões: aviso do alarme, tempo pausado, minutos salvos ou erro ao salvar. */
-function SessionHint({ timer, now, busy, error, ringing, notifyState, onAllowNotify, act }) {
+/** Linha abaixo dos botões: aviso do alarme, tempo pausado, minutos concluídos ou erro ao salvar. */
+function SessionHint({ timer, now, busy, error, markError, ringing, notifyState, onAllowNotify, act }) {
   const finished = timer.phase === 'finished'
-  if (finished && busy) return <p className="session-hint">Salvando a sessão…</p>
+  if (finished && busy) return <p className="session-hint">{timer.saved ? 'Marcando o item como feito…' : 'Salvando a sessão…'}</p>
+  if (markError) {
+    return (
+      <div className="session-notice error" role="alert">
+        <div className="session-notice-text">
+          <strong>Não deu para marcar o item como feito</strong>
+          <span>A sessão já está salva. {markError}</span>
+        </div>
+        <button type="button" className="btn-text session-notice-link" onClick={act.markDone}>Tentar de novo</button>
+      </div>
+    )
+  }
   if (error) {
     return (
       <div className="session-notice error" role="alert">
@@ -184,8 +219,16 @@ function SessionHint({ timer, now, busy, error, ringing, notifyState, onAllowNot
     )
   }
   if (finished) {
-    const saved = `${timer.savedMinutes} min salvos`
-    return <output className="session-hint"><BellIcon />{ringing ? `Alarme tocando · ${saved}` : saved}</output>
+    return (
+      <>
+        <output className="session-hint session-done">
+          <BellIcon />
+          {ringing && <RingBars />}
+          {doneText(timer, ringing)}
+        </output>
+        <p className="session-explain"><strong>Marcar como feito</strong> {markDoneText(timer)}</p>
+      </>
+    )
   }
   if (timer.phase === 'paused') {
     return (
@@ -198,21 +241,28 @@ function SessionHint({ timer, now, busy, error, ringing, notifyState, onAllowNot
   return <AlarmNotice state={notifyState} onAllow={onAllowNotify} />
 }
 
-export default function SessionTimer({ timer, onChange, onClose, onSaved, today, streak, notifyState, onAllowNotify }) {
+export default function SessionTimer({
+  timer, onChange, onClose, onSaved, onExtend, today, streak, notifyState, onAllowNotify,
+}) {
   const [now, setNow] = useState(() => Date.now())
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [markError, setMarkError] = useState('')
   const [ringing, setRinging] = useState(false)
   const timerRef = useRef(timer)
-  const handlers = useRef({ onChange, onClose, onSaved })
+  const handlers = useRef({ onChange, onClose, onSaved, onExtend })
   const closing = useRef(false)
   const stopAlarm = useRef(null)
+  const notice = useRef(null)
   timerRef.current = timer
-  handlers.current = { onChange, onClose, onSaved }
+  handlers.current = { onChange, onClose, onSaved, onExtend }
 
+  // "Parar alarme" só silencia: o som para, a notificação some e a tela continua no tempo esgotado.
   const silence = useCallback(() => {
     stopAlarm.current?.()
     stopAlarm.current = null
+    closeNotice(notice.current)
+    notice.current = null
     setRinging(false)
   }, [])
 
@@ -229,7 +279,7 @@ export default function SessionTimer({ timer, onChange, onClose, onSaved, today,
       setRinging(true)
       setTimeout(() => setRinging(false), RING_MS)
       // Com a aba visível, a tela já avisa: a notificação do sistema é só para a aba em segundo plano.
-      if (document.hidden) notify('Tempo esgotado', `${t.title} · ${wholeMinutes(t, at)} min salvos`)
+      if (document.hidden) notice.current = notify('Tempo esgotado', `${t.title} · ${wholeMinutes(t, at)} min concluídos`)
     }
     setBusy(true)
     setError('')
@@ -254,10 +304,10 @@ export default function SessionTimer({ timer, onChange, onClose, onSaved, today,
     }
   }, [])
 
-  // Ao abrir (ou recarregar): sessão que acabou com a página fechada é gravada sem alarme.
+  // Ao abrir (ou recarregar): sessão que acabou com a página fechada é gravada sem alarme, e sessão já
+  // gravada só mostra o tempo esgotado. O alarme de uma sessão não toca de novo depois de recarregar.
   useEffect(() => {
-    const t = timerRef.current
-    if ((t.phase === 'finished' && !t.saved) || isExpired(t, Date.now())) complete()
+    if (onOpen(timerRef.current, Date.now()).save) complete()
   }, [complete])
 
   // Relógio da tela. Em aba de segundo plano o navegador atrasa este intervalo, mas o tempo vem de Date.now().
@@ -286,7 +336,10 @@ export default function SessionTimer({ timer, onChange, onClose, onSaved, today,
     return () => document.removeEventListener('visibilitychange', onVisible)
   }, [complete])
 
-  useEffect(() => () => stopAlarm.current?.(), [])
+  useEffect(() => () => {
+    stopAlarm.current?.()
+    closeNotice(notice.current)
+  }, [])
 
   const paused = timer.phase === 'paused'
   const done = elapsed(timer, now)
@@ -299,6 +352,23 @@ export default function SessionTimer({ timer, onChange, onClose, onSaved, today,
     onClose()
   }
 
+  // "Marcar como feito": conclui o item inteiro (mesmo com horas sobrando), atualiza a agenda e volta ao
+  // card "Estudo de hoje", que já mostra o próximo item. A sessão já está gravada antes disso.
+  const markDone = async () => {
+    silence()
+    setBusy(true)
+    setMarkError('')
+    try {
+      await markItemDone(timer, api.setStatus)
+    } catch (e) {
+      setMarkError(e.message || 'Erro ao salvar')
+      setBusy(false)
+      return
+    }
+    await handlers.current.onSaved()
+    handlers.current.onClose()
+  }
+
   const act = {
     pause: () => onChange(pause(timer, Date.now())),
     resume: () => onChange(resume(timer, Date.now())),
@@ -306,10 +376,19 @@ export default function SessionTimer({ timer, onChange, onClose, onSaved, today,
     retry: () => complete(),
     silence,
     close,
+    markDone,
+    extend: () => {
+      silence()
+      onExtend(timer)
+    },
   }
+  const finished = timer.phase === 'finished'
+  let screenClass = 'session-screen'
+  if (paused) screenClass += ' paused'
+  if (finished) screenClass += ' finished'
 
   return (
-    <div className={`session-screen${paused ? ' paused' : ''}`} onPointerDown={unlockAudio}>
+    <div className={screenClass} onPointerDown={unlockAudio}>
       <section className="session-body" aria-label="Sessão de estudo">
         <div className="session-head">
           <span className="session-legend">{legend(timer)}</span>
@@ -328,11 +407,11 @@ export default function SessionTimer({ timer, onChange, onClose, onSaved, today,
           <div className="session-buttons">
             <SessionButtons phase={timer.phase} ringing={ringing} busy={busy} error={error} act={act} />
           </div>
-          <SessionHint timer={timer} now={now} busy={busy} error={error} ringing={ringing}
+          <SessionHint timer={timer} now={now} busy={busy} error={error} markError={markError} ringing={ringing}
             notifyState={notifyState} onAllowNotify={onAllowNotify} act={act} />
         </div>
       </section>
-      <SessionFooter today={today} streak={streak} />
+      <SessionFooter today={today} streak={streak} finished={finished} />
     </div>
   )
 }
