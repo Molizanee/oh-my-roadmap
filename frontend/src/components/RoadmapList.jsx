@@ -28,8 +28,8 @@ function Progress({ r, today }) {
         <p className="rl-note rl-expired">
           <AlertIcon />
           <span>
-            {r.status === 'active' ? <strong>Datas vencidas:</strong> : 'Datas vencidas:'} {line.text}.
-            {line.hint && ` ${line.hint}`}
+            {r.status === 'active' ? <strong>Datas vencidas:</strong> : 'Datas vencidas:'} {line.text}
+            {line.hint && `. ${line.hint}`}
           </span>
         </p>
       ) : (
