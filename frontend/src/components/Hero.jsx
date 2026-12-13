@@ -1,7 +1,8 @@
 import { fmtDate, fmtHours, fmtMin } from '../api.js'
 import StreakCard from './StreakCard.jsx'
+import { headerCaption, progressLine } from '../timeline.js'
 
-export default function Hero({ summary: s, streak, onLog }) {
+export default function Hero({ summary: s, plan, agenda, streak, onLog }) {
   const todayPct = s.today_goal_min ? Math.min(100, (s.today_studied_min / s.today_goal_min) * 100) : 100
   const itemsPct = s.items_total ? Math.round((s.items_done / s.items_total) * 100) : 0
   const fits = s.pace === 'no_ritmo'
@@ -14,9 +15,13 @@ export default function Hero({ summary: s, streak, onLog }) {
       <div className="container hero-inner">
         <div className="hero-top">
           <div className="hero-title">
-            <span className="caption-upper">Plano · {fmtDate(s.plan_start)} → {fmtDate(s.plan_end, true)}</span>
-            <h1 className="display-xl">Roadmap para um 10x AI Engineer</h1>
-            <p className="body-lead">{s.objective}. SWE, Data Engineering e AI em uma linha só, com meta diária de domingo a domingo.</p>
+            <span className="caption-upper">{plan ? headerCaption(plan) : 'Roadmap ativo'}</span>
+            <h1 className="display-xl">{plan?.title || 'Roadmap'}</h1>
+            {s.objective && <p className="body-lead">{s.objective}</p>}
+            <p className="caption muted hero-plan">
+              Plano de {fmtDate(s.plan_start, true)} a {fmtDate(s.plan_end, true)}
+              {progressLine(agenda, s) && <> · {progressLine(agenda, s)}</>}
+            </p>
             <div className="hero-ctas">
               <button className="btn btn-primary" onClick={onLog}>Registrar estudo de hoje</button>
               <a className="btn btn-outline" href="#roadmap">Ver o roadmap</a>
