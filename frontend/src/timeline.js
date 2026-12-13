@@ -83,8 +83,8 @@ export function headerCaption(plan) {
 /** "4/17 tópicos concluídos · 34 de 101 itens". Partes sem dado ficam de fora. */
 export function progressLine(agenda, summary) {
   const out = []
-  if (agenda && agenda.topics_total != null) out.push(`${agenda.topics_done}/${agenda.topics_total} tópicos concluídos`)
-  if (summary && summary.items_total != null) out.push(`${summary.items_done} de ${summary.items_total} itens`)
+  if (agenda?.topics_total != null) out.push(`${agenda.topics_done}/${agenda.topics_total} tópicos concluídos`)
+  if (summary?.items_total != null) out.push(`${summary.items_done} de ${summary.items_total} itens`)
   return out.join(' · ')
 }
 
@@ -163,16 +163,14 @@ export function dayCenterPct(plan, iso) {
 /** Rótulos de mês da faixa: o mês do início e cada dia 1 seguinte. */
 export function monthMarks(plan) {
   const out = [{ date: plan.start_date, label: MONTHS[parts(plan.start_date).m - 1], left: 0 }]
-  let { y, m } = parts(plan.start_date)
-  for (;;) {
-    m += 1
-    if (m > 12) {
-      m = 1
-      y += 1
-    }
-    const iso = `${y}-${String(m).padStart(2, '0')}-01`
+  const { y, m } = parts(plan.start_date)
+  // Meses contados a partir de janeiro do ano do início: 0 = jan desse ano, 12 = jan do seguinte.
+  for (let n = m; ; n++) {
+    const year = y + Math.floor(n / 12)
+    const month = (n % 12) + 1
+    const iso = `${year}-${String(month).padStart(2, '0')}-01`
     if (daysBetween(iso, plan.end_date) < 0) return out
-    out.push({ date: iso, label: MONTHS[m - 1], left: pct(plan, iso) })
+    out.push({ date: iso, label: MONTHS[month - 1], left: pct(plan, iso) })
   }
 }
 
@@ -183,7 +181,7 @@ export function planRangeLabel(plan) {
 
 /** Texto da linha "Meta do dia": horas da meta, "Off" ou "—" fora do plano. */
 export function goalLabel(day) {
-  if (!day || !day.in_plan) return '—'
+  if (!day?.in_plan) return '—'
   if (day.kind === 'off' || !day.goal_min) return 'Off'
   return fmtMin(day.goal_min)
 }
