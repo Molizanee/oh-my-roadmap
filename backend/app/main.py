@@ -8,9 +8,9 @@ from pathlib import Path
 from typing import Annotated, Literal
 from zoneinfo import ZoneInfo, available_timezones
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import AwareDatetime, BaseModel, Field
 
 from . import agenda, engine, streak
 from .db import close_pool, get_conn, init_db, open_pool
@@ -222,6 +222,9 @@ class SessionIn(BaseModel):
     node_id: str | None = None
     item_id: str | None = None
     note: str = Field(default="", max_length=500)
+    # Início da sessão do timer: chave de idempotência. Duas abas que gravam a mesma sessão mandam o
+    # mesmo valor, e só a primeira entra. O registro manual não manda.
+    started_at: AwareDatetime | None = None
 
 
 class PlanIn(BaseModel):
@@ -738,7 +741,7 @@ def list_sessions(day: date | None = None):
 
 
 @app.post("/api/sessions", status_code=201, responses=errors(404, 422, 503))
-def add_session(body: SessionIn):
+def add_session(body: SessionIn, response: Response):
     with get_conn() as conn:
         t = today(load_roadmap(conn)["timezone"])
         day = body.day or t
@@ -752,10 +755,16 @@ def add_session(body: SessionIn):
             node_id = node_id or item["node_id"]
         if node_id and not conn.execute("SELECT 1 FROM nodes WHERE id = %s", (node_id,)).fetchone():
             raise HTTPException(404, "Tópico não encontrado")
-        return conn.execute(
-            "INSERT INTO sessions (day, minutes, node_id, item_id, note) VALUES (%s,%s,%s,%s,%s) RETURNING *",
-            (day, body.minutes, node_id, body.item_id, body.note.strip()),
+        row = conn.execute(
+            "INSERT INTO sessions (day, minutes, node_id, item_id, note, started_at) VALUES (%s,%s,%s,%s,%s,%s) "
+            "ON CONFLICT (started_at) DO NOTHING RETURNING *",
+            (day, body.minutes, node_id, body.item_id, body.note.strip(), body.started_at),
         ).fetchone()
+        if row is None:
+            # A mesma sessão já foi gravada (outra aba ou um novo envio): devolve a que existe, sem erro.
+            response.status_code = 200
+            row = conn.execute("SELECT * FROM sessions WHERE started_at = %s", (body.started_at,)).fetchone()
+        return row
 
 
 @app.delete("/api/sessions/{session_id}", status_code=204)
