@@ -13,12 +13,14 @@ from zoneinfo import ZoneInfo, available_timezones
 
 import psycopg
 from fastapi import FastAPI, HTTPException, Query, Request, Response
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from psycopg.types.json import Jsonb
 from pydantic import AfterValidator, AwareDatetime, BaseModel, BeforeValidator, Field, StringConstraints
 
-from . import agenda, engine, streak
+from . import agenda, engine, importer, streak
 from .db import EXAMPLE_TZ, close_pool, get_conn, init_db, open_pool
 
 STATIC_DIR = Path(os.environ.get("STATIC_DIR", Path(__file__).resolve().parent.parent / "static"))
@@ -37,6 +39,7 @@ NO_GOAL_TYPE = "Tipo de dia sem meta ou inexistente"
 _ERRORS = {
     404: "Não encontrado",
     409: "O plano mudou em outra aba desde que a tela abriu",
+    413: "O corpo da requisição passa de 1 MB",
     422: "Dado inválido (datas, tipo de dia, meta ou período)",
     503: "Plano ainda não criado no banco",
 }
@@ -57,7 +60,19 @@ async def lifespan(_app: FastAPI):
         close_pool()
 
 
-app = FastAPI(title="Oh My Roadmap", lifespan=lifespan)
+# Corpo de no máximo 1 MB em toda a API (413 acima disso), com ou sem Content-Length. O maior
+# pedido de hoje (50 materiais) tem cerca de 110 KB; a importação manda até 256 KB de texto.
+MAX_BODY = 1_048_576
+app = FastAPI(title="Oh My Roadmap", lifespan=lifespan, max_body_size=MAX_BODY)
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_request(request: Request, exc: RequestValidationError) -> JSONResponse:
+    """Texto que não é Unicode válido (ex.: surrogate solto) não volta na resposta: ecoar o valor
+    quebraria a resposta (500). Os outros erros de validação seguem o formato padrão."""
+    if any(e.get("type") == "string_unicode" for e in exc.errors()):
+        return JSONResponse(status_code=422, content={"detail": "Dado inválido: texto com caractere não permitido"})
+    return await request_validation_exception_handler(request, exc)
 
 
 @app.exception_handler(psycopg.DataError)
@@ -176,7 +191,7 @@ def roadmap_rows(conn, roadmap_id: str):
         dict(r)
         for r in conn.execute(
             """SELECT i.id, i.node_id, i.title, i.hours, i.position, COALESCE(p.status, 'pending') AS status,
-                      p.completed_at
+                      p.completed_at, i.source_url
                FROM items i LEFT JOIN progress p ON p.item_id = i.id
                WHERE i.roadmap_id = %s ORDER BY i.node_id, i.position""",
             (roadmap_id,),
@@ -206,6 +221,7 @@ def agenda_nodes(nodes: list[dict], tz: str) -> list[agenda.Node]:
                     status=it["status"],
                     estimate_min=engine.estimate_min(it["hours"]),
                     completed_on=it["completed_at"].astimezone(zone).date() if it["completed_at"] else None,
+                    link=it["source_url"],
                 )
                 for it in n["items"]
             ],
@@ -280,11 +296,13 @@ MAX_ITEMS = 3000  # itens por roadmap
 MAX_MATERIALS = 50  # materiais por trilha
 NEW_TOPIC_HOURS = 1  # tópico criado pela tela: 1 item de 1 h, com o mesmo nome
 NAME_RULE = "Dê um nome de 1 a 120 caracteres."
+ITEMS_LIMIT = "Limite de 3.000 itens por roadmap."
 LINK_RULE = "Use um link que comece com https://"
 
 
 def _no_nul(value: str) -> str:
-    if "\x00" in value:
+    """NUL e surrogate sozinho (\\ud800 a \\udfff, que não vira UTF-8) são recusados com 422."""
+    if "\x00" in value or any(importer.is_surrogate(ch) for ch in value):
         raise ValueError("Texto com caractere não permitido")
     return value
 
@@ -1133,10 +1151,34 @@ class NewPeriodIn(BaseModel):
     label: str = Field(default="", max_length=200)
 
 
-class NewSectionIn(BaseModel):
-    """Trilha do roadmap novo: cada tópico nasce com 1 item de 1 h, com o mesmo nome."""
+class ItemIn(BaseModel):
+    """Item que veio da importação: título, horas (padrão 1 h; o .json pode trazer de 0,25 a 100) e
+    link opcional (só https)."""
     title: Name
-    topics: list[Name] = Field(default_factory=list, max_length=MAX_NODES)
+    hours: float = Field(default=NEW_TOPIC_HOURS, ge=0.25, le=100, allow_inf_nan=False)
+    url: Annotated[str, Field(max_length=2000), AfterValidator(_https_link)] = ""
+
+
+class TopicIn(BaseModel):
+    """Tópico com os itens dele (vindo da importação)."""
+    title: Name
+    items: list[ItemIn] = Field(min_length=1, max_length=importer.MAX_TOPICS_PER_SECTION)
+
+
+def topic_items(topic: "str | TopicIn") -> list[ItemIn]:
+    """Os itens de um tópico do rascunho: o tópico só com nome nasce com 1 item de 1 h, com o mesmo nome."""
+    return topic.items if isinstance(topic, TopicIn) else [ItemIn(title=topic)]
+
+
+def topic_title(topic: "str | TopicIn") -> str:
+    return topic.title if isinstance(topic, TopicIn) else topic
+
+
+class NewSectionIn(BaseModel):
+    """Trilha do roadmap novo. O tópico só com nome nasce com 1 item de 1 h, com o mesmo nome; o
+    tópico da importação traz os itens dele."""
+    title: Name
+    topics: list[Name | TopicIn] = Field(default_factory=list, max_length=MAX_NODES)
     materials: list[MaterialIn] = Field(default_factory=list, max_length=MAX_MATERIALS)
 
 
@@ -1163,6 +1205,8 @@ def new_plan(rid: str, body: NewDraftIn) -> engine.Plan:
         raise HTTPException(422, "Informe as metas dos 3 tipos de dia com meta")
     if sum(len(s.topics) for s in body.sections) > MAX_NODES:
         raise HTTPException(422, f"Limite de {MAX_NODES} tópicos por roadmap.")
+    if sum(len(topic_items(t)) for s in body.sections for t in s.topics) > MAX_ITEMS:
+        raise HTTPException(422, ITEMS_LIMIT)
     ids = {k: f"{rid}-{suffix}" for k, (suffix, _) in NEW_DAY_TYPES.items()}
     types = {
         ids[k]: {"id": ids[k], "kind": k, "name": name, "topics_per_day": None,
@@ -1183,7 +1227,7 @@ def new_plan(rid: str, body: NewDraftIn) -> engine.Plan:
 @app.post("/api/roadmaps/preview", responses=errors(422, 503))
 def preview_new_roadmap(body: NewDraftIn):
     """Prévia "Como vai ficar" da tela "Novo roadmap", sem gravar nada. Com tópicos, a previsão
-    usa o mesmo cálculo da lista de roadmaps (1 h por tópico); sem tópicos, não há previsão."""
+    usa o mesmo cálculo da lista de roadmaps (as horas dos itens); sem tópicos, não há previsão."""
     with get_conn() as conn:
         t = today(load_roadmap(conn)["timezone"])
         studied = studied_by_day(conn)
@@ -1198,7 +1242,7 @@ def preview_new_roadmap(body: NewDraftIn):
         "totals": engine.totals(plan),
         "segments": engine.segments(plan),
         "topics_total": len(nodes),
-        "hours_total": len(nodes) * NEW_TOPIC_HOURS,
+        "hours_total": round(sum(it["hours"] for n in nodes for it in n["items"]), 2),
         "projected_finish": finish,
         "pace": engine.pace(finish, plan.end) if nodes else None,
         "days_late": max((date.fromisoformat(finish) - plan.end).days, 0) if finish else None,
@@ -1208,8 +1252,9 @@ def preview_new_roadmap(body: NewDraftIn):
 def new_nodes(body: NewDraftIn) -> list[dict]:
     """Os tópicos do rascunho no formato do motor, na ordem das trilhas (a ordem de estudo)."""
     return [
-        {"id": f"n{i}", "items": [{"id": f"i{i}", "hours": NEW_TOPIC_HOURS, "status": "pending"}]}
-        for i, _ in enumerate(t for s in body.sections for t in s.topics)
+        {"id": f"n{i}", "items": [{"id": f"i{i}-{j}", "hours": it.hours, "status": "pending"}
+                                  for j, it in enumerate(topic_items(t))]}
+        for i, t in enumerate(t for s in body.sections for t in s.topics)
     ]
 
 
@@ -1274,7 +1319,7 @@ def material_out(m: MaterialIn) -> dict:
 
 
 def write_new_content(conn, rid: str, sections: list[NewSectionIn]) -> None:
-    """Trilhas, tópicos (1 item de 1 h cada) e materiais do roadmap novo. A posição dos tópicos é
+    """Trilhas, tópicos (com os itens deles) e materiais do roadmap novo. A posição dos tópicos é
     a ordem de estudo: trilha por trilha, na ordem da tela."""
     npos = 0
     for spos, s in enumerate(sections):
@@ -1284,22 +1329,30 @@ def write_new_content(conn, rid: str, sections: list[NewSectionIn]) -> None:
                VALUES (%s, %s, '', %s, %s, %s)""",
             (sid, s.title, spos, Jsonb([material_out(m) for m in s.materials]), rid),
         )
-        for title in s.topics:
-            insert_node(conn, rid, sid, title, npos)
+        for topic in s.topics:
+            insert_node(conn, rid, sid, topic_title(topic), npos, topic_items(topic))
             npos += 1
 
 
-def insert_node(conn, rid: str, section_id: str, title: str, position: int) -> None:
+def insert_node(conn, rid: str, section_id: str, title: str, position: int,
+                items: list[ItemIn] | None = None) -> None:
+    """Tópico novo com os itens dele; sem itens, 1 item de 1 h com o mesmo nome."""
     nid = new_id("n")
     conn.execute(
         """INSERT INTO nodes (id, section_id, title, description, materials, position, roadmap_id)
            VALUES (%s, %s, %s, '', '[]'::jsonb, %s, %s)""",
         (nid, section_id, title, position, rid),
     )
-    conn.execute(
-        "INSERT INTO items (id, node_id, title, hours, position, roadmap_id) VALUES (%s, %s, %s, %s, 0, %s)",
-        (new_id("i"), nid, title, NEW_TOPIC_HOURS, rid),
-    )
+    insert_items(conn, rid, nid, items or [ItemIn(title=title)], 0)
+
+
+def insert_items(conn, rid: str, node_id: str, items: list[ItemIn], first: int) -> None:
+    for pos, it in enumerate(items, first):
+        conn.execute(
+            """INSERT INTO items (id, node_id, title, hours, position, roadmap_id, source_url)
+               VALUES (%s, %s, %s, %s, %s, %s, %s)""",
+            (new_id("i"), node_id, it.title, it.hours, pos, rid, it.url or None),
+        )
 
 
 def edit_roadmap(conn) -> str:
@@ -1315,8 +1368,16 @@ def edit_roadmap(conn) -> str:
     return rid
 
 
-def check_limits(conn, rid: str, sections: int = 0, nodes: int = 0) -> None:
-    """Trilhas, tópicos e itens a mais não passam dos limites. Tópico novo traz 1 item."""
+def check_limits(conn, rid: str, sections: int = 0, nodes: int = 0, items: int | None = None) -> None:
+    """Trilhas, tópicos e itens a mais não passam dos limites (422). Sem `items`, cada tópico novo
+    traz 1 item."""
+    reason = limit_reason(conn, rid, sections, nodes, nodes if items is None else items)
+    if reason:
+        raise HTTPException(422, reason)
+
+
+def limit_reason(conn, rid: str, sections: int, nodes: int, items: int) -> str | None:
+    """O motivo de passar do limite, ou None se cabe."""
     n = conn.execute(
         """SELECT (SELECT count(*) FROM sections WHERE roadmap_id = %(r)s) AS s,
                   (SELECT count(*) FROM nodes WHERE roadmap_id = %(r)s) AS n,
@@ -1324,11 +1385,12 @@ def check_limits(conn, rid: str, sections: int = 0, nodes: int = 0) -> None:
         {"r": rid},
     ).fetchone()
     if n["s"] + sections > MAX_SECTIONS:
-        raise HTTPException(422, f"Limite de {MAX_SECTIONS} trilhas por roadmap.")
+        return f"Limite de {MAX_SECTIONS} trilhas por roadmap."
     if n["n"] + nodes > MAX_NODES:
-        raise HTTPException(422, f"Limite de {MAX_NODES} tópicos por roadmap.")
-    if n["i"] + nodes > MAX_ITEMS:
-        raise HTTPException(422, f"Limite de {MAX_ITEMS} itens por roadmap.")
+        return f"Limite de {MAX_NODES} tópicos por roadmap."
+    if n["i"] + items > MAX_ITEMS:
+        return ITEMS_LIMIT
+    return None
 
 
 def check_section(conn, rid: str, section_id: str, status: int = 404) -> None:
@@ -1615,6 +1677,154 @@ def delete_node(node_id: str):
             "DELETE FROM nodes WHERE id = %s AND roadmap_id = %s RETURNING id", (node_id, rid)
         ).fetchone() is None:
             raise HTTPException(404, NO_NODE)
+        return sections_out(conn, rid)
+
+
+# ---------------------------------------------------------------- importar roadmap (#47, PR D)
+#
+# O navegador lê o arquivo e manda o texto num JSON (nada de multipart, nada gravado em disco). O
+# app não acessa nenhum site. Cada seção do arquivo vira um tópico e cada tópico do arquivo vira
+# um item. parse e preview só leem; o apply grava tudo numa transação.
+
+IMPORT_CHANGED = "O roadmap ativo mudou em outra aba. Volte ao passo 1 e importe de novo."
+
+
+class ImportParseIn(BaseModel):
+    kind: Literal["md", "text", "json"]
+    filename: str = Field(default="", max_length=255)
+    content: str
+
+
+class ImportTargetIn(BaseModel):
+    """Para onde vai a seção: tópico novo numa trilha que existe ("section"), trilha nova com o
+    nome da seção ("new_section") ou os itens no fim de um tópico que existe ("node")."""
+    type: Literal["section", "new_section", "node"]
+    id: str = Field(default="", max_length=100)
+
+
+class ImportSectionIn(BaseModel):
+    title: Name
+    target: ImportTargetIn
+    items: list[ItemIn] = Field(min_length=1, max_length=importer.MAX_TOPICS_PER_SECTION)
+
+
+class ImportIn(BaseModel):
+    """Corpo da prévia e do apply: o roadmap ativo que o passo 3 mostrou e as seções escolhidas."""
+    roadmap_id: str = Field(max_length=100)
+    sections: list[ImportSectionIn] = Field(min_length=1, max_length=importer.MAX_SECTIONS)
+
+
+def import_counts(conn, rid: str, body: ImportIn) -> dict:
+    """Confere os destinos no roadmap `rid` (422 se a trilha ou o tópico não é dele) e conta o que
+    entra: trilhas, tópicos e itens novos."""
+    sections = {r["id"] for r in conn.execute("SELECT id FROM sections WHERE roadmap_id = %s", (rid,))}
+    nodes = {r["id"] for r in conn.execute("SELECT id FROM nodes WHERE roadmap_id = %s", (rid,))}
+    for s in body.sections:
+        if s.target.type == "section" and s.target.id not in sections:
+            raise HTTPException(422, NO_SECTION)
+        if s.target.type == "node" and s.target.id not in nodes:
+            raise HTTPException(422, NO_NODE)
+    return {
+        "sections": sum(s.target.type == "new_section" for s in body.sections),
+        "nodes": sum(s.target.type != "node" for s in body.sections),
+        "items": sum(len(s.items) for s in body.sections),
+        "hours": round(sum(it.hours for s in body.sections for it in s.items), 2),
+    }
+
+
+@app.post("/api/import/parse", responses=errors(413, 422, 503))
+def import_parse(body: ImportParseIn):
+    """Lê o texto e devolve seções, tópicos, avisos, linhas ignoradas e sugestões de "Juntar" com
+    trilhas e tópicos do roadmap ativo. Não grava nada."""
+    try:
+        out = importer.parse(body.kind, body.content)
+    except importer.ImportFailed as e:
+        raise HTTPException(422, str(e)) from None
+    with get_conn() as conn:
+        rid = load_roadmap(conn)["id"]
+        tracks = conn.execute("SELECT id, title FROM sections WHERE roadmap_id = %s ORDER BY position, id",
+                              (rid,)).fetchall()
+        nodes = conn.execute("SELECT id, title, section_id FROM nodes WHERE roadmap_id = %s ORDER BY position, id",
+                             (rid,)).fetchall()
+    out["roadmap_id"] = rid
+    out["suggestions"] = importer.suggestions(out["sections"], tracks, nodes)
+    return out
+
+
+@app.post("/api/import/preview", responses=errors(409, 422, 503))
+def import_preview(body: ImportIn):
+    """Passo 3: o que entra e a previsão de término antes e depois, com o mesmo cálculo do card.
+    Só leitura: não chama o edit_roadmap. Os tópicos novos entram depois dos que já existem; os
+    itens juntados entram no fim do tópico."""
+    with get_conn() as conn:
+        roadmap = load_roadmap(conn)
+        rid = roadmap["id"]
+        if rid != body.roadmap_id:
+            raise HTTPException(409, IMPORT_CHANGED)
+        counts = import_counts(conn, rid, body)
+        reason = limit_reason(conn, rid, counts["sections"], counts["nodes"], counts["items"])
+        plan = load_plan(conn, roadmap)
+        nodes = roadmap_rows(conn, rid)
+        studied = studied_by_day(conn)
+        logged = logged_by_item(item_minutes_by_day(conn, rid))
+    t = today(roadmap["timezone"])
+    _, before = engine.project(nodes, plan, studied, t, logged)
+    by_id = {n["id"]: n for n in nodes}
+    after = [{"id": n["id"], "items": list(n["items"])} for n in nodes]
+    after_by_id = {n["id"]: n for n in after}
+    for i, s in enumerate(body.sections):
+        new_items = [{"id": f"import-{i}-{j}", "hours": it.hours, "status": "pending"} for j, it in enumerate(s.items)]
+        if s.target.type == "node":
+            after_by_id[s.target.id]["items"] += new_items
+        else:
+            after.append({"id": f"import-{i}", "items": new_items})
+    _, finish = engine.project(after, plan, studied, t, logged)
+    return {
+        "roadmap_id": rid,
+        "topics_new": counts["nodes"],
+        "items_new": counts["items"],
+        "hours_new": counts["hours"],
+        "joined": [by_id[s.target.id]["title"] for s in body.sections if s.target.type == "node"],
+        "end_date": plan.end.isoformat(),
+        "finish_before": before,
+        "projected_finish": finish,
+        "pace": engine.pace(finish, plan.end),
+        "limit": reason,
+    }
+
+
+@app.post("/api/import/apply", status_code=201, responses=errors(409, 422, 503))
+def import_apply(body: ImportIn):
+    """Grava no roadmap ativo, numa transação só (um erro no meio não grava nada). Os ids saem do
+    servidor. Devolve as trilhas como ficaram."""
+    with get_conn() as conn:
+        rid = edit_roadmap(conn)
+        if rid != body.roadmap_id:
+            raise HTTPException(409, IMPORT_CHANGED)
+        counts = import_counts(conn, rid, body)
+        check_limits(conn, rid, sections=counts["sections"], nodes=counts["nodes"], items=counts["items"])
+        spos = conn.execute("SELECT COALESCE(max(position), -1) AS p FROM sections WHERE roadmap_id = %s",
+                            (rid,)).fetchone()["p"]
+        npos = conn.execute("SELECT COALESCE(max(position), -1) AS p FROM nodes WHERE roadmap_id = %s",
+                            (rid,)).fetchone()["p"]
+        for s in body.sections:
+            if s.target.type == "node":
+                last = conn.execute(
+                    "SELECT COALESCE(max(position), -1) AS p FROM items WHERE node_id = %s AND roadmap_id = %s",
+                    (s.target.id, rid),
+                ).fetchone()["p"]
+                insert_items(conn, rid, s.target.id, s.items, last + 1)
+                continue
+            section_id = s.target.id
+            if s.target.type == "new_section":
+                spos += 1
+                section_id = new_id("s")
+                conn.execute(
+                    "INSERT INTO sections (id, title, subtitle, position, roadmap_id) VALUES (%s, %s, '', %s, %s)",
+                    (section_id, s.title, spos, rid),
+                )
+            npos += 1
+            insert_node(conn, rid, section_id, s.title, npos, s.items)
         return sections_out(conn, rid)
 
 

@@ -34,6 +34,7 @@ class Item:
     status: str  # pending, in_progress, done, skipped
     estimate_min: int
     completed_on: date | None = None  # data de conclusão no fuso do roadmap
+    link: str | None = None  # link do item (items.source_url, só https), para o "Abrir link" do card
 
 
 @dataclass(frozen=True)
@@ -229,6 +230,7 @@ def _item_out(agenda: Agenda, nodes_by_id: dict[str, Node], s: Slot) -> dict:
         "session_min": session_min(left),
         "continued": s.continued,
         "finishes": s.finishes,
+        "link": it.link,
     }
 
 

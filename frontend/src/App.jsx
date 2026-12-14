@@ -6,6 +6,7 @@ import Timeline from './components/Timeline.jsx'
 import NodeDrawer from './components/NodeDrawer.jsx'
 import SessionModal from './components/SessionModal.jsx'
 import RoadmapForm from './components/RoadmapForm.jsx'
+import ImportScreen from './components/ImportScreen.jsx'
 import TodayCard from './components/TodayCard.jsx'
 import SessionTimer from './components/SessionTimer.jsx'
 import RoadmapList from './components/RoadmapList.jsx'
@@ -195,15 +196,19 @@ export default function App() {
   const [roadmaps, setRoadmaps] = useState(null)
   const [listError, setListError] = useState('')
   const [creating, setCreating] = useState(false)
+  // "Importar roadmap" (MOL-93) e o Novo roadmap aberto por ela, com trilhas e tópicos: { content, title }.
+  const [importing, setImporting] = useState(false)
+  const [imported, setImported] = useState(null)
   const [activating, setActivating] = useState(null) // { target, source: 'list' | 'created' }
   const [switching, setSwitching] = useState(false)
   const [switchError, setSwitchError] = useState('')
   // Com o timer aberto (nesta aba ou em outra), as telas por cima fecham e os botões ficam
   // desativados: nada reabre sozinho quando a sessão acaba.
-  if (timer && (editing || creating || activating)) {
+  if (timer && (editing || creating || activating || importing)) {
     setEditing(false)
     setCreating(false)
     setActivating(null)
+    setImporting(false)
   }
 
   const loadRoadmaps = useCallback(async () => {
@@ -221,6 +226,7 @@ export default function App() {
       setView(viewFromHash())
       setEditing(false)
       setCreating(false)
+      setImporting(false)
     }
     window.addEventListener('hashchange', onHash)
     return () => window.removeEventListener('hashchange', onHash)
@@ -237,11 +243,31 @@ export default function App() {
     if (id) document.getElementById(id)?.scrollIntoView()
   }, [view, loadRoadmaps])
 
-  const openCreate = () => setCreating(true)
+  const openCreate = () => {
+    setImported(null)
+    setCreating(true)
+  }
   const closeCreate = useCallback(() => {
     setCreating(false)
+    setImported(null)
     go(LIST_HASH)
   }, [])
+  const openImport = () => openWithFreshPlan(loadMain, () => setImporting(true))
+  const closeImport = useCallback(() => setImporting(false), [])
+  // "Adicionar à timeline": a tela principal recarrega com os tópicos novos.
+  const importApplied = async () => {
+    await Promise.all([reload(), loadRoadmaps()])
+    setImporting(false)
+  }
+  const importAsNew = (content, title) => {
+    setImporting(false)
+    setImported({ content, title: (title || '').slice(0, 120) })
+    setCreating(true)
+  }
+  const importAdjustGoals = () => {
+    setImporting(false)
+    openWithFreshPlan(loadMain, () => setEditing(true))
+  }
   const created = async (roadmap) => {
     await loadRoadmaps()
     setSwitchError('')
@@ -255,6 +281,7 @@ export default function App() {
   const closeDialog = useCallback(() => {
     setActivating(null)
     setCreating(false)
+    setImported(null)
     go(LIST_HASH)
   }, [])
   const confirmActivate = async () => {
@@ -271,7 +298,11 @@ export default function App() {
     reload()
   }
   const saved = useCallback(() => Promise.all([reload(), loadRoadmaps()]), [reload, loadRoadmaps])
-  const newPlan = useMemo(() => (creating && plan ? newRoadmapPlan(plan) : null), [creating, plan])
+  const newPlan = useMemo(() => {
+    if (!creating || !plan) return null
+    const fresh = newRoadmapPlan(plan)
+    return imported?.title ? { ...fresh, title: imported.title } : fresh
+  }, [creating, plan, imported])
   const activeRoadmap = roadmaps?.find((r) => r.status === 'active') || null
   const onList = view === 'list' && !timer
   const listToday = plan?.today || localIso()
@@ -285,13 +316,12 @@ export default function App() {
           </a>
           <nav className="nav-links" aria-label="Principal">
             {/* "Roadmaps" abre a lista e fica marcado só nela; "Hoje" e "Progresso" são atalhos da tela principal. */}
-            <a href="#roadmaps" aria-current={onList && !editing && !creating ? 'page' : undefined}>Roadmaps</a>
+            <a href="#roadmaps" aria-current={onList && !editing && !creating && !importing ? 'page' : undefined}>Roadmaps</a>
             <a href="#hoje">Hoje</a>
             <a href="#top">Progresso</a>
           </nav>
           <div className="nav-actions">
-            {/* Importar (MOL-93) ainda não tem fluxo: fica visível, sem ação. */}
-            <button className="btn btn-outline" type="button" aria-disabled="true" title="Em breve">
+            <button className="btn btn-outline" type="button" onClick={openImport} disabled={!plan || Boolean(timer)}>
               Importar roadmap
             </button>
             <button className="btn btn-primary" type="button" onClick={openCreate} disabled={!plan || Boolean(timer)}>
@@ -354,6 +384,7 @@ export default function App() {
           onStart={startSession}
           onMarkDone={(item) => setStatus(item.id, toggleStatus(item))}
           onToggle={(item) => setStatus(item.id, toggleStatus(item))}
+          onImport={openImport}
         />
         <footer className="footer">
           <div className="container">Objetivo: {summary?.objective}</div>
@@ -363,7 +394,12 @@ export default function App() {
 
       {editing && plan && !timer && <RoadmapForm plan={plan} onClose={closeEditing} onSaved={saved} />}
       {newPlan && !timer && (
-        <RoadmapForm key="novo" mode="create" plan={newPlan} onClose={closeCreate} onCreated={created} />
+        <RoadmapForm key={imported ? 'importado' : 'novo'} mode="create" plan={newPlan} initialContent={imported?.content}
+          onClose={closeCreate} onCreated={created} />
+      )}
+      {importing && plan && !timer && (
+        <ImportScreen activeTitle={plan.title} onClose={closeImport} onApplied={importApplied} onCreateNew={importAsNew}
+          onAdjustGoals={importAdjustGoals} />
       )}
       {activating && !timer && (
         <ActivateDialog

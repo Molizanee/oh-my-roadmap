@@ -295,10 +295,11 @@ export function needsConfirm(section, creating) {
 
 // ---------------------------------------------------------------- corpo do "Gerar timeline"
 
+// Tópico vindo da importação (MOL-93) leva os itens dele; o resto vai só com o nome (1 item de 1 h).
 export function sectionsBody(content) {
   return content.sections.map((s) => ({
     title: s.title,
-    topics: s.nodes.map((n) => n.title),
+    topics: s.nodes.map((n) => (n.importItems ? { title: n.title, items: n.importItems } : n.title)),
     materials: s.materials.map((m) => ({ kind: m.kind, title: m.title, url: m.url || '' })),
   }))
 }

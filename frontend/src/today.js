@@ -71,7 +71,7 @@ export function itemMeta(item) {
   return `${fmtMin(item.minutes)} hoje · faltam ${fmtMin(item.left_min)}`
 }
 
-/** Link do item no roadmap.sh. Hoje nenhum item tem; o campo chega com o Import (MOL-81). */
+/** Link do item (o `source_url` da importação, MOL-93): só https. */
 export function itemLink(item) {
   const url = item?.link
   return typeof url === 'string' && url.startsWith('https://') ? url : null

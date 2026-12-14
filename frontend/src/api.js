@@ -64,6 +64,10 @@ export const api = {
     request('/nodes', { method: 'POST', body: JSON.stringify({ section_id: sectionId, title }) }),
   editNode: (id, payload) => request(`/nodes/${enc(id)}`, { method: 'PUT', body: JSON.stringify(payload) }),
   deleteNode: (id) => request(`/nodes/${enc(id)}`, { method: 'DELETE' }),
+  // Importar roadmap (#47). parse e preview só leem; o apply grava no roadmap ativo numa transação.
+  importParse: (payload) => request('/import/parse', { method: 'POST', body: JSON.stringify(payload) }),
+  importPreview: (payload) => request('/import/preview', { method: 'POST', body: JSON.stringify(payload) }),
+  importApply: (payload) => request('/import/apply', { method: 'POST', body: JSON.stringify(payload) }),
 }
 
 function enc(id) {
