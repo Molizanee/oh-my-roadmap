@@ -13,8 +13,8 @@ test('o menu tem Roadmaps, Hoje e Progresso, sem Explorar', () => {
   const links = [...nav.matchAll(/<a href="(#[a-z]+)"[^>]*>([^<]+)<\/a>/g)].map((m) => [m[2], m[1]])
   assert.deepEqual(links, [['Roadmaps', '#roadmaps'], ['Hoje', '#hoje'], ['Progresso', '#top']])
   assert.doesNotMatch(nav, /Explorar/)
-  // "Roadmaps" abre a lista (MOL-92) e fica marcado só nela.
-  assert.match(nav, /href="#roadmaps" aria-current=\{onList && !editing && !creating \? 'page' : undefined\}/)
+  // "Roadmaps" abre a lista (MOL-92) e fica marcado só nela (não na tela de importar, MOL-93).
+  assert.match(nav, /href="#roadmaps" aria-current=\{onList && !editing && !creating && !importing \? 'page' : undefined\}/)
   assert.match(app, /const LIST_HASH = '#roadmaps'/)
   // "Hoje" e "Progresso" levam a partes da tela principal: o card "Estudo de hoje" e o topo.
   assert.match(timeline, /<section className="timeline" id="roadmap"/)
