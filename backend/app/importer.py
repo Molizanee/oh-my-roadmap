@@ -272,7 +272,8 @@ def parse_text(text: str) -> dict:
         if bare.startswith(("```", "~~~")):
             fence = not fence
             continue
-        if fence or not bare or thematic_break(bare):
+        # Linha só com espaço (inclusive NBSP, U+2028 e U+3000, comuns em texto copiado) é linha vazia.
+        if fence or not bare.strip() or thematic_break(bare):
             continue
         level, text = split_heading(bare)
         if level:
@@ -364,7 +365,11 @@ def summary(doc: Doc, rows: list[tuple[str, int, str]]) -> None:
     resto viram tópico. O número de página do fim sai."""
     for _, _, text in rows:
         text = strip_page(text)
-        first = text.split(maxsplit=1)[0]
+        words = text.split(maxsplit=1)
+        if not words:  # só espaço depois de tirar a página (ex.: NBSP antes do pontilhado)
+            doc.ignored += 1
+            continue
+        first = words[0]
         is_section = first.lower().rstrip(":.") in SECTION_WORDS or (
             LONE_NUMBER.fullmatch(first) is not None and len(text) > len(first))
         ok = doc.section(text) if is_section else doc.topic(text)

@@ -3,7 +3,9 @@
 Mesmo banco de partida do test_multi_roadmap_api (plano ai-engineer do seed, hoje 21/01/2027).
 Todo o conteúdo importado é inventado ("Seção A", "Tópico 1", https://exemplo.invalid).
 """
+import inspect
 import json
+import re
 
 import psycopg
 import pytest
@@ -116,6 +118,82 @@ def test_lone_surrogate_is_422_everywhere(client):
     r = client.post("/api/sections", content='{"title": "Trilha \\udfff"}', headers={"content-type": "application/json"})
     assert r.status_code == 422
     assert "caractere não permitido" in r.text
+
+
+def body_routes() -> list[tuple[str, str, type]]:
+    """(método, caminho, modelo do corpo) de cada rota da API que recebe corpo JSON."""
+    out = []
+    for route in main.app.routes:
+        model = getattr(route, "endpoint", None) and inspect.signature(route.endpoint).parameters.get("body")
+        if model is None:
+            continue
+        path = re.sub(r"\{[^}]+\}", "x", route.path)
+        out += [(m, path, model.annotation) for m in sorted(route.methods & {"POST", "PUT"})]
+    return out
+
+
+ROUTES = body_routes()
+BAD = "Dado inválido: texto com caractere não permitido"
+
+
+def send(client, method: str, path: str, raw: str):
+    return client.request(method, path, content=raw, headers={"content-type": "application/json"})
+
+
+def test_every_body_route_is_covered():
+    assert len(ROUTES) == 23
+    assert ("POST", "/api/import/apply", main.ImportIn) in ROUTES
+
+
+@pytest.mark.parametrize("method, path, model", ROUTES)
+def test_lone_surrogate_anywhere_in_a_bad_body_is_422_on_every_route(client, method, path, model):
+    """Surrogate solto num corpo com outro erro (tipo errado, chave extra, campo faltando): 422 com a
+    frase de caractere inválido, nunca 500. Nada é gravado."""
+    before = counts()
+    cases = ['["\\ud800"]']
+    if any(f.is_required() for f in model.model_fields.values()):  # chave extra com campo faltando
+        cases += ['{"\\ud800": 1}', '{"x": "\\udfff"}']
+    cases += [json.dumps({name: {"\ud800": 1}}) for name in model.model_fields]
+    for raw in cases:
+        r = send(client, method, path, raw)
+        assert r.status_code == 422, (raw, r.status_code, r.text)
+        assert r.json() == {"detail": BAD}, raw
+    assert counts() == before
+
+
+@pytest.mark.parametrize("method, path, model", ROUTES)
+def test_validation_errors_do_not_echo_the_input(client, method, path, model):
+    """Sem surrogate, o 422 lista os erros sem o valor recebido (`input`) nem o contexto (`ctx`)."""
+    for raw in ('["valor secreto"]', json.dumps({name: [{"v": "valor secreto"}] for name in model.model_fields})):
+        r = send(client, method, path, raw)
+        assert r.status_code == 422, (raw, r.text)
+        assert "valor secreto" not in r.text
+        for e in r.json()["detail"]:
+            assert set(e) == {"type", "loc", "msg"}
+
+
+@pytest.mark.parametrize("value", ["NaN", "Infinity", "-Infinity", "1e309"])
+def test_hours_not_finite_is_422_not_500(client, value):
+    raw = json.dumps(body()).replace("2.5", value)
+    for path in ("/api/import/preview", "/api/import/apply"):
+        r = send(client, "POST", path, raw)
+        assert r.status_code == 422, (path, r.text)
+
+
+@pytest.mark.parametrize("field", ["node_id", "item_id", "note"])
+def test_lone_surrogate_in_session_text_is_422(client, field):
+    before = counts()
+    raw = '{"day": "2027-01-21", "minutes": 10, "%s": "a\\ud800"}' % field
+    r = send(client, "POST", "/api/sessions", raw)
+    assert r.status_code == 422, r.text
+    assert r.json() == {"detail": BAD}
+    assert counts() == before
+
+
+def test_parse_text_with_unicode_space_lines(client):
+    for space in ("\u00a0", "\u2028", "\u3000"):
+        out = ok(client.post("/api/import/parse", json={"kind": "text", "content": f"Introdução\n{space}\nConclusão"}))
+        assert [t["title"] for t in out["sections"][0]["topics"]] == ["Introdução", "Conclusão"]
 
 
 def test_parse_writes_nothing(client):

@@ -149,6 +149,23 @@ def test_summary_without_sections_goes_to_sem_secao():
     assert titles(out) == [("Sem seção", ["Tópico 1", "Tópico 2"])]
 
 
+@pytest.mark.parametrize("space", [" ", " ", "　", " 　 \t"])
+def test_line_with_only_unicode_space_is_blank(space):
+    out = parse("text", f"Introdução\n{space}\nConclusão")
+    assert titles(out) == [("Sem seção", ["Introdução", "Conclusão"])]
+    assert out["ignored_lines"] == 0
+    out = parse("md", f"# Seção A\n- Tópico 1\n{space}\n- Tópico 2\n")
+    assert titles(out) == [("Seção A", ["Tópico 1", "Tópico 2"])]
+    assert out["ignored_lines"] == 0
+
+
+@pytest.mark.parametrize("space", [" ", " ", "　"])
+def test_summary_line_left_empty_by_the_page_number_is_ignored(space):
+    out = parse("text", f"Introdução\n{space}..... 12\nConclusão")
+    assert titles(out) == [("Sem seção", ["Introdução", "Conclusão"])]
+    assert out["ignored_lines"] == 1
+
+
 def test_page_number_rule():
     assert importer.strip_page("Tópico 1") == "Tópico 1"
     assert importer.strip_page("Tópico longo 12") == "Tópico longo"

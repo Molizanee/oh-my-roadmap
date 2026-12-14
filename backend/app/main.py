@@ -13,7 +13,6 @@ from zoneinfo import ZoneInfo, available_timezones
 
 import psycopg
 from fastapi import FastAPI, HTTPException, Query, Request, Response
-from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -66,20 +65,45 @@ MAX_BODY = 1_048_576
 app = FastAPI(title="Oh My Roadmap", lifespan=lifespan, max_body_size=MAX_BODY)
 
 
+BAD_TEXT = {"detail": "Dado inválido: texto com caractere não permitido"}
+
+
+def _has_bad_text(value) -> bool:
+    """Algum texto (valor ou chave, em qualquer nível) com surrogate solto, que não vira UTF-8."""
+    if isinstance(value, str):
+        return any(importer.is_surrogate(ch) for ch in value)
+    if isinstance(value, dict):
+        return any(_has_bad_text(k) or _has_bad_text(v) for k, v in value.items())
+    if isinstance(value, (list, tuple)):
+        return any(_has_bad_text(v) for v in value)
+    return False
+
+
 @app.exception_handler(RequestValidationError)
-async def invalid_request(request: Request, exc: RequestValidationError) -> JSONResponse:
-    """Texto que não é Unicode válido (ex.: surrogate solto) não volta na resposta: ecoar o valor
-    quebraria a resposta (500). Os outros erros de validação seguem o formato padrão."""
-    if any(e.get("type") == "string_unicode" for e in exc.errors()):
-        return JSONResponse(status_code=422, content={"detail": "Dado inválido: texto com caractere não permitido"})
-    return await request_validation_exception_handler(request, exc)
+async def invalid_request(_request: Request, exc: RequestValidationError) -> JSONResponse:
+    """422 sem ecoar o que veio no pedido: o valor recebido (`input`) e o contexto (`ctx`) saem da
+    resposta. Ecoar um surrogate solto ou um NaN quebraria a serialização (500). Com surrogate em
+    qualquer valor ou nome de campo, a resposta diz só que o texto tem caractere não permitido."""
+    errors = exc.errors()
+    if any(e.get("type") == "string_unicode" or _has_bad_text(e.get("loc")) or _has_bad_text(e.get("input"))
+           for e in errors):
+        return JSONResponse(status_code=422, content=BAD_TEXT)
+    detail = [{"type": e.get("type"), "loc": list(e.get("loc", ())), "msg": str(e.get("msg", ""))} for e in errors]
+    return JSONResponse(status_code=422, content={"detail": detail})
+
+
+@app.exception_handler(UnicodeEncodeError)
+async def unencodable_text(_request: Request, _exc: UnicodeEncodeError) -> JSONResponse:
+    """Rede de segurança: texto do pedido que não vira UTF-8 e chegou ao banco é dado inválido,
+    não erro do servidor. Nada é gravado (a transação volta)."""
+    return JSONResponse(status_code=422, content=BAD_TEXT)
 
 
 @app.exception_handler(psycopg.DataError)
 async def invalid_data(_request: Request, _exc: psycopg.DataError) -> JSONResponse:
     """Texto que o Postgres recusa (ex.: o caractere NUL) ou valor fora da faixa da coluna: é dado
     inválido do pedido, não erro do servidor. Nada é gravado (a transação volta)."""
-    return JSONResponse(status_code=422, content={"detail": "Dado inválido: texto com caractere não permitido"})
+    return JSONResponse(status_code=422, content=BAD_TEXT)
 
 
 # ---------------------------------------------------------------- helpers
@@ -339,9 +363,9 @@ class StatusIn(BaseModel):
 class SessionIn(BaseModel):
     day: date | None = None  # padrão: hoje no fuso do roadmap
     minutes: int = Field(gt=0, le=24 * 60)
-    node_id: str | None = None
-    item_id: str | None = None
-    note: str = Field(default="", max_length=500)
+    node_id: Annotated[str, AfterValidator(_no_nul)] | None = None
+    item_id: Annotated[str, AfterValidator(_no_nul)] | None = None
+    note: Annotated[str, Field(max_length=500), AfterValidator(_no_nul)] = ""
     # Início da sessão do timer: chave de idempotência. Duas abas que gravam a mesma sessão mandam o
     # mesmo valor, e só a primeira entra. O registro manual não manda.
     started_at: AwareDatetime | None = None

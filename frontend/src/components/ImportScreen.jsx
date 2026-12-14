@@ -403,7 +403,7 @@ function PlaceStep({ dest, setDest, activeTitle, sel, tracks }) {
   )
 }
 
-function ActivePanel({ preview, error, totals, applying, applyError, onApply, onBack, onAdjust }) {
+function ActivePanel({ preview, error, totals, applying, applyError, unknown, onApply, onSeeRoadmap, onBack, onAdjust }) {
   const out = imp.outText(totals)
   let body = <p className="caption muted">Calculando…</p>
   if (error) body = <p className="rf-error" role="alert">{error}</p>
@@ -438,10 +438,14 @@ function ActivePanel({ preview, error, totals, applying, applyError, onApply, on
       {body}
       {applyError && <p className="rf-error" role="alert">{applyError}</p>}
       <div className="im-buttons">
-        <button type="button" className="btn btn-primary" disabled={!preview || Boolean(preview.limit) || applying}
-          onClick={onApply}>
-          {applying ? 'Adicionando…' : 'Adicionar à timeline'}
-        </button>
+        {unknown
+          ? <button type="button" className="btn btn-primary" onClick={onSeeRoadmap}>Ver o roadmap</button>
+          : (
+            <button type="button" className="btn btn-primary" disabled={!preview || Boolean(preview.limit) || applying}
+              onClick={onApply}>
+              {applying ? 'Adicionando…' : 'Adicionar à timeline'}
+            </button>
+          )}
         <button type="button" className="btn btn-outline" onClick={onBack}>Voltar</button>
       </div>
       <Footnote>Nada é gravado antes de você confirmar.</Footnote>
@@ -511,6 +515,8 @@ export default function ImportScreen({ activeTitle, onClose, onApplied, onCreate
   const [dest, setDest] = useState('active')
   const [applying, setApplying] = useState(false)
   const [applyError, setApplyError] = useState('')
+  // A importação pode ter sido gravada sem a resposta chegar: não oferece "Adicionar" de novo.
+  const [applyUnknown, setApplyUnknown] = useState(false)
   const titleRef = useRef(null)
 
   useEffect(() => {
@@ -597,8 +603,13 @@ export default function ImportScreen({ activeTitle, onClose, onApplied, onCreate
     try {
       await api.importApply(JSON.parse(body))
     } catch (e) {
+      const { message, retry } = imp.applyFailure(e)
       setApplying(false)
-      setApplyError(imp.requestError(e))
+      setApplyError(message)
+      if (!retry) {
+        setApplyUnknown(true)
+        api.sections().then((out) => setTracks(out.sections)).catch(() => {})
+      }
       return
     }
     await onApplied()
@@ -625,7 +636,7 @@ export default function ImportScreen({ activeTitle, onClose, onApplied, onCreate
     main = <PlaceStep dest={dest} setDest={setDest} activeTitle={activeTitle} sel={sel} tracks={tracks} />
     panel = dest === 'active'
       ? <ActivePanel preview={preview} error={previewError} totals={totals} applying={applying} applyError={applyError}
-        onApply={apply} onBack={() => setStep(2)} onAdjust={onAdjustGoals} />
+        unknown={applyUnknown} onApply={apply} onSeeRoadmap={onApplied} onBack={() => setStep(2)} onAdjust={onAdjustGoals} />
       : <NewPanel content={fresh} totals={totals} onCreate={() => onCreateNew(fresh, parsed.title)} onBack={() => setStep(2)} />
   }
 

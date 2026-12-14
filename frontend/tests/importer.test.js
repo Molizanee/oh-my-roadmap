@@ -1,11 +1,11 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  BAD_TYPE, BODY_TOO_BIG, FILE_MAX, NEW_TRACK, NOT_UTF8, TOO_BIG, activeTopics, countText, decode, fileError,
-  finishText, ignoredText, importBody, initialSelection, join, kindOf, newContent, newText, outText, parsedText,
-  pasteError, planRows, previewText, renameSection, renameTopic, requestError, selectionText, selectionTotals,
-  setTarget, suggestionFor, suggestionText, targetFromValue, targetValue, toggleInclude, toggleKnown, toggleOpen,
-  toggleSectionKnown, undoJoin,
+  APPLY_UNKNOWN, BAD_TYPE, BODY_TOO_BIG, FILE_MAX, NEW_TRACK, NOT_UTF8, TOO_BIG, activeTopics, applyFailure,
+  countText, decode, fileError, finishText, ignoredText, importBody, initialSelection, join, kindOf, newContent,
+  newText, outText, parsedText, pasteError, planRows, previewText, renameSection, renameTopic, requestError,
+  selectionText, selectionTotals, setTarget, suggestionFor, suggestionText, targetFromValue, targetValue,
+  toggleInclude, toggleKnown, toggleOpen, toggleSectionKnown, undoJoin,
 } from '../src/importer.js'
 import { sectionsBody } from '../src/content.js'
 
@@ -61,6 +61,18 @@ test('requestError: 413, detalhe em texto, lista de erros e falha sem detalhe', 
   assert.equal(requestError({ status: 422, detail: [{ msg: 'x' }] }), 'Algum campo tem um valor inválido')
   assert.equal(requestError(new Error('Falhou')), 'Falhou')
   assert.equal(requestError(null), 'Não deu para importar. Tente de novo.')
+})
+
+test('applyFailure: 4xx deixa tentar de novo; sem resposta ou 5xx não oferece repetir', () => {
+  assert.deepEqual(applyFailure({ status: 409, detail: 'O roadmap ativo mudou.' }),
+    { message: 'O roadmap ativo mudou.', retry: true })
+  assert.deepEqual(applyFailure({ status: 422, detail: [{ msg: 'x' }] }),
+    { message: 'Algum campo tem um valor inválido', retry: true })
+  assert.equal(applyFailure({ status: 413 }).retry, true)
+  for (const e of [new TypeError('Failed to fetch'), { status: 500 }, { status: 502 }, { status: 503, detail: 'x' },
+    null, undefined]) {
+    assert.deepEqual(applyFailure(e), { message: APPLY_UNKNOWN, retry: false })
+  }
 })
 
 test('parsedText e ignoredText', () => {

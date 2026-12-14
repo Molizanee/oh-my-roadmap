@@ -60,6 +60,17 @@ export function pasteError(text) {
   return textBytes(text || '') > FILE_MAX ? TOO_BIG : ''
 }
 
+export const APPLY_UNKNOWN =
+  'Não deu para confirmar se a importação foi gravada. Veja o roadmap antes de importar de novo.'
+
+// Falha do "Adicionar à timeline". Um 4xx é recusa do servidor: nada foi gravado (o apply é uma
+// transação só) e dá para tentar de novo. Sem resposta ou com 5xx, o servidor pode ter gravado e a
+// resposta se perdido: repetir importaria tudo em dobro, então a tela não oferece repetir.
+export function applyFailure(e) {
+  if (e?.status >= 400 && e?.status < 500) return { message: requestError(e), retry: true }
+  return { message: APPLY_UNKNOWN, retry: false }
+}
+
 // Mensagem de uma chamada que falhou: o 413 vira uma frase clara; o resto usa o `detail` do servidor.
 export function requestError(e) {
   if (e?.status === 413) return BODY_TOO_BIG
