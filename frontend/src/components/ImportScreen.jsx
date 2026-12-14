@@ -2,16 +2,17 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api, fmtHours } from '../api.js'
 import { linkText } from '../content.js'
 import * as imp from '../importer.js'
-import { Chevron, Dot, NameInput } from './ContentBlocks.jsx'
+import { Chevron, Dot, ExternalIcon, NameInput } from './ContentBlocks.jsx'
 import './RoadmapForm.css'
 import './ImportScreen.css'
 
-// Tela "Importar roadmap" (MOL-93, PR D): Fonte, Escolher tópicos e Encaixar no plano. Nada é gravado
-// antes do "Adicionar à timeline" (roadmap ativo) ou do "Gerar timeline" do Novo roadmap. O texto do
-// arquivo aparece só como texto, nunca como HTML.
+// Tela "Importar roadmap" (MOL-93, PR D e E): Fonte, Escolher tópicos e Encaixar no plano. Nada é
+// gravado antes do "Adicionar à timeline" (roadmap ativo) ou do "Gerar timeline" do Novo roadmap. O texto
+// do arquivo aparece só como texto, nunca como HTML. Na aba "Link do roadmap.sh" o app só guarda o link:
+// o botão abre o site numa aba nova, e o app nunca acessa, baixa nem lê o roadmap.sh.
 
 const STEPS = ['Fonte', 'Escolher tópicos', 'Encaixar no plano']
-const LEAD = 'Traga um roadmap de um arquivo ou de um texto colado. Você revisa os tópicos, marca o que já sabe e vê a nova previsão antes de gravar.'
+const LEAD = 'Traga um roadmap de um arquivo, de um texto colado ou de um link do roadmap.sh. Você revisa os tópicos, marca o que já sabe e vê a nova previsão antes de gravar.'
 const LEAD_PLACE = 'Confira para onde os tópicos vão e o que muda na previsão antes de adicionar à timeline.'
 const PREVIEW_DELAY_MS = 300
 
@@ -76,9 +77,7 @@ function Tabs({ tab, onTab }) {
     <div className="im-tabs" role="tablist" aria-label="De onde vem o roadmap">
       {item('file', 'Arquivo')}
       {item('paste', 'Colar texto')}
-      <button type="button" role="tab" aria-selected="false" aria-disabled="true" className="im-tab off" title="Em breve">
-        Link do roadmap.sh <span className="im-soon">em breve</span>
-      </button>
+      {item('link', 'Link do roadmap.sh')}
     </div>
   )
 }
@@ -98,7 +97,50 @@ function FileCard({ file, parsed, onChange }) {
   )
 }
 
-function SourceStep({ tab, file, paste, busy, error, onFile, onPaste }) {
+function PasteField({ id, paste, error, onPaste, describedBy }) {
+  const ids = [describedBy, error ? 'im-erro' : ''].filter(Boolean).join(' ')
+  return (
+    <>
+      <textarea id={id} className="input im-textarea" value={paste} rows={12} spellCheck={false}
+        placeholder={'# Seção A\n- Tópico 1\n- Tópico 2'} aria-invalid={Boolean(error)}
+        aria-describedby={ids || undefined} onChange={(e) => onPaste(e.target.value)} />
+      {error && <p className="rf-error" id="im-erro" role="alert">{error}</p>}
+    </>
+  )
+}
+
+// Aba "Link do roadmap.sh": o link é só guardado. O botão é um link comum para uma aba nova; com o
+// link vazio ou inválido ele fica desligado. Nenhuma prévia é buscada do site.
+function LinkStep({ link, paste, error, onLink, onPaste }) {
+  const linkError = imp.roadmapLinkError(link)
+  const ok = imp.roadmapLinkOk(link)
+  return (
+    <div className="im-paste">
+      <label className="rf-label" htmlFor="im-link">Link do roadmap</label>
+      <div className="im-link-row">
+        <input id="im-link" className="input im-link-input" type="url" inputMode="url" autoComplete="off" spellCheck={false}
+          value={link} placeholder="https://roadmap.sh/exemplo" maxLength={imp.ROADMAP_LINK_MAX + 100}
+          aria-invalid={Boolean(linkError)} aria-describedby={linkError ? 'im-link-erro' : 'im-link-ajuda'}
+          onChange={(e) => onLink(e.target.value)} />
+        {ok ? (
+          <a className="btn btn-outline im-open" href={link.trim()} target="_blank" rel="noopener noreferrer">
+            Abrir no roadmap.sh <ExternalIcon />
+          </a>
+        ) : (
+          <span className="btn btn-outline im-open off" aria-disabled="true">Abrir no roadmap.sh <ExternalIcon /></span>
+        )}
+      </div>
+      {linkError
+        ? <p className="rf-error" id="im-link-erro" role="alert">{linkError}</p>
+        : <p className="caption muted" id="im-link-ajuda">O app guarda só este link. O botão abre o site em uma aba nova, e o app não lê nada de lá.</p>}
+      <label className="rf-label im-topics-label" htmlFor="im-topicos">Tópicos</label>
+      <p className="caption muted" id="im-topicos-ajuda">Copie do site os tópicos que você quer estudar e cole aqui.</p>
+      <PasteField id="im-topicos" paste={paste} error={error} onPaste={onPaste} describedBy="im-topicos-ajuda" />
+    </div>
+  )
+}
+
+function SourceStep({ tab, file, paste, link, busy, error, onFile, onPaste, onLink }) {
   const input = useRef(null)
   const [over, setOver] = useState(false)
   const pick = () => input.current?.click()
@@ -108,14 +150,12 @@ function SourceStep({ tab, file, paste, busy, error, onFile, onPaste }) {
     const f = e.dataTransfer.files?.[0]
     if (f) onFile(f)
   }
+  if (tab === 'link') return <LinkStep link={link} paste={paste} error={error} onLink={onLink} onPaste={onPaste} />
   if (tab === 'paste') {
     return (
       <div className="im-paste">
         <label className="rf-label" htmlFor="im-texto">Texto</label>
-        <textarea id="im-texto" className="input im-textarea" value={paste} rows={12} spellCheck={false}
-          placeholder={'# Seção A\n- Tópico 1\n- Tópico 2'} aria-invalid={Boolean(error)}
-          aria-describedby={error ? 'im-erro' : undefined} onChange={(e) => onPaste(e.target.value)} />
-        {error && <p className="rf-error" id="im-erro" role="alert">{error}</p>}
+        <PasteField id="im-texto" paste={paste} error={error} onPaste={onPaste} />
       </div>
     )
   }
@@ -145,7 +185,7 @@ function SourcePanel({ canGo, busy, onNext, onCancel }) {
         <div><dt>.md e .txt</dt><dd>Cada título (#) vira uma seção e cada linha de lista (-) vira um tópico.</dd></div>
         <div><dt>.json</dt><dd>Formato próprio do Oh My Roadmap, com seções, tópicos, horas e links.</dd></div>
         <div><dt>Texto colado</dt><dd>Mesma regra do .md. Um sumário com um item por linha também serve.</dd></div>
-        <div><dt>roadmap.sh</dt><dd>Em breve.</dd></div>
+        <div><dt>roadmap.sh</dt><dd>O app guarda só o link. Você abre o site e cola os tópicos aqui.</dd></div>
       </dl>
       <div className="im-buttons">
         <button type="button" className="btn btn-primary" disabled={!canGo || busy} onClick={onNext}>
@@ -505,6 +545,7 @@ export default function ImportScreen({ activeTitle, onClose, onApplied, onCreate
   const [tab, setTab] = useState('file')
   const [file, setFile] = useState({ name: '', parsed: null, error: '' })
   const [paste, setPaste] = useState('')
+  const [link, setLink] = useState('')
   const [pasteErr, setPasteErr] = useState('')
   const [busy, setBusy] = useState(false)
   const [parsed, setParsed] = useState(null)
@@ -535,10 +576,12 @@ export default function ImportScreen({ activeTitle, onClose, onApplied, onCreate
     api.sections().then((out) => setTracks(out.sections)).catch((e) => setTracksError(imp.requestError(e)))
   }, [])
 
-  const parse = useCallback(async (kind, content, filename) => {
+  const parse = useCallback(async (kind, content, filename, sourceUrl = '') => {
     setBusy(true)
     try {
-      return { out: await api.importParse({ kind, filename, content }), error: '' }
+      const payload = { kind, filename, content }
+      if (sourceUrl) payload.source_url = sourceUrl
+      return { out: await api.importParse(payload), error: '' }
     } catch (e) {
       return { out: null, error: imp.requestError(e) }
     } finally {
@@ -587,9 +630,11 @@ export default function ImportScreen({ activeTitle, onClose, onApplied, onCreate
       setPasteErr(tooBig)
       return
     }
-    const { out, error } = await parse('text', paste, '')
+    const fromLink = tab === 'link'
+    if (fromLink && !imp.roadmapLinkOk(link)) return
+    const { out, error } = await parse('text', paste, '', fromLink ? link.trim() : '')
     setPasteErr(error)
-    if (out) start(out, 'Texto colado')
+    if (out) start(out, fromLink ? 'Link do roadmap.sh' : 'Texto colado')
   }
 
   const body = useMemo(() => (parsed ? JSON.stringify(imp.importBody(parsed.roadmap_id, sel)) : ''), [parsed, sel])
@@ -615,7 +660,9 @@ export default function ImportScreen({ activeTitle, onClose, onApplied, onCreate
     await onApplied()
   }
 
-  const canGo = tab === 'file' ? Boolean(file.parsed) : paste.trim().length > 0
+  let canGo = paste.trim().length > 0
+  if (tab === 'file') canGo = Boolean(file.parsed)
+  else if (tab === 'link') canGo = canGo && imp.roadmapLinkOk(link)
   let main
   let panel
   if (step === 1) {
@@ -623,8 +670,8 @@ export default function ImportScreen({ activeTitle, onClose, onApplied, onCreate
       <>
         <p className="caption-upper">De onde vem o roadmap</p>
         <Tabs tab={tab} onTab={setTab} />
-        <SourceStep tab={tab} file={file} paste={paste} busy={busy} error={tab === 'file' ? file.error : pasteErr}
-          onFile={readFile} onPaste={(v) => { setPaste(v); setPasteErr('') }} />
+        <SourceStep tab={tab} file={file} paste={paste} link={link} busy={busy} error={tab === 'file' ? file.error : pasteErr}
+          onFile={readFile} onPaste={(v) => { setPaste(v); setPasteErr('') }} onLink={(v) => { setLink(v); setPasteErr('') }} />
       </>
     )
     panel = <SourcePanel canGo={canGo} busy={busy} onNext={next} onCancel={onClose} />

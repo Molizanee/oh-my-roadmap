@@ -343,6 +343,21 @@ def _https_link(value: str) -> str:
     return value
 
 
+ROADMAP_SH_RULE = "Este link não é do roadmap.sh. Use um link como https://roadmap.sh/exemplo"
+ROADMAP_SH_PREFIX = "https://roadmap.sh/"
+
+
+def _roadmap_sh_link(value: str) -> str:
+    """Link do roadmap.sh da importação: vazio ou https://roadmap.sh/..., sem espaço nem caractere
+    de controle. O app só guarda o link; nunca acessa o site."""
+    if not value:
+        return ""
+    if (not value.startswith(ROADMAP_SH_PREFIX) or urlsplit(value).hostname != "roadmap.sh"
+            or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in value)):
+        raise ValueError(ROADMAP_SH_RULE)
+    return value
+
+
 # Nome de trilha ou tópico: 1 a 120 caracteres depois de tirar os espaços das pontas.
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120), AfterValidator(_no_nul)]
 
@@ -1717,6 +1732,8 @@ class ImportParseIn(BaseModel):
     kind: Literal["md", "text", "json"]
     filename: str = Field(default="", max_length=255)
     content: str
+    # Aba "Link do roadmap.sh": o link só é guardado nos tópicos sem link próprio.
+    source_url: Annotated[str, Field(max_length=2000), AfterValidator(_roadmap_sh_link)] = ""
 
 
 class ImportTargetIn(BaseModel):
@@ -1770,6 +1787,10 @@ def import_parse(body: ImportParseIn):
                               (rid,)).fetchall()
         nodes = conn.execute("SELECT id, title, section_id FROM nodes WHERE roadmap_id = %s ORDER BY position, id",
                              (rid,)).fetchall()
+    if body.source_url:
+        for section in out["sections"]:
+            for topic in section["topics"]:
+                topic["url"] = topic["url"] or body.source_url
     out["roadmap_id"] = rid
     out["suggestions"] = importer.suggestions(out["sections"], tracks, nodes)
     return out

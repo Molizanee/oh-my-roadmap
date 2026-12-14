@@ -77,6 +77,16 @@ export function itemLink(item) {
   return typeof url === 'string' && url.startsWith('https://') ? url : null
 }
 
+/** Nome do atalho do item: "Abrir no roadmap.sh" só quando o site é exatamente roadmap.sh. */
+export function itemLinkLabel(url) {
+  try {
+    if (new URL(url).hostname === 'roadmap.sh') return 'Abrir no roadmap.sh'
+  } catch {
+    // Link que não dá para ler: rótulo genérico.
+  }
+  return 'Abrir link'
+}
+
 function firstOpen(days) {
   for (const day of days) {
     const item = day.items.find((it) => !isClosed(it))
