@@ -1474,6 +1474,9 @@ def delete_section(section_id: str):
         return sections_out(conn, rid)
 
 
+SET_MATERIALS = "UPDATE sections SET materials = %s WHERE id = %s AND roadmap_id = %s"
+
+
 def stored_material(m) -> dict | None:
     """Material como está no banco, no mesmo formato de material_out, para comparar com a tela."""
     if not isinstance(m, dict):
@@ -1509,7 +1512,7 @@ def put_materials(section_id: str, body: MaterialsIn):
         current = locked_materials(conn, rid, [section_id])[section_id]
         check_expected(conn, rid, current, body.expected)
         conn.execute(
-            "UPDATE sections SET materials = %s WHERE id = %s AND roadmap_id = %s",
+            SET_MATERIALS,
             (Jsonb([material_out(m) for m in body.materials]), section_id, rid),
         )
         return sections_out(conn, rid)
@@ -1532,11 +1535,11 @@ def move_material(body: MaterialMoveIn):
         if len(target) >= MAX_MATERIALS:
             raise HTTPException(422, f"Limite de {MAX_MATERIALS} materiais por trilha.")
         conn.execute(
-            "UPDATE sections SET materials = %s WHERE id = %s AND roadmap_id = %s",
+            SET_MATERIALS,
             (Jsonb([m for i, m in enumerate(source) if i != body.index]), body.from_section_id, rid),
         )
         conn.execute(
-            "UPDATE sections SET materials = %s WHERE id = %s AND roadmap_id = %s",
+            SET_MATERIALS,
             (Jsonb([*target, material_out(body.material)]), body.to_section_id, rid),
         )
         return sections_out(conn, rid)
