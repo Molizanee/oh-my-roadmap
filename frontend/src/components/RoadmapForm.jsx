@@ -182,8 +182,9 @@ export default function RoadmapForm({ plan, mode = 'edit', onClose, onSaved, onC
   }
 
   // Uma mudança nas trilhas: `local` muda o estado da tela; `remote` chama a rota e devolve o estado do
-  // servidor. No Editar roadmap a tela mostra a mudança na hora e, se a rota falhar, volta ao estado
-  // anterior com "Tentar de novo". `sectionId` é a trilha que mostra "Salvo" (sem ele, a trilha nova).
+  // servidor. No Editar roadmap a tela mostra a mudança na hora e, se a rota falhar, mostra o que está
+  // salvo no servidor (recoverFromFailure), com o aviso certo. `sectionId` é a trilha que mostra "Salvo"
+  // (sem ele, a trilha nova).
   const change = async (local, remote, sectionId = null) => {
     if (creating) {
       setContent((c) => local(c))
@@ -201,21 +202,20 @@ export default function RoadmapForm({ plan, mode = 'edit', onClose, onSaved, onC
       const added = out.sections.find((x) => !before.sections.some((b) => b.id === x.id))
       const id = sectionId || added?.id
       if (id) flash(id)
-    } catch {
-      setContent(before)
-      setFailure({ retry: () => change(local, remote, sectionId) })
+    } catch (e) {
+      const out = await ops.recoverFromFailure(e, api.sections)
+      setContent(out.sections ? { sections: out.sections } : before)
+      if (out.sections) {
+        contentChanged.current = true
+        setContentVersion((v) => v + 1)
+      }
+      setFailure({ message: out.message, retry: out.retry ? () => change(local, remote, sectionId) : null })
     } finally {
       setContentBusy(false)
     }
   }
 
   const sectionOf = (nodeId) => content.sections.find((x) => x.nodes.some((n) => n.id === nodeId))?.id
-  const putMaterials = (changes, first) => {
-    // A trilha que recebe o material grava primeiro, uma chamada depois da outra: se a segunda
-    // falhar, o material fica duplicado, mas não se perde.
-    const ids = [first, ...Object.keys(changes).filter((id) => id !== first)]
-    return ids.reduce((prev, id) => prev.then(() => api.saveMaterials(id, changes[id])), Promise.resolve(null))
-  }
   const actions = {
     addSection: (title) => change((c) => ops.addSection(c, title), () => api.addSection(title)),
     renameSection: (id, title) => change((c) => ops.renameSection(c, id, title), () => api.renameSection(id, title), id),
@@ -240,11 +240,13 @@ export default function RoadmapForm({ plan, mode = 'edit', onClose, onSaved, onC
       change((c) => ops.moveTopicTo(c, nodeId, toId), () => api.editNode(nodeId, { section_id: toId }), toId),
     saveMaterial: (m, from) => {
       const changes = ops.materialChanges(content, m, from)
-      return change((c) => ops.applyMaterialChanges(c, changes), () => putMaterials(changes, m.sectionId), m.sectionId)
+      const call = () => ops.saveMaterialCall(api, content, m, from)
+      return change((c) => ops.applyMaterialChanges(c, changes), call, m.sectionId)
     },
     removeMaterial: (sectionId, index) => {
       const changes = ops.removeMaterialChange(content, sectionId, index)
-      return change((c) => ops.applyMaterialChanges(c, changes), () => putMaterials(changes, sectionId), sectionId)
+      const call = () => ops.removeMaterialCall(api, content, sectionId, index)
+      return change((c) => ops.applyMaterialChanges(c, changes), call, sectionId)
     },
   }
 

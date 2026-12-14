@@ -16,7 +16,7 @@ from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from psycopg.types.json import Jsonb
-from pydantic import AfterValidator, AwareDatetime, BaseModel, Field, StringConstraints
+from pydantic import AfterValidator, AwareDatetime, BaseModel, BeforeValidator, Field, StringConstraints
 
 from . import agenda, engine, streak
 from .db import EXAMPLE_TZ, close_pool, get_conn, init_db, open_pool
@@ -309,7 +309,9 @@ class MaterialIn(BaseModel):
     kind: Literal["course", "book", "other"]
     title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200),
                      AfterValidator(_no_nul)]
-    url: Annotated[str, Field(max_length=2000), AfterValidator(_https_link)] = ""
+    # Sem link, a API devolve null: a lista que a tela recebeu volta igual (ex.: em `expected`).
+    url: Annotated[str, BeforeValidator(lambda v: "" if v is None else v), Field(max_length=2000),
+                   AfterValidator(_https_link)] = ""
 
 
 class StatusIn(BaseModel):
@@ -1259,6 +1261,7 @@ def create_roadmap(body: NewRoadmapIn):
 NO_SECTION = "Trilha não encontrada"
 NO_NODE = "Tópico não encontrado"
 CONTENT_CHANGED = 'O roadmap ativo mudou em outra aba. Feche e abra "Editar roadmap" de novo.'
+MATERIALS_CHANGED = "Os materiais mudaram em outra aba. A lista foi atualizada: confira e faça a mudança de novo."
 WRONG_ORDER = "A nova ordem precisa ter cada id da lista uma vez, sem faltar nem sobrar"
 
 
@@ -1395,6 +1398,19 @@ class NodeEditIn(BaseModel):
 
 class MaterialsIn(BaseModel):
     materials: list[MaterialIn] = Field(max_length=MAX_MATERIALS)
+    # A lista que a tela tinha antes da mudança: se o banco estiver diferente (outra aba gravou), 409.
+    expected: list[MaterialIn] = Field(max_length=MAX_MATERIALS)
+
+
+class MaterialMoveIn(BaseModel):
+    """Mover o material `index` da trilha `from_section_id` para o fim de `to_section_id`, já com o
+    nome, o tipo e o link de `material`. As duas listas esperadas vêm da tela."""
+    from_section_id: str = Field(max_length=100)
+    index: int = Field(ge=0, lt=MAX_MATERIALS)
+    to_section_id: str = Field(max_length=100)
+    material: MaterialIn
+    from_expected: list[MaterialIn] = Field(max_length=MAX_MATERIALS)
+    to_expected: list[MaterialIn] = Field(max_length=MAX_MATERIALS)
 
 
 @app.get("/api/sections", responses=errors(503))
@@ -1458,17 +1474,74 @@ def delete_section(section_id: str):
         return sections_out(conn, rid)
 
 
+SET_MATERIALS = "UPDATE sections SET materials = %s WHERE id = %s AND roadmap_id = %s"
+
+
+def stored_material(m) -> dict | None:
+    """Material como está no banco, no mesmo formato de material_out, para comparar com a tela."""
+    if not isinstance(m, dict):
+        return None
+    return {"kind": m.get("kind"), "title": m.get("title"), "url": m.get("url") or None}
+
+
+def locked_materials(conn, rid: str, section_ids: list[str]) -> dict[str, list]:
+    """Materiais das trilhas pedidas, travadas até o fim da transação. Trilha de outro roadmap: 404."""
+    rows = conn.execute(
+        "SELECT id, materials FROM sections WHERE roadmap_id = %s AND id = ANY(%s) FOR UPDATE",
+        (rid, section_ids),
+    ).fetchall()
+    found = {r["id"]: r["materials"] for r in rows}
+    if any(sid not in found for sid in section_ids):
+        raise HTTPException(404, NO_SECTION)
+    return found
+
+
+def check_expected(conn, rid: str, current: list, expected: list[MaterialIn]) -> None:
+    """A tela partiu de uma lista velha (outra aba gravou antes): 409 sem gravar nada, com as trilhas
+    como estão agora, para a tela mostrar a lista atual."""
+    if [stored_material(m) for m in current] != [material_out(m) for m in expected]:
+        raise HTTPException(409, {"message": MATERIALS_CHANGED, "sections": sections_out(conn, rid)["sections"]})
+
+
 @app.put("/api/sections/{section_id}/materials", responses=errors(404, 409, 422, 503))
 def put_materials(section_id: str, body: MaterialsIn):
-    """A lista inteira de materiais da trilha (adicionar, editar e remover mandam a lista nova)."""
+    """A lista inteira de materiais da trilha (adicionar, editar e remover mandam a lista nova), com a
+    lista que a tela tinha em `expected`."""
     with get_conn() as conn:
         rid = edit_roadmap(conn)
-        row = conn.execute(
-            "UPDATE sections SET materials = %s WHERE id = %s AND roadmap_id = %s RETURNING id",
+        current = locked_materials(conn, rid, [section_id])[section_id]
+        check_expected(conn, rid, current, body.expected)
+        conn.execute(
+            SET_MATERIALS,
             (Jsonb([material_out(m) for m in body.materials]), section_id, rid),
-        ).fetchone()
-        if row is None:
-            raise HTTPException(404, NO_SECTION)
+        )
+        return sections_out(conn, rid)
+
+
+@app.put("/api/materials/move", responses=errors(404, 409, 422, 503))
+def move_material(body: MaterialMoveIn):
+    """Troca a trilha de um material numa transação só: sai da origem e entra no fim do destino
+    juntos. Se algo falhar, nada muda, e o material nunca fica nas duas trilhas."""
+    if body.from_section_id == body.to_section_id:
+        raise HTTPException(422, "Para mudar o material na mesma trilha, salve a lista da trilha")
+    with get_conn() as conn:
+        rid = edit_roadmap(conn)
+        found = locked_materials(conn, rid, [body.from_section_id, body.to_section_id])
+        source, target = found[body.from_section_id], found[body.to_section_id]
+        check_expected(conn, rid, source, body.from_expected)
+        check_expected(conn, rid, target, body.to_expected)
+        if body.index >= len(source):
+            raise HTTPException(422, "Material não encontrado na trilha de origem")
+        if len(target) >= MAX_MATERIALS:
+            raise HTTPException(422, f"Limite de {MAX_MATERIALS} materiais por trilha.")
+        conn.execute(
+            SET_MATERIALS,
+            (Jsonb([m for i, m in enumerate(source) if i != body.index]), body.from_section_id, rid),
+        )
+        conn.execute(
+            SET_MATERIALS,
+            (Jsonb([*target, material_out(body.material)]), body.to_section_id, rid),
+        )
         return sections_out(conn, rid)
 
 

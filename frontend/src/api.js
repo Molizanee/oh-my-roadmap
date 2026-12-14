@@ -5,7 +5,11 @@ async function request(path, options = {}) {
   })
   if (!res.ok) {
     const body = await res.json().catch(() => ({}))
-    throw new Error(body.detail ? JSON.stringify(body.detail) : `Erro ${res.status}`)
+    const err = new Error(body.detail ? JSON.stringify(body.detail) : `Erro ${res.status}`)
+    // O status e o detail ficam no erro: o 409 dos materiais traz as trilhas como estão no servidor.
+    err.status = res.status
+    err.detail = body.detail
+    throw err
   }
   return res.status === 204 ? null : res.json()
 }
@@ -51,8 +55,11 @@ export const api = {
   orderSections: (ids) => request('/sections/order', { method: 'PUT', body: JSON.stringify({ ids }) }),
   orderNodes: (sectionId, ids) =>
     request(`/sections/${enc(sectionId)}/nodes/order`, { method: 'PUT', body: JSON.stringify({ ids }) }),
-  saveMaterials: (sectionId, materials) =>
-    request(`/sections/${enc(sectionId)}/materials`, { method: 'PUT', body: JSON.stringify({ materials }) }),
+  // `expected` é a lista que a tela tinha: se outra aba gravou antes, o servidor responde 409.
+  saveMaterials: (sectionId, materials, expected) =>
+    request(`/sections/${enc(sectionId)}/materials`, { method: 'PUT', body: JSON.stringify({ materials, expected }) }),
+  // Troca a trilha de um material numa transação só (sai da origem e entra no destino juntos).
+  moveMaterial: (payload) => request('/materials/move', { method: 'PUT', body: JSON.stringify(payload) }),
   addNode: (sectionId, title) =>
     request('/nodes', { method: 'POST', body: JSON.stringify({ section_id: sectionId, title }) }),
   editNode: (id, payload) => request(`/nodes/${enc(id)}`, { method: 'PUT', body: JSON.stringify(payload) }),

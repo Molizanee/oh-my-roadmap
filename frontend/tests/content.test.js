@@ -3,9 +3,11 @@ import assert from 'node:assert/strict'
 import {
   addSection, addTopic, allMaterials, applyMaterialChanges, emptyContent, headerText, limits, linkError,
   linkText, materialChanges, materialError, moveSection, moveTopic, moveTopicTo, nameError, needsConfirm, nodeText,
-  removeMaterialChange, removeSection, removeSectionText, removeTopic, removeTopicText, renameSection,
-  renameTopic, sectionText, sectionsBody, topicsText, totals,
+  MATERIALS_CONFLICT, recoverFromFailure, removeMaterialCall, removeMaterialChange, removeSection, removeSectionText,
+  removeTopic, removeTopicText, renameSection, renameTopic, SAVE_FAILED, SAVE_UNKNOWN, saveMaterialCall, sectionText,
+  sectionsBody, topicsText, totals,
 } from '../src/content.js'
+import { api } from '../src/api.js'
 
 // Dados de exemplo, fictícios.
 const COURSE = { kind: 'course', title: 'Curso de exemplo', url: 'https://exemplo.invalid/curso' }
@@ -145,4 +147,86 @@ test('corpo do "Gerar timeline": trilhas na ordem, tópicos por nome, link vazio
     { title: 'Trilha 2', topics: ['Tópico 4'], materials: [BOOK] },
   ])
   assert.deepEqual(sectionsBody(emptyContent()), [])
+})
+
+// ---------------------------------------------------------------- #54 e #55: gravação de materiais
+
+// Um api falso que guarda as chamadas: a tela nunca faz duas gravações para mover um material.
+function fakeApi() {
+  const calls = []
+  return {
+    calls,
+    saveMaterials: async (...args) => calls.push(['saveMaterials', ...args]),
+    moveMaterial: async (payload) => calls.push(['moveMaterial', payload]),
+  }
+}
+
+test('mudar a trilha de um material é uma chamada só, com as duas listas esperadas (#54)', async () => {
+  const c = sample()
+  const fake = fakeApi()
+  await saveMaterialCall(fake, c, { ...COURSE, title: ' Curso B ', sectionId: 's2' }, { sectionId: 's1', index: 0 })
+  assert.deepEqual(fake.calls, [['moveMaterial', {
+    from_section_id: 's1', index: 0, to_section_id: 's2', material: { ...COURSE, title: 'Curso B' },
+    from_expected: [COURSE], to_expected: [BOOK],
+  }]])
+})
+
+test('salvar e remover na mesma trilha mandam a lista nova e a que a tela tinha (#55)', async () => {
+  const c = sample()
+  const fake = fakeApi()
+  await saveMaterialCall(fake, c, { ...COURSE, title: 'Curso B', sectionId: 's1' }, { sectionId: 's1', index: 0 })
+  await saveMaterialCall(fake, c, { ...BOOK, title: 'Livro B', sectionId: 's2' }, null)
+  await removeMaterialCall(fake, c, 's2', 0)
+  assert.deepEqual(fake.calls, [
+    ['saveMaterials', 's1', [{ ...COURSE, title: 'Curso B' }], [COURSE]],
+    ['saveMaterials', 's2', [BOOK, { ...BOOK, title: 'Livro B' }], [BOOK]],
+    ['saveMaterials', 's2', [], [BOOK]],
+  ])
+})
+
+test('409 dos materiais: mostra as trilhas do servidor e avisa do conflito, sem recarregar (#55)', async () => {
+  const server = [{ id: 's1', title: 'Trilha 1', materials: [COURSE, BOOK], nodes: [] }]
+  const err = Object.assign(new Error('409'), { status: 409, detail: { message: MATERIALS_CONFLICT, sections: server } })
+  let reloads = 0
+  const out = await recoverFromFailure(err, async () => { reloads += 1 })
+  assert.deepEqual(out, { sections: server, message: MATERIALS_CONFLICT, retry: false })
+  assert.equal(reloads, 0)
+})
+
+test('outro 409 (roadmap ativo mudou): a tela fica e mostra o texto do servidor', async () => {
+  const err = Object.assign(new Error('409'), { status: 409, detail: 'O roadmap ativo mudou em outra aba.' })
+  let reloads = 0
+  const out = await recoverFromFailure(err, async () => { reloads += 1 })
+  assert.deepEqual(out, { sections: null, message: 'O roadmap ativo mudou em outra aba.', retry: false })
+  assert.equal(reloads, 0)
+})
+
+test('falha qualquer: recarrega as trilhas do servidor e não diz "Nada foi alterado" (#54)', async () => {
+  const server = [{ id: 's1', title: 'Trilha 1', materials: [COURSE], nodes: [] }]
+  const out = await recoverFromFailure(new TypeError('Failed to fetch'), async () => ({ sections: server }))
+  assert.deepEqual(out, { sections: server, message: SAVE_FAILED, retry: true })
+  assert.doesNotMatch(SAVE_FAILED, /Nada foi alterado/)
+  const lost = await recoverFromFailure(Object.assign(new Error('500'), { status: 500 }), async () => {
+    throw new Error('sem rede')
+  })
+  assert.deepEqual(lost, { sections: null, message: SAVE_UNKNOWN, retry: true })
+})
+
+test('api: o erro traz status e detail, e a gravação de materiais manda `expected`', async () => {
+  const sent = []
+  const original = globalThis.fetch
+  globalThis.fetch = async (url, options) => {
+    sent.push([url, options.method, JSON.parse(options.body)])
+    return { ok: false, status: 409, json: async () => ({ detail: { message: 'conflito', sections: [] } }) }
+  }
+  try {
+    await assert.rejects(api.saveMaterials('s1', [COURSE], []), (e) => e.status === 409 && e.detail.message === 'conflito')
+    await assert.rejects(api.moveMaterial({ index: 0 }), (e) => e.status === 409)
+  } finally {
+    globalThis.fetch = original
+  }
+  assert.deepEqual(sent, [
+    ['/api/sections/s1/materials', 'PUT', { materials: [COURSE], expected: [] }],
+    ['/api/materials/move', 'PUT', { index: 0 }],
+  ])
 })

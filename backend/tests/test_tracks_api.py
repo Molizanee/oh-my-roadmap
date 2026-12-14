@@ -55,6 +55,17 @@ def ok(r, status: int = 200) -> dict:
     return r.json()
 
 
+def move_body(src: str, dst: str, src_list: list, dst_list: list | None = None, index: int = 0,
+              material: dict | None = None) -> dict:
+    return {"from_section_id": src, "index": index, "to_section_id": dst, "material": material or COURSE,
+            "from_expected": src_list, "to_expected": dst_list or []}
+
+
+def materials_of(sid: str) -> list:
+    with connect_direct() as conn:
+        return conn.execute("SELECT materials FROM sections WHERE id = %s", (sid,)).fetchone()["materials"]
+
+
 # ---------------------------------------------------------------- leitura
 
 
@@ -245,12 +256,14 @@ def test_rename_topic_keeps_its_items(client):
 
 def test_materials_are_saved_per_section(client):
     sid = sections(client)["sections"][0]["id"]
-    out = ok(client.put(f"/api/sections/{sid}/materials", json={"materials": [COURSE, BOOK]}))
-    assert out["sections"][0]["materials"] == [COURSE, {**BOOK, "url": None}]
+    out = ok(client.put(f"/api/sections/{sid}/materials", json={"materials": [COURSE, BOOK], "expected": []}))
+    saved = out["sections"][0]["materials"]
+    assert saved == [COURSE, {**BOOK, "url": None}]
     long_ok = {**COURSE, "url": "https://exemplo.invalid/" + "a" * (2000 - 24)}
     assert len(long_ok["url"]) == 2000
-    ok(client.put(f"/api/sections/{sid}/materials", json={"materials": [long_ok]}))
-    out = ok(client.put(f"/api/sections/{sid}/materials", json={"materials": []}))
+    # A lista que a API devolveu (com url null) volta igual em `expected`.
+    ok(client.put(f"/api/sections/{sid}/materials", json={"materials": [long_ok], "expected": saved}))
+    out = ok(client.put(f"/api/sections/{sid}/materials", json={"materials": [], "expected": [long_ok]}))
     assert out["sections"][0]["materials"] == []
 
 
@@ -277,7 +290,9 @@ def test_ids_of_another_roadmap_are_404_or_422_and_change_nothing(client):
         ("delete", "/api/nodes/outro-n", None, 404),
         ("put", "/api/sections/outro-s", {"title": "x"}, 404),
         ("delete", "/api/sections/outro-s", None, 404),
-        ("put", "/api/sections/outro-s/materials", {"materials": [BOOK]}, 404),
+        ("put", "/api/sections/outro-s/materials", {"materials": [BOOK], "expected": []}, 404),
+        ("put", "/api/materials/move", move_body("outro-s", first, []), 404),
+        ("put", "/api/materials/move", move_body(first, "outro-s", []), 404),
         ("put", "/api/sections/outro-s/nodes/order", {"ids": ["outro-n"]}, 404),
         ("post", "/api/nodes", {"section_id": "outro-s", "title": "x"}, 422),
         ("put", f"/api/nodes/{node}", {"section_id": "outro-s"}, 422),
@@ -322,7 +337,7 @@ def test_invalid_names_are_422(client, title):
 ])
 def test_invalid_materials_are_422(client, material):
     sid = sections(client)["sections"][0]["id"]
-    r = client.put(f"/api/sections/{sid}/materials", json={"materials": [material]})
+    r = client.put(f"/api/sections/{sid}/materials", json={"materials": [material], "expected": []})
     assert r.status_code == 422, r.text
     assert sections(client)["sections"][0]["materials"] == []
 
@@ -472,3 +487,151 @@ def test_two_creates_at_once_do_not_pass_the_cap(client, monkeypatch):
         t.join(20)
     assert sorted(results) == [201, 422]
     assert len(roadmap_ids()) == main.MAX_ROADMAPS
+
+
+# ---------------------------------------------------------------- #54 e #55: materiais sem perda
+
+
+def two_sections(client) -> tuple[str, str]:
+    out = sections(client)["sections"]
+    return out[0]["id"], out[1]["id"]
+
+
+def test_stale_list_is_409_and_erases_nothing(client):
+    """#55: a aba A grava X; a aba B, que ainda via a lista vazia, tenta gravar Y. B recebe 409 com a
+    lista atual e X continua salvo."""
+    sid, _ = two_sections(client)
+    ok(client.put(f"/api/sections/{sid}/materials", json={"materials": [COURSE], "expected": []}))
+    r = client.put(f"/api/sections/{sid}/materials", json={"materials": [BOOK], "expected": []})
+    assert r.status_code == 409, r.text
+    detail = r.json()["detail"]
+    assert detail["message"] == main.MATERIALS_CHANGED
+    assert next(s for s in detail["sections"] if s["id"] == sid)["materials"] == [COURSE]
+    assert materials_of(sid) == [COURSE]
+    # Remover pela posição a partir da lista velha também não passa.
+    r = client.put(f"/api/sections/{sid}/materials", json={"materials": [], "expected": [BOOK]})
+    assert r.status_code == 409
+    assert materials_of(sid) == [COURSE]
+
+
+def test_materials_without_expected_are_422(client):
+    sid, _ = two_sections(client)
+    assert client.put(f"/api/sections/{sid}/materials", json={"materials": [COURSE]}).status_code == 422
+    assert materials_of(sid) == []
+
+
+def test_two_saves_at_once_with_the_same_list(client):
+    """#55 com as duas gravações ao mesmo tempo: a trava do roadmap põe uma depois da outra; a
+    primeira grava e a segunda dá 409, sem apagar o que a primeira gravou."""
+    sid, _ = two_sections(client)
+    results: dict[str, int] = {}
+
+    def run(title: str) -> None:
+        body = main.MaterialsIn(materials=[{**COURSE, "title": title}], expected=[])
+        try:
+            main.put_materials(sid, body)
+            results[title] = 200
+        except HTTPException as e:
+            results[title] = e.status_code
+
+    blocker = connect_direct()
+    try:
+        blocker.execute("UPDATE roadmaps SET title = title WHERE active")
+        threads = [threading.Thread(target=run, args=(t,)) for t in ("Material Um", "Material Dois")]
+        for t in threads:
+            t.start()
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            with connect_direct() as conn:
+                waiting = conn.execute(
+                    """SELECT count(*) AS n FROM pg_stat_activity
+                       WHERE wait_event_type = 'Lock' AND query LIKE 'UPDATE roadmaps SET seed_sync%%'"""
+                ).fetchone()["n"]
+            if waiting == 2:
+                break
+            time.sleep(0.05)
+        assert waiting == 2
+        blocker.commit()
+    finally:
+        blocker.close()
+    for t in threads:
+        t.join(20)
+    assert sorted(results.values()) == [200, 409]
+    winner = next(t for t, code in results.items() if code == 200)
+    assert materials_of(sid) == [{**COURSE, "title": winner}]
+
+
+def test_move_material_changes_both_tracks_at_once(client):
+    """#54: o material sai da origem e entra no fim do destino, já com a edição."""
+    src, dst = two_sections(client)
+    ok(client.put(f"/api/sections/{src}/materials", json={"materials": [COURSE, BOOK], "expected": []}))
+    ok(client.put(f"/api/sections/{dst}/materials", json={"materials": [BOOK], "expected": []}))
+    edited = {**COURSE, "title": "Curso fictício editado"}
+    stored = [COURSE, {**BOOK, "url": None}]
+    out = ok(client.put("/api/materials/move", json=move_body(src, dst, stored, [{**BOOK, "url": None}], 0, edited)))
+    got = {s["id"]: s["materials"] for s in out["sections"]}
+    assert got[src] == [{**BOOK, "url": None}]
+    assert got[dst] == [{**BOOK, "url": None}, edited]
+    assert (materials_of(src), materials_of(dst)) == (got[src], got[dst])
+    assert not seed_sync()
+
+
+def test_move_material_with_a_stale_list_is_409(client):
+    src, dst = two_sections(client)
+    ok(client.put(f"/api/sections/{src}/materials", json={"materials": [COURSE], "expected": []}))
+    # Outra aba pôs um material no destino depois que esta abriu.
+    ok(client.put(f"/api/sections/{dst}/materials", json={"materials": [BOOK], "expected": []}))
+    r = client.put("/api/materials/move", json=move_body(src, dst, [COURSE], []))
+    assert r.status_code == 409, r.text
+    assert (materials_of(src), materials_of(dst)) == ([COURSE], [{**BOOK, "url": None}])
+    r = client.put("/api/materials/move", json=move_body(src, dst, [], [{**BOOK, "url": None}]))
+    assert r.status_code == 409
+    assert (materials_of(src), materials_of(dst)) == ([COURSE], [{**BOOK, "url": None}])
+
+
+def test_move_material_second_write_fails_and_nothing_changes(client):
+    """#54: a gravação no destino falha depois da saída da origem. A transação volta inteira: o
+    material fica só na origem, nunca nas duas trilhas."""
+    src, dst = two_sections(client)
+    ok(client.put(f"/api/sections/{src}/materials", json={"materials": [COURSE], "expected": []}))
+    with connect_direct() as conn:
+        conn.execute(
+            """CREATE FUNCTION falha_no_destino() RETURNS trigger LANGUAGE plpgsql AS $$
+               BEGIN RAISE EXCEPTION 'falha simulada na segunda gravação'; END $$"""
+        )
+        conn.execute(
+            f"""CREATE TRIGGER falha_no_destino BEFORE UPDATE OF materials ON sections
+                FOR EACH ROW WHEN (NEW.id = '{dst}') EXECUTE FUNCTION falha_no_destino()"""  # noqa: S608
+        )
+    try:
+        body = main.MaterialMoveIn(**move_body(src, dst, [COURSE], []))
+        with pytest.raises(Exception, match="falha simulada"):
+            main.move_material(body)
+    finally:
+        with connect_direct() as conn:
+            conn.execute("DROP TRIGGER falha_no_destino ON sections")
+            conn.execute("DROP FUNCTION falha_no_destino()")
+    assert (materials_of(src), materials_of(dst)) == ([COURSE], [])
+
+
+def test_move_material_limits_and_bad_input(client, monkeypatch):
+    src, dst = two_sections(client)
+    ok(client.put(f"/api/sections/{src}/materials", json={"materials": [COURSE], "expected": []}))
+    ok(client.put(f"/api/sections/{dst}/materials", json={"materials": [BOOK], "expected": []}))
+    dst_list = [{**BOOK, "url": None}]
+    monkeypatch.setattr(main, "MAX_MATERIALS", 1)
+    r = client.put("/api/materials/move", json=move_body(src, dst, [COURSE], dst_list))
+    assert (r.status_code, r.json()["detail"]) == (422, "Limite de 1 materiais por trilha.")
+    monkeypatch.setattr(main, "MAX_MATERIALS", 50)
+    bad = [
+        move_body(src, src, [COURSE], [COURSE]),
+        move_body(src, dst, [COURSE], dst_list, index=1),
+        move_body(src, dst, [COURSE], dst_list, index=-1),
+        move_body(src, dst, [COURSE], dst_list, index=50),
+        move_body(src, dst, [COURSE], dst_list, material={**COURSE, "url": "http://exemplo.invalid"}),
+        move_body(src, dst, [COURSE] * 51, dst_list),
+    ]
+    for payload in bad:
+        r = client.put("/api/materials/move", json=payload)
+        assert r.status_code == 422, (payload, r.text)
+    assert (materials_of(src), materials_of(dst)) == ([COURSE], dst_list)
