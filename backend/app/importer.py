@@ -39,8 +39,6 @@ TOO_MANY_TOPICS = f"O arquivo passa de {MAX_TOPICS:,} tópicos.".replace(",", ".
 TOO_MANY_IN_SECTION = f"A seção {{}} passa de {MAX_TOPICS_PER_SECTION} tópicos."
 BAD_VERSION = "Versão do arquivo não suportada"
 
-HEADING = re.compile(r"(#{1,6})[ \t]+(.*)")
-LIST_ITEM = re.compile(r"([-*+]|\d{1,9}[.)])[ \t]+(.*)")
 LONE_NUMBER = re.compile(r"(?:\d{1,3}|[IVXLC]{1,7})\.?")
 SECTION_WORDS = {"capítulo", "capitulo", "chapter", "parte", "part", "módulo", "modulo", "module",
                  "seção", "secao", "section", "unidade", "unit"}
@@ -132,7 +130,7 @@ def strip_page(text: str) -> str:
     k = len(text)
     while k > 0 and len(text) - k < 4 and "0" <= text[k - 1] <= "9":
         k -= 1
-    if k == len(text) or k == 0 or not text[k - 1] in LEADERS:
+    if k == len(text) or k == 0 or text[k - 1] not in LEADERS:
         return text
     rest = text[:k].rstrip(LEADERS)
     leaders = text[len(rest):k]
@@ -276,13 +274,13 @@ def parse_text(text: str) -> dict:
             continue
         if fence or not bare or thematic_break(bare):
             continue
-        m = HEADING.fullmatch(bare)
-        if m:
-            rows.append(("h", len(m.group(1)), heading_text(m.group(2))))
+        level, text = split_heading(bare)
+        if level:
+            rows.append(("h", level, heading_text(text)))
             continue
-        m = LIST_ITEM.fullmatch(bare)
-        if m:
-            rows.append(("li", indent_width(line), m.group(2)))
+        text = list_item_text(bare)
+        if text is not None:
+            rows.append(("li", indent_width(line), text))
             continue
         rows.append(("p", 0, bare))
     if any(kind != "p" for kind, _, _ in rows):
@@ -290,6 +288,30 @@ def parse_text(text: str) -> dict:
     else:
         summary(doc, rows)
     return doc.result()
+
+
+def after_marker(bare: str, end: int) -> str | None:
+    """O texto depois do marcador que termina em `end`, se vier espaço ou tab logo depois."""
+    if end >= len(bare) or bare[end] not in " \t":
+        return None
+    return bare[end:].lstrip(" \t")
+
+
+def split_heading(bare: str) -> tuple[int, str]:
+    """"## Título" dá (2, "Título"); o que não é título dá (0, ""). De 1 a 6 "#" e espaço depois."""
+    level = len(bare) - len(bare.lstrip("#"))
+    text = after_marker(bare, level) if 1 <= level <= 6 else None
+    return (level, text) if text is not None else (0, "")
+
+
+def list_item_text(bare: str) -> str | None:
+    """Texto do item de lista ("- x", "* x", "+ x", "1. x", "2) x"); None se não é item."""
+    if bare[:1] in ("-", "*", "+"):
+        return after_marker(bare, 1)
+    digits = len(bare) - len(bare.lstrip("0123456789"))
+    if 1 <= digits <= 9 and bare[digits:digits + 1] in (".", ")"):
+        return after_marker(bare, digits + 1)
+    return None
 
 
 def has_own_topics(rows: list[tuple[str, int, str]]) -> bool:
@@ -314,21 +336,27 @@ def markdown(doc: Doc, rows: list[tuple[str, int, str]]) -> None:
             stack.clear()
             if level == title_level:
                 doc.title = doc.title_of(text)[0] or None
-            elif not doc.section(text):
-                doc.ignored += 1
+                continue
+            ok = doc.section(text)
         elif kind == "li":
-            while stack and stack[-1] >= level:
-                stack.pop()
-            depth = len(stack)
-            stack.append(level)
-            known = False
-            if text[:3] in ("[ ]", "[x]", "[X]") and (len(text) == 3 or text[3] in " \t"):
-                known = text[1] != " "
-                text = text[3:]
-            if not doc.topic(text, depth=depth, known=known):
-                doc.ignored += 1
+            ok = list_topic(doc, stack, level, text)
         else:
+            ok = False
+        if not ok:
             doc.ignored += 1
+
+
+def list_topic(doc: Doc, stack: list[int], indent: int, text: str) -> bool:
+    """Item de lista vira tópico. O depth vem dos recuos abertos; "[ ]" e "[x]" marcam "Já sei"."""
+    while stack and stack[-1] >= indent:
+        stack.pop()
+    depth = len(stack)
+    stack.append(indent)
+    known = False
+    if text[:3] in ("[ ]", "[x]", "[X]") and (len(text) == 3 or text[3] in " \t"):
+        known = text[1] != " "
+        text = text[3:]
+    return bool(doc.topic(text, depth=depth, known=known))
 
 
 def summary(doc: Doc, rows: list[tuple[str, int, str]]) -> None:
@@ -385,6 +413,7 @@ class JsonRoadmap(BaseModel):
         return self
 
 
+HOURS_RANGE = "use de 0,25 a 100"
 ERRORS = {
     "missing": "campo obrigatório",
     "extra_forbidden": "campo não reconhecido",
@@ -393,9 +422,9 @@ ERRORS = {
     "string_too_long": "texto longo demais",
     "too_short": "lista vazia",
     "too_long": "lista longa demais",
-    "greater_than_equal": "use de 0,25 a 100",
-    "less_than_equal": "use de 0,25 a 100",
-    "finite_number": "use de 0,25 a 100",
+    "greater_than_equal": HOURS_RANGE,
+    "less_than_equal": HOURS_RANGE,
+    "finite_number": HOURS_RANGE,
     "json_invalid": "o arquivo não é um JSON válido",
     "recursion_loop": "aninhamento fundo demais",
 }

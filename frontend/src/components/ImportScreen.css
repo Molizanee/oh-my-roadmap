@@ -97,6 +97,7 @@
 .im-option input { margin-top: 4px; accent-color: var(--color-ink); }
 .im-option > span { display: flex; flex-direction: column; gap: 4px; }
 .im-option-title { font-size: 15px; color: var(--color-ink); }
+.im-option-title small { display: block; }
 
 .im-plan { list-style: none; margin: 0; padding: 0 20px; }
 .im-plan li {

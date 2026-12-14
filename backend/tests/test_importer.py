@@ -185,8 +185,9 @@ def test_lone_surrogate_is_refused():
         with pytest.raises(ImportFailed, match="caractere não permitido"):
             parse(kind, "# Seção A\n- Tópico \ud800\n")
     raw = json.dumps({"format": "oh-my-roadmap", "version": 1, "sections": [{"title": "A", "topics": ["\\ud800"]}]})
+    raw = raw.replace("\\\\ud800", "\\ud800")
     with pytest.raises(ImportFailed):
-        parse("json", raw.replace("\\\\ud800", "\\ud800"))
+        parse("json", raw)
 
 
 def test_size_limit_256_kb_exact_and_one_above():
@@ -205,8 +206,9 @@ def test_size_limit_256_kb_exact_and_one_above():
 def test_line_limit_exact_and_one_above():
     lines = ["# Seção A"] + ["- Tópico 1"] + [""] * (importer.MAX_LINES - 2)
     assert len(parse("md", "\n".join(lines))["sections"]) == 1
+    too_many = "\n".join(lines + [""])
     with pytest.raises(ImportFailed, match="5.000 linhas"):
-        parse("md", "\n".join(lines + [""]))
+        parse("md", too_many)
 
 
 def test_line_over_4096_characters_is_ignored():
@@ -303,8 +305,9 @@ def test_json_integer_hours_are_accepted():
      "1.000 tópicos"),
 ])
 def test_json_errors_say_where(over, message):
+    raw = doc(**over)
     with pytest.raises(ImportFailed) as e:
-        parse("json", doc(**over))
+        parse("json", raw)
     assert message in str(e.value)
 
 
@@ -337,8 +340,9 @@ def test_json_links_only_https():
 
 
 def test_json_escaped_nul_is_refused():
+    raw = doc().replace("Tópico 1", "Tópico\\u0000 1")
     with pytest.raises(ImportFailed, match="caractere não permitido"):
-        parse("json", doc().replace("Tópico 1", "Tópico\\u0000 1"))
+        parse("json", raw)
 
 
 def test_json_empty_section_is_left_out_and_long_title_cut():

@@ -266,7 +266,7 @@ export default function App() {
   }
   const importAdjustGoals = () => {
     setImporting(false)
-    openWithFreshPlan(loadMain, () => setEditing(true))
+    return openWithFreshPlan(loadMain, () => setEditing(true))
   }
   const created = async (roadmap) => {
     await loadRoadmaps()

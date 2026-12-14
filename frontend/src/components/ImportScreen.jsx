@@ -360,9 +360,9 @@ function PlaceStep({ dest, setDest, activeTitle, sel, tracks }) {
   const option = (id, title, text) => (
     <label className={`im-option${dest === id ? ' on' : ''}`}>
       <input type="radio" name="im-destino" checked={dest === id} onChange={() => setDest(id)} />
-      <span>
-        <span className="im-option-title">{title}</span>
-        <span className="caption muted">{text}</span>
+      <span className="im-option-title">
+        {title}
+        <small className="caption muted">{text}</small>
       </span>
     </label>
   )
