@@ -63,6 +63,7 @@ app = FastAPI(title="Oh My Roadmap", lifespan=lifespan)
 
 
 BAD_TEXT = {"detail": "Dado inválido: texto com caractere não permitido"}
+ITEM_NOT_FOUND = "Item não encontrado"
 
 
 @app.exception_handler(psycopg.DataError)
@@ -486,7 +487,7 @@ def set_status(item_id: str, body: StatusIn):
     with get_conn() as conn:
         rid = load_roadmap(conn)["id"]
         if not conn.execute("SELECT 1 FROM items WHERE id = %s AND roadmap_id = %s", (item_id, rid)).fetchone():
-            raise HTTPException(404, "Item não encontrado")
+            raise HTTPException(404, ITEM_NOT_FOUND)
         completed = clock().replace(microsecond=0) if body.status == "done" else None
         conn.execute(
             """INSERT INTO progress (item_id, status, updated_at, completed_at, roadmap_id)
@@ -1064,7 +1065,7 @@ def add_session(body: SessionIn, response: Response):
                 "SELECT node_id FROM items WHERE id = %s AND roadmap_id = %s", (body.item_id, rid)
             ).fetchone()
             if item is None:
-                raise HTTPException(404, "Item não encontrado")
+                raise HTTPException(404, ITEM_NOT_FOUND)
             node_id = node_id or item["node_id"]
         if node_id and not conn.execute(
             "SELECT 1 FROM nodes WHERE id = %s AND roadmap_id = %s", (node_id, rid)
@@ -1111,7 +1112,7 @@ def open_session(body: OpenSessionIn):
         if active is None or not conn.execute(
             "SELECT 1 FROM items WHERE id = %s AND roadmap_id = %s", (body.item_id, active["id"])
         ).fetchone():
-            raise HTTPException(404, "Item não encontrado")
+            raise HTTPException(404, ITEM_NOT_FOUND)
         rid = active["id"]
         now = clock()
         conn.execute("DELETE FROM open_sessions WHERE updated_at <= %s", (now - OPEN_SESSION_TTL,))
