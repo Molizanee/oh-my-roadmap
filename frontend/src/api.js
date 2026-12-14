@@ -28,6 +28,10 @@ export const api = {
     request(`/items/${itemId}/status`, { method: 'PUT', body: JSON.stringify({ status }) }),
   addSession: (payload) => request('/sessions', { method: 'POST', body: JSON.stringify(payload) }),
   deleteSession: (id) => request(`/sessions/${id}`, { method: 'DELETE' }),
+  // #57: sessão do timer em andamento (começou, pausou, retomou) e fim dela. Ver timer.openSessionCalls.
+  openSession: (body) => request('/open-session', { method: 'PUT', body: JSON.stringify(body) }),
+  closeSession: (startedAt) =>
+    request(`/open-session?${new URLSearchParams({ started_at: startedAt })}`, { method: 'DELETE' }),
   plan: () => request('/plan'),
   saveGoal: (dayTypeId, goals) =>
     request(`/day-types/${encodeURIComponent(dayTypeId)}/goal`, { method: 'PUT', body: JSON.stringify(goals) }),

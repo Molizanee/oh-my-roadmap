@@ -45,6 +45,9 @@
 
 /* Diálogo "Tornar ativo" */
 .ad-overlay { z-index: 30; align-items: center; }
+/* #58: centro nos dois eixos, também com a página rolada e no celular. A margem automática vence o
+   align-items: flex-start do .overlay.center e vira 0 se o diálogo for mais alto que a tela (rola sem cortar). */
+.ad-overlay .ad { margin: auto; }
 .ad {
   position: static; margin: 0; border: 0; color: inherit;
   width: min(540px, 100%); padding: 36px; background: var(--color-surface); border-radius: 20px;

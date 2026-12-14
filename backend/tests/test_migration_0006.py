@@ -30,12 +30,12 @@ def test_0006_keeps_rows_and_drops_the_trigger():
         conn.commit()
         rows = old_rows(conn)
         assert len(conn.execute(TRIGGERS).fetchall()) == 5
-        assert mig.migrate(conn) == [6]
+        assert mig.migrate(conn, target=6) == [6]
         assert old_rows(conn) == rows
         assert conn.execute(TRIGGERS).fetchall() == []
         assert conn.execute("SELECT to_regprocedure('fill_roadmap_id()') AS f").fetchone()["f"] is None
         assert {r["materials"] for r in conn.execute("SELECT materials::text FROM sections")} == {"[]"}
-        assert mig.migrate(conn) == []  # M4: de novo, nada muda
+        assert mig.migrate(conn, target=6) == []  # M4: de novo, nada muda
         assert old_rows(conn) == rows
 
 

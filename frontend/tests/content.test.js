@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import {
   addSection, addTopic, allMaterials, applyMaterialChanges, emptyContent, headerText, limits, linkError,
   linkText, materialChanges, materialError, moveSection, moveTopic, moveTopicTo, nameError, needsConfirm, nodeText,
-  MATERIALS_CONFLICT, recoverFromFailure, removeMaterialCall, removeMaterialChange, removeSection, removeSectionText,
+  MATERIALS_CONFLICT, OPEN_SESSION_BLOCK, recoverFromFailure, removeDialog, removeMaterialCall, removeMaterialChange, removeSection, removeSectionText,
   removeTopic, removeTopicText, renameSection, renameTopic, SAVE_FAILED, SAVE_UNKNOWN, saveMaterialCall, sectionText,
   sectionsBody, topicsText, totals,
 } from '../src/content.js'
@@ -129,8 +129,25 @@ test('textos das confirmações de remover', () => {
   const section = { materials: [BOOK], nodes: [{ items: 3, with_progress: 2 }, { items: 2, with_progress: 0 }] }
   assert.equal(removeSectionText(section),
     'Saem junto 2 tópicos, 5 itens e 1 material. Dos 5 itens, 2 já têm progresso. O que você já estudou continua contando no total e na sequência.')
+  // #58: sem material a parte some; com 2 ou mais, "e N materiais".
   assert.equal(removeSectionText({ materials: [], nodes: [{ items: 1, with_progress: 0 }] }),
-    'Saem junto 1 tópico, 1 item e 0 materiais. Nenhum item tem progresso.')
+    'Saem junto 1 tópico e 1 item. Nenhum item tem progresso.')
+  assert.equal(removeSectionText({ materials: [BOOK, COURSE, BOOK], nodes: [{ items: 1, with_progress: 0 }] }),
+    'Saem junto 1 tópico, 1 item e 3 materiais. Nenhum item tem progresso.')
+})
+
+test('diálogo de remover: aviso normal e, recusado pelo servidor, o motivo (#57)', () => {
+  const node = { title: 'Tópico A1', items: 1, with_progress: 0 }
+  const section = { title: 'Trilha A', materials: [], nodes: [node] }
+  assert.deepEqual(removeDialog({ node, section }), {
+    title: 'Remover "Tópico A1"?', text: 'Este tópico tem 1 item. Nenhum item tem progresso. Os itens saem da timeline.',
+    note: 'Não dá para desfazer.', blocked: '', action: 'Remover tópico', cancel: 'Cancelar',
+  })
+  const blocked = removeDialog({ node, section, blocked: OPEN_SESSION_BLOCK })
+  assert.equal(blocked.blocked, 'Este tópico tem uma sessão de estudo aberta. Termine a sessão para remover.')
+  assert.equal(blocked.note, '')
+  assert.deepEqual([blocked.cancel, blocked.action], ['Fechar', 'Tentar de novo'])
+  assert.equal(removeDialog({ section }).action, 'Remover trilha')
 })
 
 test('confirmação só no Editar roadmap e só em trilha com conteúdo', () => {
@@ -199,6 +216,17 @@ test('outro 409 (roadmap ativo mudou): a tela fica e mostra o texto do servidor'
   const out = await recoverFromFailure(err, async () => { reloads += 1 })
   assert.deepEqual(out, { sections: null, message: 'O roadmap ativo mudou em outra aba.', retry: false })
   assert.equal(reloads, 0)
+})
+
+test('409 de sessão aberta: a lista volta como estava e o motivo vai para o diálogo (#57)', async () => {
+  const message = 'Esta trilha tem um tópico com uma sessão de estudo aberta. Termine a sessão para remover.'
+  const err = Object.assign(new Error('409'), { status: 409, detail: { message, reason: 'open_session' } })
+  let reloads = 0
+  const out = await recoverFromFailure(err, async () => { reloads += 1 })
+  assert.deepEqual(out, { sections: null, message: '', blocked: message, retry: false })
+  assert.equal(reloads, 0)
+  const bare = Object.assign(new Error('409'), { status: 409, detail: { reason: 'open_session' } })
+  assert.equal((await recoverFromFailure(bare, async () => {})).blocked, OPEN_SESSION_BLOCK)
 })
 
 test('falha qualquer: recarrega as trilhas do servidor e não diz "Nada foi alterado" (#54)', async () => {

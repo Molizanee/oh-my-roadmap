@@ -23,6 +23,8 @@ export const SAVE_UNKNOWN =
   'Não deu para salvar esta mudança nem conferir o que ficou salvo. Feche e abra "Editar roadmap" de novo.'
 export const MATERIALS_CONFLICT = 'Os materiais mudaram em outra aba. A lista foi atualizada: confira e faça a mudança de novo.'
 export const SAVED_NO_REPLY = 'A mudança foi salva, mas a resposta do servidor não chegou. A lista abaixo mostra o que está salvo agora.'
+// #57: o servidor recusa remover tópico (ou trilha) com sessão de estudo aberta; o texto dele vem no 409.
+export const OPEN_SESSION_BLOCK = 'Este tópico tem uma sessão de estudo aberta. Termine a sessão para remover.'
 export const CHANGED_ELSEWHERE =
   'A lista mudou em outra aba ou aparelho e não deu para confirmar esta mudança. A lista abaixo mostra o que está salvo agora: confira e, se precisar, faça a mudança de novo.'
 export const KINDS = [
@@ -295,6 +297,10 @@ export async function checkSaved(reload, before, wanted) {
 //   que não foi gravado ganha "Tentar de novo". Se nem a recarga der certo, diz que não deu para conferir.
 export async function recoverFromFailure(error, reload, before, wanted) {
   const detail = error?.detail
+  // #57: nada mudou no servidor. A lista volta como estava e o diálogo de remover explica o motivo.
+  if (error?.status === 409 && detail?.reason === 'open_session') {
+    return { sections: null, message: '', blocked: detail.message || OPEN_SESSION_BLOCK, retry: false }
+  }
   if (error?.status === 409 && Array.isArray(detail?.sections)) {
     return { sections: detail.sections, message: detail.message || MATERIALS_CONFLICT, retry: false }
   }
@@ -336,12 +342,28 @@ export function removeTopicText(node) {
 export function removeSectionText(section) {
   const items = section.nodes.reduce((a, n) => a + n.items, 0)
   const progress = section.nodes.reduce((a, n) => a + n.with_progress, 0)
-  const parts = [plural(section.nodes.length, 'tópico', 'tópicos'), plural(items, 'item', 'itens'),
-    plural(section.materials.length, 'material', 'materiais')]
-  const head = `Saem junto ${parts[0]}, ${parts[1]} e ${parts[2]}.`
+  const parts = [plural(section.nodes.length, 'tópico', 'tópicos'), plural(items, 'item', 'itens')]
+  // #58: sem material, a parte some ("1 tópico e 1 item"); com 1, "e 1 material"; com mais, "e N materiais".
+  if (section.materials.length) parts.push(plural(section.materials.length, 'material', 'materiais'))
+  const head = `Saem junto ${parts.slice(0, -1).join(', ')} e ${parts.at(-1)}.`
   if (!progress) return `${head} Nenhum item tem progresso.`
   const which = progress === 1 ? '1 já tem progresso' : `${progress} já têm progresso`
   return `${head} Dos ${plural(items, 'item', 'itens')}, ${which}. O que você já estudou continua contando no total e na sequência.`
+}
+
+// Diálogo de remover tópico ou trilha. `blocked` (#57) é o motivo que o servidor deu para não remover:
+// ele entra no lugar de "Não dá para desfazer." e os botões viram "Fechar" e "Tentar de novo".
+export function removeDialog(what) {
+  const view = {
+    title: `Remover "${(what.node || what.section).title}"?`,
+    text: what.node ? removeTopicText(what.node) : removeSectionText(what.section),
+    note: 'Não dá para desfazer.',
+    blocked: '',
+    action: what.node ? 'Remover tópico' : 'Remover trilha',
+    cancel: 'Cancelar',
+  }
+  if (!what.blocked) return view
+  return { ...view, note: '', blocked: what.blocked, action: 'Tentar de novo', cancel: 'Fechar' }
 }
 
 // Trilha vazia e sem material sai sem confirmação; no "Novo roadmap", nada pede confirmação.

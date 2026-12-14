@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   DOTS, KINDS, MATERIAL_TITLE_MAX, MAX_MATERIALS, NAME_MAX, NAME_RULE, SAVE_FAILED, URL_MAX, allMaterials, headerText,
-  limits, linkError, linkText, materialError, needsConfirm, nodeText, removeSectionText, removeTopicText, sectionText,
+  limits, linkError, linkText, materialError, needsConfirm, nodeText, removeDialog, sectionText,
 } from '../content.js'
 import { fmtHours } from '../api.js'
 import './RoadmapList.css'
@@ -98,19 +98,21 @@ function MenuButton({ label, open, onClick }) {
   )
 }
 
-function Confirm({ title, text, action, onConfirm, onCancel }) {
+function Confirm({ view, onConfirm, onCancel }) {
   const ref = useRef(null)
   useEffect(() => ref.current?.focus(), [])
   useEscape(onCancel)
   return (
     <div className="overlay center ad-overlay">
       <dialog className="ad" open aria-modal="true" aria-labelledby="ct-confirm-title">
-        <h2 className="ad-title" id="ct-confirm-title">{title}</h2>
-        <p className="ad-text">{text}</p>
-        <p className="ct-confirm-note">Não dá para desfazer.</p>
+        <h2 className="ad-title" id="ct-confirm-title">{view.title}</h2>
+        <p className="ad-text">{view.text}</p>
+        {view.blocked
+          ? <p className="ct-confirm-blocked" role="alert">{view.blocked}</p>
+          : <p className="ct-confirm-note">{view.note}</p>}
         <div className="ad-actions">
-          <button type="button" className="btn btn-outline" ref={ref} onClick={onCancel}>Cancelar</button>
-          <button type="button" className="btn ct-danger" onClick={onConfirm}>{action}</button>
+          <button type="button" className="btn btn-outline" ref={ref} onClick={onCancel}>{view.cancel}</button>
+          <button type="button" className="btn ct-danger" onClick={onConfirm}>{view.action}</button>
         </div>
       </dialog>
     </div>
@@ -234,7 +236,8 @@ function Section({ section, index, count, content, busy, saved, actions, ui, set
       ) : (
         <div className="ct-chips">
           {section.nodes.map((n) => (
-            <span key={n.id} className="ct-chip">{n.title}<span className="muted"> · {fmtHours(n.hours)}</span></span>
+            // #58: espaço fixo antes do ponto. Num inline-flex, o espaço comum do começo do span sumia.
+            <span key={n.id} className="ct-chip">{n.title}<span className="muted">&nbsp;· {fmtHours(n.hours)}</span></span>
           ))}
           <AddTopic {...addTopicProps} />
         </div>
@@ -255,11 +258,14 @@ export function TracksBlock({ content, creating, busy, saved, failure, actions }
     } else if (needsConfirm(what.section, creating)) setRemoving(what)
     else actions.removeSection(what.section.id)
   }
-  const confirmRemove = () => {
+  // #57: se o servidor recusar (sessão de estudo aberta), o diálogo volta com o motivo.
+  const confirmRemove = async () => {
     const what = removing
     setRemoving(null)
-    if (what.node) actions.removeTopic(what.node.id, what.section.id)
-    else actions.removeSection(what.section.id)
+    const out = what.node
+      ? await actions.removeTopic(what.node.id, what.section.id)
+      : await actions.removeSection(what.section.id)
+    if (out?.blocked) setRemoving({ node: what.node, section: what.section, blocked: out.blocked })
   }
 
   return (
@@ -303,9 +309,8 @@ export function TracksBlock({ content, creating, busy, saved, failure, actions }
       </p>
       {removing && (
         <Confirm
-          title={`Remover "${(removing.node || removing.section).title}"?`}
-          text={removing.node ? removeTopicText(removing.node) : removeSectionText(removing.section)}
-          action={removing.node ? 'Remover tópico' : 'Remover trilha'}
+          key={removing.blocked ? 'blocked' : 'ask'}
+          view={removeDialog(removing)}
           onConfirm={confirmRemove}
           onCancel={() => setRemoving(null)}
         />
