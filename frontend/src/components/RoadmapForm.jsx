@@ -183,33 +183,33 @@ export default function RoadmapForm({ plan, mode = 'edit', onClose, onSaved, onC
 
   // Uma mudança nas trilhas: `local` muda o estado da tela; `remote` chama a rota e devolve o estado do
   // servidor. No Editar roadmap a tela mostra a mudança na hora e, se a rota falhar, mostra o que está
-  // salvo no servidor (recoverFromFailure), com o aviso certo. `sectionId` é a trilha que mostra "Salvo"
-  // (sem ele, a trilha nova).
-  const change = async (local, remote, sectionId = null) => {
+  // salvo no servidor (ops.runChange), com o aviso certo. `sectionId` é a trilha que mostra "Salvo"
+  // (sem ele, a trilha nova). `verify`: "Tentar de novo", que confere o que está salvo antes de gravar.
+  const change = async (local, remote, sectionId = null, verify = false) => {
     if (creating) {
       setContent((c) => local(c))
       return
     }
     const before = content
-    setContent(local(before))
+    const wanted = local(before)
+    setContent(wanted)
     setContentBusy(true)
     setFailure(null)
     try {
-      const out = await remote()
-      setContent({ sections: out.sections })
-      contentChanged.current = true
-      setContentVersion((v) => v + 1)
-      const added = out.sections.find((x) => !before.sections.some((b) => b.id === x.id))
-      const id = sectionId || added?.id
-      if (id) flash(id)
-    } catch (e) {
-      const out = await ops.recoverFromFailure(e, api.sections)
+      const out = await ops.runChange({ before, wanted, remote, reload: api.sections, verify })
       setContent(out.sections ? { sections: out.sections } : before)
       if (out.sections) {
         contentChanged.current = true
         setContentVersion((v) => v + 1)
       }
-      setFailure({ message: out.message, retry: out.retry ? () => change(local, remote, sectionId) : null })
+      if (out.state === 'saved') {
+        const added = out.sections.find((x) => !before.sections.some((b) => b.id === x.id))
+        const id = sectionId || added?.id
+        if (id) flash(id)
+      }
+      if (out.message) {
+        setFailure({ message: out.message, retry: out.retry ? () => change(local, remote, sectionId, true) : null })
+      }
     } finally {
       setContentBusy(false)
     }

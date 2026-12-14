@@ -22,6 +22,9 @@ export const SAVE_FAILED = 'Não deu para salvar esta mudança. A lista abaixo m
 export const SAVE_UNKNOWN =
   'Não deu para salvar esta mudança nem conferir o que ficou salvo. Feche e abra "Editar roadmap" de novo.'
 export const MATERIALS_CONFLICT = 'Os materiais mudaram em outra aba. A lista foi atualizada: confira e faça a mudança de novo.'
+export const SAVED_NO_REPLY = 'A mudança foi salva, mas a resposta do servidor não chegou. A lista abaixo mostra o que está salvo agora.'
+export const CHANGED_ELSEWHERE =
+  'A lista mudou em outra aba ou aparelho e não deu para confirmar esta mudança. A lista abaixo mostra o que está salvo agora: confira e, se precisar, faça a mudança de novo.'
 export const KINDS = [
   ['course', 'Curso'],
   ['book', 'Livro'],
@@ -246,13 +249,51 @@ export function removeMaterialCall(api, content, sectionId, index) {
   return api.saveMaterials(sectionId, changes[sectionId], materialsOf(content, sectionId))
 }
 
+// Chave para comparar trilhas: ids, nomes, materiais e tópicos. Um id fora de `known` (o local da
+// tela ou o que o servidor acabou de criar) vira ''. Com `ordered` false a ordem dos tópicos dentro da
+// trilha não conta (mover para outra trilha guarda o lugar do tópico na ordem de estudo).
+function contentKey(sections, known, ordered) {
+  const id = (x) => (known.has(x) ? x : '')
+  return JSON.stringify(sections.map((s) => {
+    const nodes = s.nodes.map((n) => JSON.stringify([id(n.id), n.title]))
+    if (!ordered) nodes.sort((a, b) => a.localeCompare(b))
+    return [id(s.id), s.title, s.materials.map((m) => [m.kind, m.title, m.url || '']), nodes]
+  }))
+}
+
+// Depois de uma resposta perdida (#61, #62): as trilhas do servidor já têm a mudança ('saved'), estão
+// como antes dela ('unsaved') ou outra aba ou aparelho mudou a lista ('changed').
+export function savedState(sections, before, wanted) {
+  const known = new Set(before.sections.flatMap((s) => [s.id, ...s.nodes.map((n) => n.id)]))
+  const key = (list, ordered) => contentKey(list, known, ordered)
+  const now = key(sections, true)
+  if (now === key(wanted.sections, true)) return 'saved'
+  if (now === key(before.sections, true)) return 'unsaved'
+  const loose = key(sections, false)
+  if (loose === key(wanted.sections, false) && loose !== key(before.sections, false)) return 'saved'
+  return 'changed'
+}
+
+const OUTCOMES = {
+  saved: { message: SAVED_NO_REPLY, retry: false },
+  unsaved: { message: SAVE_FAILED, retry: true },
+  changed: { message: CHANGED_ELSEWHERE, retry: false },
+}
+
+// Recarrega as trilhas e compara com a tela antes (`before`) e com a mudança (`wanted`).
+export async function checkSaved(reload, before, wanted) {
+  const out = await reload()
+  const state = savedState(out.sections, before, wanted)
+  return { sections: out.sections, state, ...OUTCOMES[state] }
+}
+
 // Depois de uma falha no Editar roadmap, o que a tela mostra e diz. `sections` null: manter a tela.
 // - 409 dos materiais: as trilhas do próprio 409 e o aviso de conflito, sem "Tentar de novo".
 // - Outro 409 (o roadmap ativo mudou em outra aba): nada foi gravado; a tela fica e mostra o texto do
 //   servidor, que pede para fechar e abrir de novo.
-// - Qualquer outra falha: recarrega as trilhas do servidor e diz que a lista mostra o que está salvo.
-//   Se nem a recarga der certo, diz que não deu para conferir.
-export async function recoverFromFailure(error, reload) {
+// - Qualquer outra falha: recarrega as trilhas e confere se a mudança ficou salva (checkSaved). Só o
+//   que não foi gravado ganha "Tentar de novo". Se nem a recarga der certo, diz que não deu para conferir.
+export async function recoverFromFailure(error, reload, before, wanted) {
   const detail = error?.detail
   if (error?.status === 409 && Array.isArray(detail?.sections)) {
     return { sections: detail.sections, message: detail.message || MATERIALS_CONFLICT, retry: false }
@@ -261,10 +302,25 @@ export async function recoverFromFailure(error, reload) {
     return { sections: null, message: typeof detail === 'string' ? detail : SAVE_UNKNOWN, retry: false }
   }
   try {
-    const out = await reload()
-    return { sections: out.sections, message: SAVE_FAILED, retry: true }
+    return await checkSaved(reload, before, wanted)
   } catch {
     return { sections: null, message: SAVE_UNKNOWN, retry: true }
+  }
+}
+
+// Uma mudança no Editar roadmap, do pedido ao que a tela mostra. `verify` é o "Tentar de novo": antes
+// de gravar de novo confere o que está salvo, porque a tentativa anterior pode ter gravado sem a
+// resposta chegar. Assim criar uma trilha ou um tópico nunca grava duas vezes.
+export async function runChange({ before, wanted, remote, reload, verify = false }) {
+  try {
+    if (verify) {
+      const seen = await checkSaved(reload, before, wanted)
+      if (seen.state !== 'unsaved') return seen
+    }
+    const out = await remote()
+    return { sections: out.sections, state: 'saved', message: '', retry: false }
+  } catch (e) {
+    return recoverFromFailure(e, reload, before, wanted)
   }
 }
 
