@@ -294,8 +294,8 @@ export function TracksBlock({ content, creating, busy, saved, failure, actions }
       </ul>
       {failure && (
         <div className="ct-failure" role="alert">
-          <span>{SAVE_FAILED}</span>
-          <button type="button" className="btn-text" onClick={failure.retry}>Tentar de novo</button>
+          <span>{failure.message || SAVE_FAILED}</span>
+          {failure.retry && <button type="button" className="btn-text" onClick={failure.retry}>Tentar de novo</button>}
         </div>
       )}
       <p className="caption muted">

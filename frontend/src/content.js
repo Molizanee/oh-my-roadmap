@@ -4,8 +4,8 @@
 // O estado tem o formato do GET /api/sections: { sections: [{ id, title, materials, nodes: [{ id,
 // title, items, hours, with_progress }] }] }. No "Novo roadmap" ele vive só na tela (ids locais, cada
 // tópico com 1 item de 1 h) e vai inteiro no "Gerar timeline". No "Editar roadmap" a tela aplica a
-// mudança na hora, chama a rota e troca pelo estado que o servidor devolve; se a rota falhar, volta
-// ao estado anterior.
+// mudança na hora, chama a rota e troca pelo estado que o servidor devolve; se a rota falhar, mostra o
+// que está salvo no servidor (recoverFromFailure).
 
 import { fmtHours } from './api.js'
 
@@ -18,7 +18,10 @@ export const MAX_ITEMS = 3000
 export const MAX_MATERIALS = 50
 export const NAME_RULE = 'Dê um nome de 1 a 120 caracteres.'
 export const LINK_RULE = 'Use um link que comece com https://'
-export const SAVE_FAILED = 'Não deu para salvar esta mudança. Nada foi alterado.'
+export const SAVE_FAILED = 'Não deu para salvar esta mudança. A lista abaixo mostra o que está salvo agora.'
+export const SAVE_UNKNOWN =
+  'Não deu para salvar esta mudança nem conferir o que ficou salvo. Feche e abra "Editar roadmap" de novo.'
+export const MATERIALS_CONFLICT = 'Os materiais mudaram em outra aba. A lista foi atualizada: confira e faça a mudança de novo.'
 export const KINDS = [
   ['course', 'Curso'],
   ['book', 'Livro'],
@@ -216,6 +219,53 @@ export function removeMaterialChange(content, sectionId, index) {
 
 export function applyMaterialChanges(content, changes) {
   return { ...content, sections: content.sections.map((s) => (s.id in changes ? { ...s, materials: changes[s.id] } : s)) }
+}
+
+const materialsOf = (content, sectionId) => content.sections.find((s) => s.id === sectionId).materials
+
+// A chamada ao servidor de "Salvar material" no Editar roadmap. Uma gravação só: trocar de trilha usa a
+// rota que move numa transação; as outras mandam a lista nova da trilha. As duas levam a lista que a
+// tela tinha (`expected`), para o servidor recusar (409) uma lista velha.
+export function saveMaterialCall(api, content, m, from) {
+  if (from && from.sectionId !== m.sectionId) {
+    return api.moveMaterial({
+      from_section_id: from.sectionId,
+      index: from.index,
+      to_section_id: m.sectionId,
+      material: cleanMaterial(m),
+      from_expected: materialsOf(content, from.sectionId),
+      to_expected: materialsOf(content, m.sectionId),
+    })
+  }
+  const changes = materialChanges(content, m, from)
+  return api.saveMaterials(m.sectionId, changes[m.sectionId], materialsOf(content, m.sectionId))
+}
+
+export function removeMaterialCall(api, content, sectionId, index) {
+  const changes = removeMaterialChange(content, sectionId, index)
+  return api.saveMaterials(sectionId, changes[sectionId], materialsOf(content, sectionId))
+}
+
+// Depois de uma falha no Editar roadmap, o que a tela mostra e diz. `sections` null: manter a tela.
+// - 409 dos materiais: as trilhas do próprio 409 e o aviso de conflito, sem "Tentar de novo".
+// - Outro 409 (o roadmap ativo mudou em outra aba): nada foi gravado; a tela fica e mostra o texto do
+//   servidor, que pede para fechar e abrir de novo.
+// - Qualquer outra falha: recarrega as trilhas do servidor e diz que a lista mostra o que está salvo.
+//   Se nem a recarga der certo, diz que não deu para conferir.
+export async function recoverFromFailure(error, reload) {
+  const detail = error?.detail
+  if (error?.status === 409 && Array.isArray(detail?.sections)) {
+    return { sections: detail.sections, message: detail.message || MATERIALS_CONFLICT, retry: false }
+  }
+  if (error?.status === 409) {
+    return { sections: null, message: typeof detail === 'string' ? detail : SAVE_UNKNOWN, retry: false }
+  }
+  try {
+    const out = await reload()
+    return { sections: out.sections, message: SAVE_FAILED, retry: true }
+  } catch {
+    return { sections: null, message: SAVE_UNKNOWN, retry: true }
+  }
 }
 
 // ---------------------------------------------------------------- textos das confirmações
