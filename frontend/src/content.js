@@ -83,19 +83,18 @@ const SERVER_SPACES = new Set(['\t', '\n', '\v', '\f', '\r', '\x1c', '\x1d', '\x
   '\u1680', '\u2028', '\u2029', '\u202f', '\u205f', '\u3000',
   ...Array.from({ length: 11 }, (_, i) => String.fromCodePoint(0x2000 + i))])
 
-export function serverTrim(text) {
-  const s = text || ''
+export function serverTrim(text = '') {
   let start = 0
-  let end = s.length
-  while (start < end && SERVER_SPACES.has(s[start])) start += 1
-  while (end > start && SERVER_SPACES.has(s[end - 1])) end -= 1
-  return s.slice(start, end)
+  let end = text.length
+  while (start < end && SERVER_SPACES.has(text[start])) start += 1
+  while (end > start && SERVER_SPACES.has(text[end - 1])) end -= 1
+  return text.slice(start, end)
 }
 
 // Tira das pontas os espaços dos dois lados (trim() do JS e strip() do backend). O que sai daqui o
 // backend grava igual, e um link com U+FEFF na frente continua passando como passava.
-function trimBoth(text) {
-  let s = text || ''
+function trimBoth(text = '') {
+  let s = text
   for (let t = serverTrim(s.trim()); t !== s; t = serverTrim(s.trim())) s = t
   return s
 }
@@ -216,7 +215,7 @@ export function setMaterials(content, sectionId, materials) {
 }
 
 export function cleanMaterial(m) {
-  return { kind: m.kind, title: trimBoth(m.title), url: trimBoth(m.url) }
+  return { kind: m.kind, title: trimBoth(m.title), url: trimBoth(m.url || '') }
 }
 
 // Materiais de todas as trilhas, na ordem das trilhas, com a trilha de cada um.
@@ -281,7 +280,7 @@ function contentKey(sections, known, ordered) {
   return JSON.stringify(sections.map((s) => {
     const nodes = s.nodes.map((n) => JSON.stringify([id(n.id), serverTrim(n.title)]))
     if (!ordered) nodes.sort((a, b) => a.localeCompare(b))
-    return [id(s.id), serverTrim(s.title), s.materials.map((m) => [m.kind, serverTrim(m.title), serverTrim(m.url)]), nodes]
+    return [id(s.id), serverTrim(s.title), s.materials.map((m) => [m.kind, serverTrim(m.title), serverTrim(m.url || '')]), nodes]
   }))
 }
 
