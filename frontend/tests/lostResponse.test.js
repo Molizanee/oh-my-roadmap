@@ -11,9 +11,9 @@ import {
 const COURSE = { kind: 'course', title: 'Curso de exemplo', url: 'https://exemplo.invalid/curso' }
 const BOOK = { kind: 'book', title: 'Livro de exemplo', url: '' }
 const lostReply = () => new TypeError('Failed to fetch')
-// O str.strip() do Python, como o backend grava um nome: a lista de str.isspace(), escrita aqui à parte
-// do código da tela. Tira NBSP e os espaços das pontas, mas não U+FEFF.
-const PY_SPACE = '[\\t\\n\\v\\f\\r\\x1c-\\x1f \\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]'
+// Como o backend grava um nome: tira das pontas a lista de str.isspace() do Python e o U+FEFF (B4),
+// escrita aqui à parte do código da tela. Tira NBSP, FEFF e os espaços das pontas, mas não U+200B.
+const PY_SPACE = '[\\t\\n\\v\\f\\r\\x1c-\\x1f \\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]'
 const pythonStrip = (s) => s.replace(new RegExp(`^${PY_SPACE}+|${PY_SPACE}+$`, 'g'), '')
 const clone = (x) => structuredClone(x)
 
@@ -272,17 +272,19 @@ test('#63 503 do banco ocupado: aviso de falha, lista do servidor e "Tentar de n
 
 // ---------------------------------------------------------------- nome como o backend grava
 
-test('serverTrim tira das pontas o que o strip() do backend tira e deixa o U+FEFF', () => {
+test('serverTrim tira das pontas o que o backend tira, U+FEFF também (B4)', () => {
   assert.equal(serverTrim('  Trilha 1  '), 'Trilha 1')
   assert.equal(serverTrim(' Trilha 1 '), 'Trilha 1')
   assert.equal(serverTrim('\t\n Trilha  1 　 '), 'Trilha  1')
   assert.equal(serverTrim('\x85\x1cTrilha 1\x1f'), 'Trilha 1')
-  assert.equal(serverTrim('﻿Trilha 1'), '﻿Trilha 1')
-  assert.equal(serverTrim(' ﻿ Trilha 1 '), '﻿ Trilha 1')
+  assert.equal(serverTrim('﻿Trilha 1'), 'Trilha 1')
+  assert.equal(serverTrim(' ﻿ Trilha 1 ﻿'), 'Trilha 1')
+  assert.equal(serverTrim('Trilha﻿ 1'), 'Trilha﻿ 1')
+  assert.equal(serverTrim('﻿ ﻿'), '')
   assert.equal(serverTrim('​Trilha 1'), '​Trilha 1')
   assert.equal(serverTrim('   '), '')
   assert.equal(serverTrim(undefined), '')
-  const every = Array.from({ length: 0x3001 }, (_, i) => String.fromCodePoint(i))
+  const every = [...Array.from({ length: 0x3001 }, (_, i) => String.fromCodePoint(i)), '\ufeff', '\ufffe', '\uff00']
   for (const ch of every) assert.equal(serverTrim(`${ch}a${ch}`), pythonStrip(`${ch}a${ch}`), `U+${ch.codePointAt(0).toString(16)}`)
 })
 
@@ -303,7 +305,7 @@ for (const name of ['﻿Trilha nova', ' ﻿Trilha nova ', ' Trilha nova ', '  
   })
 }
 
-test('savedState compara o nome como o backend grava: U+FEFF fica, NBSP e espaços das pontas saem', () => {
+test('savedState compara o nome como o backend grava: U+FEFF, NBSP e espaços das pontas saem', () => {
   const before = start()
   for (const name of ['﻿Trilha 1b', ' Trilha 1b ', '  Trilha 1b ']) {
     const wanted = renameSection(before, 's1', name)

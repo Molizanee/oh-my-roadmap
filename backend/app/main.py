@@ -432,13 +432,21 @@ def _https_link(value: str) -> str:
 MATERIAL_TITLE_RULE = "Dê um título de 1 a 200 caracteres."
 
 
+def _strip_name(value: str) -> str:
+    """Tira das pontas os espaços do str.strip() e o U+FEFF, que o strip() deixa e a tela tira (B4).
+    A tela grava o mesmo nome com o serverTrim, senão a conferência vê "mudou em outra aba" (#64)."""
+    while (stripped := value.strip().strip("\ufeff")) != value:
+        value = stripped
+    return value
+
+
 def _title(max_length: int, rule: str) -> Callable[[str | None], str | None]:
     """Título sem os espaços das pontas, de 1 a max_length caracteres e sem NUL. Vazio ou só espaços
     dá 422 com a regra em português (#58), a mesma frase que a tela mostra."""
     def check(value: str | None) -> str | None:
         if value is None:
             return None
-        value = value.strip()
+        value = _strip_name(value)
         if not 1 <= len(value) <= max_length:
             raise PydanticCustomError("invalid_title", rule)
         return _no_nul(value)
@@ -1764,10 +1772,14 @@ SET_MATERIALS = "UPDATE sections SET materials = %s WHERE id = %s AND roadmap_id
 
 
 def stored_material(m) -> dict | None:
-    """Material como está no banco, no mesmo formato de material_out, para comparar com a tela."""
+    """Material como está no banco, no mesmo formato de material_out, para comparar com a tela. O
+    título passa pelo mesmo _strip_name do `expected`: um material gravado antes do B4 com U+FEFF nas
+    pontas não dá 409 para sempre."""
     if not isinstance(m, dict):
         return None
-    return {"kind": m.get("kind"), "title": m.get("title"), "url": m.get("url") or None}
+    title = m.get("title")
+    return {"kind": m.get("kind"), "title": _strip_name(title) if isinstance(title, str) else title,
+            "url": m.get("url") or None}
 
 
 def locked_materials(conn, rid: str, section_ids: list[str]) -> dict[str, list]:

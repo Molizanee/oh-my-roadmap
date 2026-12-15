@@ -3,6 +3,7 @@
 Mesmo banco de partida do test_multi_roadmap_api (plano ai-engineer do seed, hoje 21/01/2027).
 Nomes e horários novos são fictícios.
 """
+import json
 from datetime import timedelta
 
 import pytest
@@ -154,7 +155,8 @@ def test_invalid_record_is_422_never_500(client, raw):
 # ---------------------------------------------------------------- #58: títulos
 
 
-@pytest.mark.parametrize("title", ["", "   ", "\t \n"])
+# B4 (QA da main 003f3b2): só U+FEFF, ou FEFF com espaços, também é vazio.
+@pytest.mark.parametrize("title", ["", "   ", "\t \n", "\ufeff", " \ufeff\u00a0\ufeff "])
 def test_empty_titles_are_422_in_portuguese_without_echo(client, title):
     before = sections(client)
     sec = before["sections"][0]
@@ -191,3 +193,36 @@ def test_title_with_spaces_around_is_saved_trimmed(client):
     sec = sections(client)["sections"][0]
     out = ok(client.put(f"/api/sections/{sec['id']}", json={"title": "  Trilha fictícia  "}))
     assert next(s for s in out["sections"] if s["id"] == sec["id"])["title"] == "Trilha fictícia"
+
+
+def test_feff_at_the_ends_is_taken_out_like_the_screen_does(client):
+    """B4: o backend tira o U+FEFF das pontas, como o serverTrim da tela; no meio do nome ele fica."""
+    sec = sections(client)["sections"][0]
+    ok(client.put(f"/api/sections/{sec['id']}", json={"title": "\ufeff Trilha fictícia \ufeff"}))
+    assert section_title(client, sec["id"]) == "Trilha fictícia"
+    ok(client.post("/api/nodes", json={"section_id": sec["id"], "title": " \ufeffTópico\ufefffictício\u00a0"}), 201)
+    node_titles = [n["title"] for s in sections(client)["sections"] for n in s["nodes"]]
+    assert "Tópico\ufefffictício" in node_titles
+    assert not any(t[:1] == "\ufeff" or t[-1:] == "\ufeff" for t in node_titles)
+    material = {**COURSE, "title": "\ufeffCurso fictício\ufeff"}
+    ok(client.put(f"/api/sections/{sec['id']}/materials", json={"materials": [material], "expected": sec["materials"]}))
+    assert [m["title"] for m in next(s for s in sections(client)["sections"] if s["id"] == sec["id"])["materials"]] \
+        == ["Curso fictício"]
+
+
+def test_material_saved_with_feff_before_b4_does_not_give_409_forever(client):
+    """Material gravado antes do B4 com U+FEFF nas pontas: a tela manda a lista que recebeu em
+    `expected`, o validador tira o FEFF, e a conferência com o banco não pode dar 409 por isso."""
+    sec = sections(client)["sections"][0]
+    old = [{"kind": "book", "title": "\ufeffLivro fictício antigo", "url": None}]
+    with connect_direct() as conn:
+        conn.execute("UPDATE sections SET materials = %s::jsonb WHERE id = %s", (json.dumps(old), sec["id"]))
+    expected = next(s for s in sections(client)["sections"] if s["id"] == sec["id"])["materials"]
+    assert expected[0]["title"] == "\ufeffLivro fictício antigo"
+    ok(client.put(f"/api/sections/{sec['id']}/materials", json={"materials": [*expected, BOOK], "expected": expected}))
+    assert [m["title"] for m in next(s for s in sections(client)["sections"] if s["id"] == sec["id"])["materials"]] \
+        == ["Livro fictício antigo", "Livro fictício"]
+
+
+def section_title(client, section_id: str) -> str:
+    return next(s for s in sections(client)["sections"] if s["id"] == section_id)["title"]
