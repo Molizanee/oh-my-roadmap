@@ -75,6 +75,13 @@ export const api = {
   // `confirm`: item com tempo estudado só sai depois do diálogo (sem ele, o servidor responde 409).
   deleteItem: (id, confirm = false) =>
     request(`/items/${enc(id)}${confirm ? '?confirm=true' : ''}`, { method: 'DELETE' }),
+  // Ordem (#51, PR 2): o tópico vai para a posição `index` da fila; o item, para a posição `index` do
+  // tópico `node_id` (sem índice: fim do tópico). Item com sessão aberta não se move (409).
+  moveNode: (id, index) => request(`/nodes/${enc(id)}/position`, { method: 'PUT', body: JSON.stringify({ index }) }),
+  moveItem: (id, nodeId, index = null) =>
+    request(`/items/${enc(id)}/position`, {
+      method: 'PUT', body: JSON.stringify(index === null ? { node_id: nodeId } : { node_id: nodeId, index }),
+    }),
   // Importar roadmap (#47). parse e preview só leem; o apply grava no roadmap ativo numa transação.
   importParse: (payload) => request('/import/parse', { method: 'POST', body: JSON.stringify(payload) }),
   importPreview: (payload) => request('/import/preview', { method: 'POST', body: JSON.stringify(payload) }),
