@@ -17,9 +17,12 @@ export const SAVE_LOST =
   'Não deu para salvar esta mudança nem confirmar o que ficou salvo. A lista abaixo mostra o que está salvo agora.'
 export const SAVE_UNKNOWN =
   'Sem resposta do servidor. Não deu para confirmar se esta mudança foi salva.'
+export const LIST_FAILED = 'Não consegui carregar a fila:'
+export const LIST_STALE = 'A lista abaixo pode estar desatualizada, mas o que já foi salvo continua salvo:'
 export const SAVE_LIMIT_MS = 10000 // sem resposta depois disso, o pedido é abandonado e a tela avisa
 export const READ_LIMIT_MS = 5000
 export const LEAVE_SLOW_MS = 4000 // saindo da tela: depois disso aparece "Sair agora"
+export const SETTLE_MS = 50 // tempo para o formulário que acabou de salvar sair da tela
 export const LOCKED_NOTE = 'Sessão aberta no timer. Termine a sessão para remover ou mudar as horas.'
 export const LOCKED_SHEET_NOTE =
   'Este item está com uma sessão aberta no timer. Termine ou cancele a sessão para mudar as horas ou remover o item.'
@@ -159,6 +162,13 @@ export function editBody(item, form) {
   return Object.keys(body).length ? body : null
 }
 
+// O formulário tem mudança que se perderia ao sair? Compara com o item salvo ou, no item novo, com o
+// formulário vazio. Espaço nas pontas e o valor original de volta não contam.
+export function formDirty(form, item = null) {
+  const saved = item || { title: '', hours: NEW_ITEM_HOURS, url: '' }
+  return serverTrim(form.title) !== serverTrim(saved.title) || hoursChanged(saved, form.hours) || linkChanged(saved, form.url)
+}
+
 // Erros do formulário de item, por campo. Com sessão aberta as horas não mudam (o campo fica travado).
 // Na edição (`item`), horas e link iguais aos salvos não são validados: só o que muda segue a regra nova.
 export function formErrors(form, linkError, item = null) {
@@ -281,16 +291,41 @@ export function savedNow(refreshForecast) {
   return { status: { kind: 'saved' }, result: true }
 }
 
+// A previsão de término. Só o último pedido vale: `show(resumo, detail)` com a resposta dele, ou com null se
+// ele falhou. Resposta ou falha de um pedido mais antigo não muda a tela.
+export function latestForecast(show) {
+  let last = 0
+  return async (read, detail) => {
+    last += 1
+    const mine = last
+    const summary = await read().catch(() => null)
+    if (mine === last) show(summary, detail)
+  }
+}
+
+// Mudança de tópico: a rota não devolve a fila, então ela é lida depois do salvamento, sem segurar a fila de
+// salvamentos nem a saída. `mark`: salvou e falta ler; `clear`: chegou uma fila do servidor. `catchUp`, no
+// fim de cada salvamento, lê se ainda falta: a leitura anterior pode ter sido descartada por ele.
+export function staleList(line) {
+  let stale = false
+  return {
+    mark: () => { stale = true },
+    clear: () => { stale = false },
+    pending: () => stale,
+    catchUp: (reload) => { if (stale && !line.busy()) void reload() },
+  }
+}
+
 // Sair da tela com salvamento pendente: espera a fila `line` terminar. Salvou tudo: chama `go`. Falhou
 // (agora ou logo antes de sair): chama `stay` e a pessoa continua na tela com o aviso; pedir para sair de
-// novo com o aviso na tela sai. Com horas digitadas que não dá para salvar (`draft`), só o "Sair sem salvar"
-// sai. `show` recebe o estado do aviso: '' (nada), 'waiting' (salvando antes de sair), 'slow' (demorando:
-// dá para sair agora), 'failed' ou 'draft'.
+// novo com o aviso na tela sai. Com mudança digitada e não salva (`draft`), só o "Sair sem salvar" sai.
+// `show` recebe o estado do aviso: '' (nada), 'waiting' (salvando antes de sair), 'slow' (demorando: dá para
+// sair agora), 'failed' ou 'draft'.
 export function exitDoor(line, show, slowMs = LEAVE_SLOW_MS) {
   let now = null // a saída que está esperando
   let last = null
   let view = ''
-  const drafts = new Map() // campo -> função que mostra o erro nele
+  const drafts = new Map() // campo ou formulário -> função que leva a pessoa até ele
   const set = (next) => {
     view = next
     show(next)
@@ -306,7 +341,7 @@ export function exitDoor(line, show, slowMs = LEAVE_SLOW_MS) {
     drafts.values().next().value()
     exit.stay?.()
   }
-  const leave = async (go, stay = null, discard = false) => {
+  const leave = async (go, stay = null, { discard = false, resend = false } = {}) => {
     if (now) { // já está saindo: um link do topo muda o destino; Voltar e Esc repetidos não fazem nada
       if (stay) {
         now.go = go
@@ -314,12 +349,12 @@ export function exitDoor(line, show, slowMs = LEAVE_SLOW_MS) {
       }
       return
     }
-    if (drafts.size && !discard) {
+    if (drafts.size && !discard && !resend) {
       keep({ go, stay })
       return
     }
     if (!line.busy()) {
-      if (line.failed() && view !== 'failed') {
+      if (line.failed() && view !== 'failed' && !discard) {
         last = { go, stay, discard }
         set('failed')
         stay?.()
@@ -334,6 +369,8 @@ export function exitDoor(line, show, slowMs = LEAVE_SLOW_MS) {
     last = mine
     set('waiting')
     const ok = await line.idle()
+    // O formulário que acabou de salvar só deixa de contar quando a tela se redesenha.
+    if (ok && drafts.size && !discard) await new Promise((done) => { setTimeout(done, SETTLE_MS) })
     if (now !== mine) return // saiu pelo "Sair agora"
     end(line.failed() ? 'failed' : '')
     if (!ok) mine.stay?.()
@@ -342,17 +379,19 @@ export function exitDoor(line, show, slowMs = LEAVE_SLOW_MS) {
   }
   return {
     leave,
-    draft(field, showError) { // sem `showError`, o campo foi corrigido, desfeito ou fechado
+    draft(field, showError) { // sem `showError`: salvo, corrigido, desfeito ou fechado
       if (showError) drafts.set(field, showError)
       else drafts.delete(field)
       if (view === 'draft' && !drafts.size) set('')
     },
-    discard: () => leave(last.go, last.stay, true), // "Sair sem salvar": ainda espera o que está salvando
+    // "Sair sem salvar": ainda espera o que está salvando.
+    discard: () => leave(last.go, last.stay, { discard: true }),
     force() { // "Sair agora" e "Sair assim mesmo"
       end('')
       last.go()
     },
-    again: () => leave(last.go, last.stay, last.discard),
+    // "Tentar de novo": o que está digitado pode ser o que está sendo reenviado, então só conta depois do envio.
+    again: () => leave(last.go, last.stay, { discard: last.discard, resend: true }),
     cancel() {
       clearTimeout(now?.timer)
       now = null
