@@ -136,6 +136,16 @@ test('textos das confirmações de remover', () => {
     'Saem junto 1 tópico, 1 item e 3 materiais. Nenhum item tem progresso.')
 })
 
+test('#51: remover tópico ou trilha diz quanto tempo estudado sai do progresso', () => {
+  assert.equal(removeTopicText({ items: 3, with_progress: 2, studied_min: 240 }),
+    'Este tópico tem 3 itens, e 2 deles já têm progresso. Os itens saem da timeline. Você já estudou 4 h nos itens deste tópico. Esse tempo sai do progresso do roadmap. O que você já estudou continua contando no total e na sequência.')
+  assert.match(removeTopicText({ items: 2, with_progress: 1, studied_min: 90 }), /Você já estudou 1h30 nos itens deste tópico\./)
+  assert.doesNotMatch(removeTopicText({ items: 2, with_progress: 1, studied_min: 0 }), /Você já estudou/)
+  const section = { materials: [], nodes: [{ items: 3, with_progress: 2, studied_min: 30 }, { items: 2, with_progress: 1, studied_min: 45 }] }
+  assert.equal(removeSectionText(section),
+    'Saem junto 2 tópicos e 5 itens. Dos 5 itens, 3 já têm progresso. Você já estudou 1h15 nos itens desta trilha. Esse tempo sai do progresso do roadmap. O que você já estudou continua contando no total e na sequência.')
+})
+
 test('diálogo de remover: aviso normal e, recusado pelo servidor, o motivo (#57)', () => {
   const node = { title: 'Tópico A1', items: 1, with_progress: 0 }
   const section = { title: 'Trilha A', materials: [], nodes: [node] }
