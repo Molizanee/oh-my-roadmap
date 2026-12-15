@@ -156,8 +156,9 @@ def send(client, method: str, path: str, raw: str):
 
 
 def test_every_body_route_is_covered():
-    assert len(ROUTES) == 23
+    assert len(ROUTES) == 24
     assert ("POST", "/api/import/apply", main.ImportIn) in ROUTES
+    assert any(m == "PUT" and p == "/api/open-session" for m, p, _ in ROUTES)
 
 
 @pytest.mark.parametrize("method, path, model", ROUTES)
