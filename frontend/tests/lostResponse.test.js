@@ -4,12 +4,17 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   addSection, addTopic, applyMaterialChanges, CHANGED_ELSEWHERE, MATERIALS_CONFLICT, moveTopic, moveTopicTo,
-  removeTopic, renameSection, runChange, SAVE_FAILED, SAVE_UNKNOWN, SAVED_NO_REPLY, savedState, setMaterials,
+  removeTopic, renameSection, renameTopic, runChange, SAVE_FAILED, SAVE_UNKNOWN, SAVED_NO_REPLY, savedState, serverTrim,
+  setMaterials,
 } from '../src/content.js'
 
 const COURSE = { kind: 'course', title: 'Curso de exemplo', url: 'https://exemplo.invalid/curso' }
 const BOOK = { kind: 'book', title: 'Livro de exemplo', url: '' }
 const lostReply = () => new TypeError('Failed to fetch')
+// O str.strip() do Python, como o backend grava um nome: a lista de str.isspace(), escrita aqui à parte
+// do código da tela. Tira NBSP e os espaços das pontas, mas não U+FEFF.
+const PY_SPACE = '[\\t\\n\\v\\f\\r\\x1c-\\x1f \\x85\\xa0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]'
+const pythonStrip = (s) => s.replace(new RegExp(`^${PY_SPACE}+|${PY_SPACE}+$`, 'g'), '')
 const clone = (x) => structuredClone(x)
 
 function start() {
@@ -44,19 +49,26 @@ function fakeServer() {
   }
   srv.addSection = write((title) => {
     seq += 1
-    srv.db = addSection(srv.db, title, `s-srv-${seq}`)
+    srv.db = { sections: [...srv.db.sections, { id: `s-srv-${seq}`, title: pythonStrip(title), materials: [], nodes: [] }] }
   })
   srv.addNode = write((sid, title) => {
     seq += 1
-    srv.db = addTopic(srv.db, sid, title, `n-srv-${seq}`)
+    const node = { id: `n-srv-${seq}`, title: pythonStrip(title), items: 1, hours: 1, with_progress: 0 }
+    srv.db = { sections: srv.db.sections.map((s) => (s.id === sid ? { ...s, nodes: [...s.nodes, node] } : s)) }
   })
-  srv.renameSection = write((id, title) => { srv.db = renameSection(srv.db, id, title) })
+  srv.renameSection = write((id, title) => {
+    srv.db = { sections: srv.db.sections.map((s) => (s.id === id ? { ...s, title: pythonStrip(title) } : s)) }
+  })
   srv.deleteNode = write((id) => { srv.db = removeTopic(srv.db, id) })
   srv.orderNodes = write((sid, ids) => {
     srv.db = { sections: srv.db.sections.map((s) => (s.id === sid ? { ...s, nodes: ids.map((i) => s.nodes.find((n) => n.id === i)) } : s)) }
   })
   // Como o backend: mover para outra trilha guarda o lugar na ordem de estudo (aqui, o começo da trilha).
-  srv.editNode = write((id, { section_id: to }) => {
+  srv.editNode = write((id, { section_id: to, title }) => {
+    if (title !== undefined) {
+      srv.db = { sections: srv.db.sections.map((s) => ({ ...s, nodes: s.nodes.map((n) => (n.id === id ? { ...n, title: pythonStrip(title) } : n)) })) }
+      return
+    }
     const node = srv.db.sections.flatMap((s) => s.nodes).find((n) => n.id === id)
     const out = removeTopic(srv.db, id)
     srv.db = { sections: out.sections.map((s) => (s.id === to ? { ...s, nodes: [node, ...s.nodes] } : s)) }
@@ -256,4 +268,49 @@ test('#63 503 do banco ocupado: aviso de falha, lista do servidor e "Tentar de n
   const again = await change(srv, before, local, remote, true)
   assert.deepEqual(titles(again.screen), ['Trilha 1', 'Trilha 2', 'Trilha de exemplo'])
   assert.equal(srv.saves, 1)
+})
+
+// ---------------------------------------------------------------- nome como o backend grava
+
+test('serverTrim tira das pontas o que o strip() do backend tira e deixa o U+FEFF', () => {
+  assert.equal(serverTrim('  Trilha 1  '), 'Trilha 1')
+  assert.equal(serverTrim(' Trilha 1 '), 'Trilha 1')
+  assert.equal(serverTrim('\t\n Trilha  1 　 '), 'Trilha  1')
+  assert.equal(serverTrim('\x85\x1cTrilha 1\x1f'), 'Trilha 1')
+  assert.equal(serverTrim('﻿Trilha 1'), '﻿Trilha 1')
+  assert.equal(serverTrim(' ﻿ Trilha 1 '), '﻿ Trilha 1')
+  assert.equal(serverTrim('​Trilha 1'), '​Trilha 1')
+  assert.equal(serverTrim('   '), '')
+  assert.equal(serverTrim(undefined), '')
+  const every = Array.from({ length: 0x3001 }, (_, i) => String.fromCodePoint(i))
+  for (const ch of every) assert.equal(serverTrim(`${ch}a${ch}`), pythonStrip(`${ch}a${ch}`), `U+${ch.codePointAt(0).toString(16)}`)
+})
+
+for (const name of ['﻿Trilha nova', ' ﻿Trilha nova ', ' Trilha nova ', '  Trilha nova  ', '\x85Trilha nova\x1f']) {
+  test(`resposta perdida com o nome ${JSON.stringify(name)}: a conferência vê "salvo", não "mudou em outra aba"`, async () => {
+    for (const [local, remote] of [
+      [(c) => addSection(c, name), (srv) => srv.addSection(name)],
+      [(c) => renameSection(c, 's1', name), (srv) => srv.renameSection('s1', name)],
+      [(c) => addTopic(c, 's1', name), (srv) => srv.addNode('s1', name)],
+      [(c) => renameTopic(c, 'n1', name), (srv) => srv.editNode('n1', { title: name })],
+    ]) {
+      const srv = fakeServer()
+      srv.next = ['lose']
+      const before = clone(srv.db)
+      const out = await change(srv, before, local, () => remote(srv))
+      assert.deepEqual([out.out.state, out.out.message, out.out.retry], ['saved', SAVED_NO_REPLY, false])
+    }
+  })
+}
+
+test('savedState compara o nome como o backend grava: U+FEFF fica, NBSP e espaços das pontas saem', () => {
+  const before = start()
+  for (const name of ['﻿Trilha 1b', ' Trilha 1b ', '  Trilha 1b ']) {
+    const wanted = renameSection(before, 's1', name)
+    const server = before.sections.map((x) => (x.id === 's1' ? { ...x, title: pythonStrip(name) } : x))
+    assert.equal(savedState(server, before, wanted), 'saved', JSON.stringify(name))
+    assert.equal(savedState(before.sections, before, wanted), 'unsaved', JSON.stringify(name))
+  }
+  const other = renameSection(before, 's1', 'Trilha de outra aba').sections
+  assert.equal(savedState(other, before, renameSection(before, 's1', '﻿Trilha 1b')), 'changed')
 })

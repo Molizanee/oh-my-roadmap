@@ -269,6 +269,11 @@ p.caption { margin: 8px 0 0; }
 .today-row.read-only .today-item-title { font-weight: var(--font-weight-regular); color: var(--color-body); }
 .today-tag { margin-left: var(--spacing-xs); font-size: var(--text-caption); font-weight: var(--font-weight-medium); color: var(--color-muted); }
 .today-item-meta { flex-shrink: 0; font-size: 13px; line-height: 18px; color: var(--color-muted); text-align: right; white-space: nowrap; }
+.today-item-link {
+  flex-shrink: 0; display: inline-flex; align-items: center; gap: 4px; font-size: 13px; line-height: 18px;
+  font-weight: var(--font-weight-medium); color: var(--color-ink); text-decoration: underline 1px; white-space: nowrap;
+}
+.today-item-link.closed { color: var(--color-muted); }
 .btn-text.today-mark { flex-shrink: 0; font-size: 13px; line-height: 18px; text-decoration: underline 1px; }
 .today-actions {
   display: flex; flex-direction: column; align-items: flex-end; justify-content: space-between; gap: var(--spacing-base);

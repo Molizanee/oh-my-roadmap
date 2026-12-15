@@ -1,6 +1,6 @@
 import { fmtMin } from '../api.js'
 import {
-  actionFor, capitalize, firstDayLabel, goalMetSummary, isClosed, itemLink, itemMeta, longDate, needsMarkDone,
+  actionFor, capitalize, firstDayLabel, goalMetSummary, isClosed, itemLink, itemLinkLabel, itemMeta, longDate, needsMarkDone,
   nextDaySummary, notStartedSummary, notStartedTitle, studySummary, studyTitle, todayView,
 } from '../today.js'
 
@@ -59,6 +59,7 @@ function ItemRow({ item, onToggle, onMarkDone }) {
         {item.title}
         {item.continued && !isClosed(item) && <span className="today-tag">continua</span>}
       </span>
+      <ItemLink item={item} />
       {needsMarkDone(item) ? (
         <button type="button" className="btn-text today-mark" onClick={() => onMarkDone(item)}>
           Marcar como feito
@@ -78,12 +79,14 @@ function ItemList({ items, onToggle, onMarkDone }) {
   )
 }
 
-function RoadmapLink({ item }) {
+// Atalho do item (MOL-93): fica na linha, entre o nome e o tempo. Sem link, nada aparece.
+function ItemLink({ item }) {
   const href = itemLink(item)
   if (!href) return null
   return (
-    <a className="today-link" href={href} target="_blank" rel="noopener noreferrer">
-      Abrir no roadmap.sh
+    <a className={`today-item-link${isClosed(item) ? ' closed' : ''}`} href={href} target="_blank"
+      rel="noopener noreferrer" title={href}>
+      {itemLinkLabel(href)}
       <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
         <path d="M4 2h6v6M10 2L3 9" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
       </svg>
@@ -107,13 +110,10 @@ function StudyActions({ next, onStart, onMarkDone }) {
     ? <span className="today-hint with-icon"><TimerIcon />Sessão de {fmtMin(action.minutes)} em {next.title}</span>
     : <span className="today-hint">{next.title}: o tempo estimado já foi registrado.</span>
   return (
-    <>
-      <div className="today-cta">
-        <ActionButton action={action} label="Começar sessão" onStart={onStart} onMarkDone={onMarkDone} />
-        {hint}
-      </div>
-      <RoadmapLink item={next} />
-    </>
+    <div className="today-cta">
+      <ActionButton action={action} label="Começar sessão" onStart={onStart} onMarkDone={onMarkDone} />
+      {hint}
+    </div>
   )
 }
 
@@ -123,13 +123,10 @@ function AheadActions({ ahead, onStart, onMarkDone }) {
     return <div className="today-cta"><span className="today-hint">Nada mais para adiantar.</span></div>
   }
   return (
-    <>
-      <div className="today-cta">
-        <ActionButton action={action} label="Adiantar um item" outline onStart={onStart} onMarkDone={onMarkDone} />
-        <span className="today-hint">Próximo: {ahead.title}. Soma minutos, a meta de hoje já está fechada.</span>
-      </div>
-      <RoadmapLink item={ahead} />
-    </>
+    <div className="today-cta">
+      <ActionButton action={action} label="Adiantar um item" outline onStart={onStart} onMarkDone={onMarkDone} />
+      <span className="today-hint">Próximo: {ahead.title}. Soma minutos, a meta de hoje já está fechada.</span>
+    </div>
   )
 }
 
@@ -172,7 +169,7 @@ function ErrorCard({ onRetry }) {
   )
 }
 
-function TodayContent({ agenda, onStart, onMarkDone, onToggle }) {
+function TodayContent({ agenda, onStart, onMarkDone, onToggle, onImport }) {
   const view = todayView(agenda)
   const { today } = view
   const eyebrow = <Eyebrow date={today.date} />
@@ -208,14 +205,13 @@ function TodayContent({ agenda, onStart, onMarkDone, onToggle }) {
                 {view.first.items.map((it) => (
                   <li key={it.id} className="today-row read-only">
                     <span className="today-item-title">{it.title}</span>
+                    <ItemLink item={it} />
                     <span className="today-item-meta">{fmtMin(it.minutes)}</span>
                   </li>
                 ))}
               </ul>
             </>
           )}
-          actions={<RoadmapLink item={view.first.items[0]} />}
-          actionsAtEnd
         />
       )
     case 'outside':
@@ -254,9 +250,9 @@ function TodayContent({ agenda, onStart, onMarkDone, onToggle }) {
           actionsAtEnd
           actions={(
             <div className="today-cta">
-              {/* Editar e Importar (MOL-78 e MOL-81) ainda não têm fluxo: ficam visíveis, sem ação. */}
+              {/* Editar (MOL-78) ainda não tem fluxo aqui: fica visível, sem ação. */}
               <button type="button" className="btn btn-outline" aria-disabled="true" title="Em breve">Editar roadmap</button>
-              <button type="button" className="btn-text today-link" aria-disabled="true" title="Em breve">Importar roadmap</button>
+              <button type="button" className="btn-text today-link" onClick={onImport}>Importar roadmap</button>
             </div>
           )}
         />
@@ -274,10 +270,10 @@ function TodayContent({ agenda, onStart, onMarkDone, onToggle }) {
   }
 }
 
-export default function TodayCard({ agenda, error, onRetry, onStart, onMarkDone, onToggle }) {
+export default function TodayCard({ agenda, error, onRetry, onStart, onMarkDone, onToggle, onImport }) {
   let body
   if (error) body = <ErrorCard onRetry={onRetry} />
-  else if (agenda) body = <TodayContent agenda={agenda} onStart={onStart} onMarkDone={onMarkDone} onToggle={onToggle} />
+  else if (agenda) body = <TodayContent agenda={agenda} onStart={onStart} onMarkDone={onMarkDone} onToggle={onToggle} onImport={onImport} />
   else body = <Skeleton />
   return (
     <section id="hoje" className="today-section" aria-label="Estudo de hoje">

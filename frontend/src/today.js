@@ -71,10 +71,20 @@ export function itemMeta(item) {
   return `${fmtMin(item.minutes)} hoje · faltam ${fmtMin(item.left_min)}`
 }
 
-/** Link do item no roadmap.sh. Hoje nenhum item tem; o campo chega com o Import (MOL-81). */
+/** Link do item (o `source_url` da importação, MOL-93): só https. */
 export function itemLink(item) {
   const url = item?.link
   return typeof url === 'string' && url.startsWith('https://') ? url : null
+}
+
+/** Nome do atalho do item: "Abrir no roadmap.sh" só quando o site é exatamente roadmap.sh. */
+export function itemLinkLabel(url) {
+  try {
+    if (new URL(url).hostname === 'roadmap.sh') return 'Abrir no roadmap.sh'
+  } catch {
+    // Link que não dá para ler: rótulo genérico.
+  }
+  return 'Abrir link'
 }
 
 function firstOpen(days) {
