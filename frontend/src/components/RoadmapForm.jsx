@@ -213,6 +213,7 @@ export default function RoadmapForm({ plan, mode = 'edit', initialContent = null
       if (out.message) {
         setFailure({ message: out.message, retry: out.retry ? () => change(local, remote, sectionId, true) : null })
       }
+      return out // #57: o diálogo de remover lê `blocked`
     } finally {
       setContentBusy(false)
     }

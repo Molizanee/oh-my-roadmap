@@ -297,6 +297,39 @@ export async function finishAndSave(t, now, { storage, post, locks }) {
 }
 
 /**
+ * #57: o servidor sabe qual sessão está aberta, para não deixar remover o tópico dela. Compara o timer
+ * de antes com o de agora e devolve os pedidos, em ordem:
+ * - open (PUT /api/open-session): sessão nova, ou pausou ou retomou;
+ * - close (DELETE /api/open-session): a sessão foi gravada, encerrada sem nada a gravar ou descartada.
+ * Sessão encerrada e ainda não gravada (gravação falhou) continua aberta: o tempo ainda não está salvo.
+ */
+export function openSessionCalls(prev, next) {
+  const key = (t) => (t && !t.saved ? t.startedAt : null)
+  const paused = (t) => t?.phase === 'paused'
+  const before = key(prev)
+  const now = key(next)
+  const calls = []
+  if (before !== null && before !== now) calls.push({ method: 'close', startedAt: new Date(before).toISOString() })
+  if (now !== null && next.phase !== 'finished' && (now !== before || paused(prev) !== paused(next))) {
+    calls.push({
+      method: 'open',
+      body: { started_at: new Date(now).toISOString(), item_id: next.itemId, paused: paused(next) },
+    })
+  }
+  return calls
+}
+
+/**
+ * #57, plano B: a gravação deu 404 porque o tópico (e o item) saiu do roadmap enquanto o timer rodava
+ * (outro aparelho, ou o registro da sessão falhou). Diz o que houve com o tempo, em vez de sumir com ele.
+ */
+export function removedText(t) {
+  const min = t.savedMinutes || 0
+  const time = min === 1 ? 'O 1 min desta sessão não foi salvo' : `Os ${min} min desta sessão não foram salvos`
+  return `O tópico desta sessão foi removido do roadmap. ${time}, porque o item não existe mais.`
+}
+
+/**
  * "Marcar como feito" no tempo esgotado (MOL-88): conclui o item inteiro, mesmo com horas sobrando
  * (PUT /api/items/{id}/status com done). Só depois de a sessão estar gravada, para os minutos não se perderem.
  */

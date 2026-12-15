@@ -3,7 +3,7 @@ import { api, fmtMin } from '../api.js'
 import { closeNotice, notify, startAlarm, unlockAudio } from '../alarm.js'
 import {
   clock, doneText, elapsed, finish, finishAndSave, goalLeftText, isExpired, leftAfterText, legend, markDoneText,
-  markItemDone, onOpen, pause, pausedFor, remaining, resume, wholeMinutes,
+  markItemDone, onOpen, pause, pausedFor, remaining, removedText, resume, wholeMinutes,
 } from '../timer.js'
 
 // Tela da sessão com timer (MOL-87, Paper "Sessão: timer rodando", "pausada" e "sem permissão de notificação").
@@ -192,9 +192,21 @@ function SessionButtons({ phase, ringing, busy, error, act }) {
 }
 
 /** Linha abaixo dos botões: aviso do alarme, tempo pausado, minutos concluídos ou erro ao salvar. */
-function SessionHint({ timer, now, busy, error, markError, ringing, notifyState, onAllowNotify, act }) {
+function SessionHint({ timer, now, busy, error, removed, markError, ringing, notifyState, onAllowNotify, act }) {
   const finished = timer.phase === 'finished'
   if (finished && busy) return <p className="session-hint">{timer.saved ? 'Marcando o item como feito…' : 'Salvando a sessão…'}</p>
+  if (removed) {
+    // #57, plano B: o item não existe mais, então "Tentar de novo" não adianta. Fechar descarta a sessão.
+    return (
+      <div className="session-notice error" role="alert">
+        <div className="session-notice-text">
+          <strong>O tópico foi removido</strong>
+          <span>{removed}</span>
+        </div>
+        <button type="button" className="btn-text session-notice-link" onClick={act.close}>Fechar sessão</button>
+      </div>
+    )
+  }
   if (markError) {
     return (
       <div className="session-notice error" role="alert">
@@ -247,6 +259,7 @@ export default function SessionTimer({
   const [now, setNow] = useState(() => Date.now())
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [removed, setRemoved] = useState('') // #57: a gravação deu 404, o tópico saiu do roadmap
   const [markError, setMarkError] = useState('')
   const [ringing, setRinging] = useState(false)
   const timerRef = useRef(timer)
@@ -283,6 +296,7 @@ export default function SessionTimer({
     }
     setBusy(true)
     setError('')
+    setRemoved('')
     try {
       const done = await finishAndSave(t, at, {
         storage: globalThis.localStorage, post: api.addSession, locks: globalThis.navigator?.locks,
@@ -296,9 +310,12 @@ export default function SessionTimer({
       else h.onChange(done)
     } catch (e) {
       // O timer fica encerrado e não gravado: a tela mostra o erro, "Tentar de novo" grava os mesmos minutos.
-      setError(e.message || 'Erro ao salvar')
+      // 404: o item saiu do roadmap (#57). A tela diz o que houve com o tempo, em vez de sumir com ele.
+      const closed = t.phase === 'finished' ? t : finish(t, at)
+      if (e.status === 404) setRemoved(removedText(closed))
+      else setError(e.message || 'Erro ao salvar')
       closing.current = false
-      h.onChange(t.phase === 'finished' ? t : finish(t, at))
+      h.onChange(closed)
     } finally {
       setBusy(false)
     }
@@ -405,9 +422,9 @@ export default function SessionTimer({
         </div>
         <div className="session-actions">
           <div className="session-buttons">
-            <SessionButtons phase={timer.phase} ringing={ringing} busy={busy} error={error} act={act} />
+            <SessionButtons phase={timer.phase} ringing={ringing} busy={busy} error={error || removed} act={act} />
           </div>
-          <SessionHint timer={timer} now={now} busy={busy} error={error} markError={markError} ringing={ringing}
+          <SessionHint timer={timer} now={now} busy={busy} error={error} removed={removed} markError={markError} ringing={ringing}
             notifyState={notifyState} onAllowNotify={onAllowNotify} act={act} />
         </div>
       </section>

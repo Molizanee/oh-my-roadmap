@@ -18,7 +18,8 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from psycopg.types.json import Jsonb
-from pydantic import AfterValidator, AwareDatetime, BaseModel, BeforeValidator, Field, StringConstraints
+from pydantic import AfterValidator, AwareDatetime, BaseModel, BeforeValidator, Field
+from pydantic_core import PydanticCustomError
 from starlette.datastructures import Headers
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -126,6 +127,7 @@ app.add_middleware(BodyLimit, max_body=MAX_BODY)
 
 
 BAD_TEXT = {"detail": "Dado inválido: texto com caractere não permitido"}
+ITEM_NOT_FOUND = "Item não encontrado"
 
 
 @app.exception_handler(StarletteHTTPException)
@@ -134,30 +136,6 @@ async def http_error(request: Request, exc: StarletteHTTPException) -> Response:
     if exc.status_code == 413:
         return too_large()
     return await http_exception_handler(request, exc)
-
-
-def _has_bad_text(value) -> bool:
-    """Algum texto (valor ou chave, em qualquer nível) com surrogate solto, que não vira UTF-8."""
-    if isinstance(value, str):
-        return any(importer.is_surrogate(ch) for ch in value)
-    if isinstance(value, dict):
-        return any(_has_bad_text(k) or _has_bad_text(v) for k, v in value.items())
-    if isinstance(value, (list, tuple)):
-        return any(_has_bad_text(v) for v in value)
-    return False
-
-
-@app.exception_handler(RequestValidationError)
-async def invalid_request(_request: Request, exc: RequestValidationError) -> JSONResponse:
-    """422 sem ecoar o que veio no pedido: o valor recebido (`input`) e o contexto (`ctx`) saem da
-    resposta. Ecoar um surrogate solto ou um NaN quebraria a serialização (500). Com surrogate em
-    qualquer valor ou nome de campo, a resposta diz só que o texto tem caractere não permitido."""
-    errors = exc.errors()
-    if any(e.get("type") == "string_unicode" or _has_bad_text(e.get("loc")) or _has_bad_text(e.get("input"))
-           for e in errors):
-        return JSONResponse(status_code=422, content=BAD_TEXT)
-    detail = [{"type": e.get("type"), "loc": list(e.get("loc", ())), "msg": str(e.get("msg", ""))} for e in errors]
-    return JSONResponse(status_code=422, content={"detail": detail})
 
 
 @app.exception_handler(UnicodeEncodeError)
@@ -183,6 +161,35 @@ async def db_busy(_request: Request, _exc: psycopg.OperationalError) -> JSONResp
     """#63: passou o tempo máximo de espera (lock_timeout ou statement_timeout, ver edit_roadmap).
     A transação já voltou inteira: 503 com texto claro, nunca 500."""
     return JSONResponse(status_code=503, content={"detail": DB_BUSY})
+
+
+def _has_bad_text(value) -> bool:
+    """Texto com surrogate solto (U+D800 a U+DFFF), em qualquer nível: não vira JSON nem UTF-8.
+    Percorre com uma pilha, sem recursão: JSON muito aninhado não estoura a pilha do Python (500)."""
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, str):
+            if any(0xD800 <= ord(ch) <= 0xDFFF for ch in item):
+                return True
+        elif isinstance(item, dict):
+            stack.extend(item.keys())
+            stack.extend(item.values())
+        elif isinstance(item, (list, tuple)):
+            stack.extend(item)
+    return False
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_request(_request: Request, exc: RequestValidationError) -> JSONResponse:
+    """422 sem ecoar o que veio no pedido (#58): só tipo, campo e mensagem. Texto que nem vira JSON
+    (surrogate solto) dá a mesma resposta do psycopg.DataError, nunca 500."""
+    errors_ = exc.errors()
+    if any(e.get("type") == "string_unicode" or _has_bad_text(e.get("loc")) or _has_bad_text(e.get("input"))
+           for e in errors_):
+        return JSONResponse(status_code=422, content=BAD_TEXT)
+    detail = [{"type": e.get("type"), "loc": list(e.get("loc", ())), "msg": str(e.get("msg", ""))} for e in errors_]
+    return JSONResponse(status_code=422, content={"detail": detail})
 
 
 # ---------------------------------------------------------------- helpers
@@ -422,6 +429,22 @@ def _https_link(value: str) -> str:
     return value
 
 
+MATERIAL_TITLE_RULE = "Dê um título de 1 a 200 caracteres."
+
+
+def _title(max_length: int, rule: str) -> Callable[[str | None], str | None]:
+    """Título sem os espaços das pontas, de 1 a max_length caracteres e sem NUL. Vazio ou só espaços
+    dá 422 com a regra em português (#58), a mesma frase que a tela mostra."""
+    def check(value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip()
+        if not 1 <= len(value) <= max_length:
+            raise PydanticCustomError("invalid_title", rule)
+        return _no_nul(value)
+    return check
+
+
 ROADMAP_SH_RULE = "Este link não é do roadmap.sh. Use um link como https://roadmap.sh/exemplo"
 ROADMAP_SH_PREFIX = "https://roadmap.sh/"
 
@@ -438,13 +461,13 @@ def _roadmap_sh_link(value: str) -> str:
 
 
 # Nome de trilha ou tópico: 1 a 120 caracteres depois de tirar os espaços das pontas.
-Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120), AfterValidator(_no_nul)]
+Name = Annotated[str, AfterValidator(_title(120, NAME_RULE))]
+OptionalName = Annotated[str | None, AfterValidator(_title(120, NAME_RULE))]
 
 
 class MaterialIn(BaseModel):
     kind: Literal["course", "book", "other"]
-    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200),
-                     AfterValidator(_no_nul)]
+    title: Annotated[str, AfterValidator(_title(200, MATERIAL_TITLE_RULE))]
     # Sem link, a API devolve null: a lista que a tela recebeu volta igual (ex.: em `expected`).
     url: Annotated[str, BeforeValidator(lambda v: "" if v is None else v), Field(max_length=2000),
                    AfterValidator(_https_link)] = ""
@@ -463,6 +486,13 @@ class SessionIn(BaseModel):
     # Início da sessão do timer: chave de idempotência. Duas abas que gravam a mesma sessão mandam o
     # mesmo valor, e só a primeira entra. O registro manual não manda.
     started_at: AwareDatetime | None = None
+
+
+class OpenSessionIn(BaseModel):
+    """Sessão do timer em andamento (#57): enquanto existe, o tópico do item não pode ser removido."""
+    started_at: AwareDatetime  # o mesmo início que a gravação manda depois (SessionIn.started_at)
+    item_id: Annotated[str, Field(min_length=1, max_length=100), AfterValidator(_no_nul)]
+    paused: bool = False
 
 
 class PlanIn(BaseModel):
@@ -554,7 +584,7 @@ def set_status(item_id: str, body: StatusIn):
     with get_conn() as conn:
         rid = load_roadmap(conn)["id"]
         if not conn.execute("SELECT 1 FROM items WHERE id = %s AND roadmap_id = %s", (item_id, rid)).fetchone():
-            raise HTTPException(404, "Item não encontrado")
+            raise HTTPException(404, ITEM_NOT_FOUND)
         completed = clock().replace(microsecond=0) if body.status == "done" else None
         conn.execute(
             """INSERT INTO progress (item_id, status, updated_at, completed_at, roadmap_id)
@@ -1132,7 +1162,7 @@ def add_session(body: SessionIn, response: Response):
                 "SELECT node_id FROM items WHERE id = %s AND roadmap_id = %s", (body.item_id, rid)
             ).fetchone()
             if item is None:
-                raise HTTPException(404, "Item não encontrado")
+                raise HTTPException(404, ITEM_NOT_FOUND)
             node_id = node_id or item["node_id"]
         if node_id and not conn.execute(
             "SELECT 1 FROM nodes WHERE id = %s AND roadmap_id = %s", (node_id, rid)
@@ -1153,7 +1183,71 @@ def add_session(body: SessionIn, response: Response):
             if row is None:
                 # Gravada antes de outra aba trocar o roadmap ativo: fica no roadmap em que entrou.
                 raise HTTPException(409, "Esta sessão já foi gravada em outro roadmap")
+        if body.started_at is not None:
+            # Gravou: a sessão não está mais aberta e o tópico pode ser removido (#57).
+            conn.execute("DELETE FROM open_sessions WHERE started_at = %s", (body.started_at,))
         return row
+
+
+# #57: sessão aberta há mais tempo que isso sem atualização não bloqueia mais a remoção do tópico.
+OPEN_SESSION_TTL = timedelta(hours=12)
+OPEN_SESSION_TOPIC = "Este tópico tem uma sessão de estudo aberta. Termine a sessão para remover."
+OPEN_SESSION_SECTION = "Esta trilha tem um tópico com uma sessão de estudo aberta. Termine a sessão para remover."
+
+
+@app.put("/api/open-session", status_code=204, responses=errors(404, 422, 503))
+def open_session(body: OpenSessionIn):
+    """Registra ou atualiza a sessão do timer em andamento (começar, pausar, retomar)."""
+    with get_conn() as conn:
+        conn.execute(
+            "SELECT set_config('lock_timeout', %s, true), set_config('statement_timeout', %s, true)",
+            (LOCK_TIMEOUT, STATEMENT_TIMEOUT),
+        )
+        # FOR SHARE espera a remoção de tópico em andamento (edit_roadmap trava a mesma linha): ou o
+        # registro entra antes e a remoção vê, ou o item já saiu e aqui dá 404.
+        active = conn.execute("SELECT id FROM roadmaps WHERE active FOR SHARE").fetchone()
+        if active is None or not conn.execute(
+            "SELECT 1 FROM items WHERE id = %s AND roadmap_id = %s", (body.item_id, active["id"])
+        ).fetchone():
+            raise HTTPException(404, ITEM_NOT_FOUND)
+        rid = active["id"]
+        now = clock()
+        conn.execute("DELETE FROM open_sessions WHERE updated_at <= %s", (now - OPEN_SESSION_TTL,))
+        if conn.execute("SELECT 1 FROM sessions WHERE started_at = %s", (body.started_at,)).fetchone():
+            return Response(status_code=204)  # já gravada (outra aba): não abre de novo
+        conn.execute(
+            """INSERT INTO open_sessions (started_at, roadmap_id, item_id, paused, updated_at)
+               VALUES (%s, %s, %s, %s, %s)
+               ON CONFLICT (started_at) DO UPDATE SET paused = EXCLUDED.paused, updated_at = EXCLUDED.updated_at""",
+            (body.started_at, rid, body.item_id, body.paused, now),
+        )
+        return Response(status_code=204)
+
+
+@app.delete("/api/open-session", status_code=204, responses=errors(422, 503))
+def close_session(started_at: AwareDatetime):
+    """A sessão do timer acabou ou foi cancelada: o tópico volta a poder ser removido. Sem erro se
+    não existe (outra aba já fechou)."""
+    with get_conn() as conn:
+        conn.execute("DELETE FROM open_sessions WHERE started_at = %s", (started_at,))
+    return Response(status_code=204)
+
+
+def check_open_sessions(conn, rid: str, *, node_id: str | None = None, section_id: str | None = None) -> None:
+    """409 se algum item do tópico (ou dos tópicos da trilha) tem sessão aberta e ainda válida (#57).
+    Roda depois de edit_roadmap: o 409 volta a transação inteira e nada é gravado."""
+    row = conn.execute(
+        """SELECT 1 FROM open_sessions o
+           JOIN items i ON i.id = o.item_id AND i.roadmap_id = o.roadmap_id
+           JOIN nodes n ON n.id = i.node_id AND n.roadmap_id = i.roadmap_id
+           WHERE o.roadmap_id = %(r)s AND o.updated_at > %(since)s
+             AND (n.id = %(n)s OR n.section_id = %(s)s)
+           LIMIT 1""",
+        {"r": rid, "since": clock() - OPEN_SESSION_TTL, "n": node_id, "s": section_id},
+    ).fetchone()
+    if row is not None:
+        message = OPEN_SESSION_TOPIC if node_id is not None else OPEN_SESSION_SECTION
+        raise HTTPException(409, {"message": message, "reason": "open_session"})
 
 
 @app.delete("/api/sessions/{session_id}", status_code=204, responses=errors(404, 503))
@@ -1583,7 +1677,7 @@ class NodeIn(BaseModel):
 
 class NodeEditIn(BaseModel):
     """Renomear e/ou mover para outra trilha."""
-    title: Name | None = None
+    title: OptionalName = None
     section_id: str | None = Field(default=None, max_length=100)
 
 
@@ -1655,6 +1749,7 @@ def delete_section(section_id: str):
     with get_conn() as conn:
         rid = edit_roadmap(conn)
         check_section(conn, rid, section_id)
+        check_open_sessions(conn, rid, section_id=section_id)
         conn.execute(
             """DELETE FROM items WHERE roadmap_id = %(r)s
                AND node_id IN (SELECT id FROM nodes WHERE roadmap_id = %(r)s AND section_id = %(s)s)""",
@@ -1801,6 +1896,7 @@ def delete_node(node_id: str):
     """Remove o tópico e os itens dele. Progresso e sessões ficam."""
     with get_conn() as conn:
         rid = edit_roadmap(conn)
+        check_open_sessions(conn, rid, node_id=node_id)
         conn.execute("DELETE FROM items WHERE node_id = %s AND roadmap_id = %s", (node_id, rid))
         if conn.execute(
             "DELETE FROM nodes WHERE id = %s AND roadmap_id = %s RETURNING id", (node_id, rid)

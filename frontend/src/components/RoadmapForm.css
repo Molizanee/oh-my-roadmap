@@ -158,7 +158,9 @@
   display: flex; align-items: center; gap: 12px; margin-top: 12px; padding: 10px 14px; font-size: 14px;
   color: var(--color-error); background: var(--color-surface); border: 1px solid var(--color-error); border-radius: var(--radius-md);
 }
-.ct-confirm-note { margin: 12px 0 0; font-size: 14px; color: var(--color-muted); }
+/* #58: "Não dá para desfazer." em negrito, na cor do texto. #57: o motivo de não remover, em vermelho. */
+.ct-confirm-note { margin: 12px 0 0; font-size: 14px; font-weight: 600; color: var(--color-ink); }
+.ct-confirm-blocked { margin: 12px 0 0; font-size: 14px; font-weight: 600; color: var(--color-error); }
 .btn.ct-danger { background: var(--color-error); color: #fff; border-color: var(--color-error); }
 .ct-material { display: flex; align-items: center; gap: 12px; padding: 14px 20px; border-top: 1px solid var(--color-hairline); }
 .ct-material:first-child { border-top: 0; }

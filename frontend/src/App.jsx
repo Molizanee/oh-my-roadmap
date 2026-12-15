@@ -15,8 +15,10 @@ import { newRoadmapPlan } from './roadmaps.js'
 import { errorText, openWithFreshPlan } from './roadmapForm.js'
 import { unlockAudio } from './alarm.js'
 import { AGENDA_DAYS, addDays, localIso } from './today.js'
+import { createReturnRefresh, refreshQuietly, returnGroups } from './refresh.js'
 import {
-  STORAGE_KEY, createTimer, extend, loadTimer, notificationState, positionInToday, saveTimer, sessionLength, zonedIso,
+  STORAGE_KEY, createTimer, extend, loadTimer, notificationState, openSessionCalls, positionInToday, saveTimer,
+  sessionLength, zonedIso,
 } from './timer.js'
 
 const NOTIFY_ASKED_KEY = 'omr.notify-asked'
@@ -72,10 +74,18 @@ export default function App() {
   const timerRef = useRef(timer)
   const [notify, setNotify] = useState(() => notificationState(window))
 
+  // #57: os pedidos ao servidor sobre a sessão aberta saem em fila, na ordem das mudanças. Falha não
+  // para o timer: sem o registro, o fim da sessão cai no plano B (SessionTimer, removedText).
+  const openSync = useRef(Promise.resolve())
   const changeTimer = useCallback((t) => {
+    const calls = openSessionCalls(timerRef.current, t)
     timerRef.current = t
     saveTimer(localStorage, t)
     setTimer(t)
+    for (const c of calls) {
+      const send = c.method === 'open' ? () => api.openSession(c.body) : () => api.closeSession(c.startedAt)
+      openSync.current = openSync.current.then(send).catch(() => {})
+    }
   }, [])
   // Fechar a sessão (Voltar para hoje, Marcar como feito, Encerrar sessão) leva ao card "Estudo de hoje".
   const backToToday = useRef(false)
@@ -136,6 +146,30 @@ export default function App() {
   }, [])
 
   const reload = useCallback(() => Promise.all([loadMain(), loadAgenda()]), [loadMain, loadAgenda])
+
+  // #56: voltar para a aba busca de novo o card Hoje, o streak e os números do topo. Falha mantém o que
+  // está na tela, sem erro novo. Com "Editar roadmap" ou "Novo roadmap" aberto, o plano fica como está:
+  // a tela de edição confere com ele se o plano mudou em outra aba.
+  const overlayOpen = useRef(false)
+  useEffect(() => {
+    const groups = returnGroups({
+      api,
+      set: {
+        roadmap: setRoadmap, summary: setSummary, streak: setStreak, plan: setPlan, error: setError,
+        agenda: setAgenda, agendaError: setAgendaError,
+      },
+      overlayOpen: () => overlayOpen.current,
+      agendaTo: () => addDays(localIso(), AGENDA_DAYS),
+    })
+    const refresh = () => refreshQuietly(groups)
+    const onReturn = createReturnRefresh({ refresh, isHidden: () => document.visibilityState === 'hidden' })
+    window.addEventListener('focus', onReturn)
+    document.addEventListener('visibilitychange', onReturn)
+    return () => {
+      window.removeEventListener('focus', onReturn)
+      document.removeEventListener('visibilitychange', onReturn)
+    }
+  }, [])
 
   useEffect(() => {
     reload()
@@ -210,6 +244,9 @@ export default function App() {
     setActivating(null)
     setImporting(false)
   }
+  useEffect(() => {
+    overlayOpen.current = editing || creating
+  }, [editing, creating])
 
   const loadRoadmaps = useCallback(async () => {
     try {
