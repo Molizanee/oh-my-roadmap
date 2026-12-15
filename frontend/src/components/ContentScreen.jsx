@@ -1,17 +1,42 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../api.js'
-import { NAME_MAX, linkError, linkText, serverTrim } from '../content.js'
+import { NAME_MAX, linkError, linkText, removeDialog, serverTrim } from '../content.js'
 import { brDate } from '../roadmapForm.js'
 import * as q from '../queue.js'
+import * as o from '../order.js'
 import { Chevron, Dot, ExternalIcon, useEscape } from './ContentBlocks.jsx'
 import './ContentScreen.css'
 
-// Tela "Conteúdo e ordem" (#51, PR 1), aberta pelo "Editar roadmap": a fila de estudo com os itens de
-// cada tópico. Criar, renomear, mudar horas e link e remover item; cada mudança é salva na hora. A ordem
-// com arrastar fica para o PR 2. No celular o formulário do item vira uma folha que sobe de baixo.
+// Tela "Conteúdo e ordem" (#51), aberta pelo "Editar roadmap": a fila de estudo com os itens de cada
+// tópico. PR 1: criar, renomear, mudar horas e link e remover item. PR 2: a ordem. No desktop, arrastar
+// pela alça (ou, pelo teclado, Espaço pega, setas movem, Espaço solta e Esc cancela) e os menus "Mover
+// para outro tópico", "Mover para outra trilha" e início ou fim da fila. No celular, botões de subir e
+// descer de 44 px e folhas que sobem de baixo. Cada mudança é salva na hora; se falhar, a lista volta.
 
 const NAME_TYPING_MAX = NAME_MAX + 200 // deixa passar do limite para o erro "Tire N." aparecer
 const NEW_ITEM = { title: '', hours: q.hoursInput(q.NEW_ITEM_HOURS), url: '' }
+const PHONE = '(max-width: 767px)'
+const OPEN_ON_HOVER_MS = 500
+const DRAG_START_PX = 5
+const SCROLL_EDGE_PX = 60
+
+// Perto da borda da janela, a página rola enquanto o item é arrastado.
+function autoScroll(y) {
+  if (y < SCROLL_EDGE_PX) window.scrollBy(0, -12)
+  else if (y > window.innerHeight - SCROLL_EDGE_PX) window.scrollBy(0, 12)
+}
+
+function usePhone() {
+  const [phone, setPhone] = useState(() => Boolean(globalThis.matchMedia?.(PHONE).matches))
+  useEffect(() => {
+    const media = globalThis.matchMedia?.(PHONE)
+    if (!media) return undefined
+    const on = () => setPhone(media.matches)
+    media.addEventListener('change', on)
+    return () => media.removeEventListener('change', on)
+  }, [])
+  return phone
+}
 
 function LockIcon() {
   return (
@@ -19,6 +44,25 @@ function LockIcon() {
       strokeLinejoin="round" aria-hidden="true">
       <rect x="5" y="11" width="14" height="10" rx="2" />
       <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+    </svg>
+  )
+}
+
+function GripIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <circle cx="9" cy="6" r="1.6" /><circle cx="15" cy="6" r="1.6" />
+      <circle cx="9" cy="12" r="1.6" /><circle cx="15" cy="12" r="1.6" />
+      <circle cx="9" cy="18" r="1.6" /><circle cx="15" cy="18" r="1.6" />
+    </svg>
+  )
+}
+
+function Arrow({ up }) {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"
+      strokeLinejoin="round" aria-hidden="true">
+      <path d={up ? 'M12 19V5M5 12l7-7 7 7' : 'M12 5v14M5 12l7 7 7-7'} />
     </svg>
   )
 }
@@ -61,8 +105,12 @@ function NameField({ id, label, value, error, inputRef, onChange }) {
 }
 
 // Formulário do item, no lugar da linha (desktop) ou numa folha de baixo (celular). Enter salva, Esc
-// cancela. Erro de nome aparece ao digitar; o de horas, ao sair do campo.
-function ItemForm({ id, heading, initial, item = null, submit, keepOpen = false, onSubmit, onCancel, onRemove = null }) {
+// cancela. Erro de nome aparece ao digitar; o de horas, ao sair do campo. No celular, a folha de um
+// item que já existe tem a linha "Mover para outro tópico".
+function ItemForm({
+  id, heading, initial, item = null, submit, keepOpen = false, onSubmit, onCancel, onRemove = null, onMove = null,
+  moveBlock = '',
+}) {
   const [form, setForm] = useState(initial)
   const [touched, setTouched] = useState({ title: false, hours: false })
   const nameRef = useRef(null)
@@ -130,13 +178,63 @@ function ItemForm({ id, heading, initial, item = null, submit, keepOpen = false,
             aria-invalid={Boolean(errors.url)} onChange={(e) => set('url', e.target.value)} />
           {errors.url && <p className="rf-error">{errors.url}</p>}
         </div>
-        {locked && <p className="cq-locked-note" role="note">{q.LOCKED_SHEET_NOTE}</p>}
+        {onMove && (
+          <div className="cq-phone-only cq-move-row-wrap">
+            <button type="button" className="cq-move-row" disabled={Boolean(moveBlock)}
+              aria-describedby={moveBlock ? `${id}-mover-motivo` : undefined} onClick={onMove}>
+              Mover para outro tópico <span aria-hidden="true">›</span>
+            </button>
+            {moveBlock && !locked && <p className="caption muted" id={`${id}-mover-motivo`}>{moveBlock}</p>}
+          </div>
+        )}
+        {locked && <p className="cq-locked-note" role="note" id={`${id}-mover-motivo`}>{q.LOCKED_SHEET_NOTE}</p>}
         <div className="cq-form-actions">
           {onRemove && (
             <button type="button" className="btn-text cq-remove-text" disabled={locked} onClick={onRemove}>Remover item</button>
           )}
           <button type="button" className="btn btn-outline" onClick={onCancel}>Cancelar</button>
           <button type="submit" className="btn btn-primary" disabled={invalid}>{submit}</button>
+        </div>
+      </form>
+    </div>
+  )
+}
+
+// Folha de escolha (celular): "Mover "Item 1"" (tópicos) ou "Mover "Tópico 2"" (trilhas). A opção
+// atual fica apagada e o botão Mover só acende depois de escolher.
+function ChoiceSheet({ id, title, text, options, onPick, onCancel }) {
+  const [choice, setChoice] = useState('')
+  const ref = useRef(null)
+  useEffect(() => ref.current?.focus(), [])
+  useEscape(onCancel)
+  return (
+    <div className="cq-sheet-wrap cq-choice">
+      <button type="button" className="cq-sheet-bg" tabIndex={-1} aria-label="Fechar" onClick={onCancel} />
+      <form className="cq-form" aria-labelledby={`${id}-titulo`} noValidate
+        onSubmit={(e) => { e.preventDefault(); if (choice) onPick(choice) }}>
+        <div className="cq-form-head">
+          <p className="cq-form-title" id={`${id}-titulo`} ref={ref} tabIndex={-1}>{title}</p>
+          <button type="button" className="btn-icon cq-close" aria-label="Fechar" onClick={onCancel}>×</button>
+        </div>
+        <p className="caption muted cq-choice-text">{text}</p>
+        <fieldset className="cq-options">
+          <legend className="cq-sr">{title}</legend>
+          {options.map((opt) => (
+            <label key={opt.id} className={`cq-option${opt.current ? ' current' : ''}`}>
+              <input type="radio" name={id} value={opt.id} disabled={opt.current} checked={choice === opt.id}
+                onChange={() => setChoice(opt.id)} />
+              <span className="cq-option-text">
+                {opt.dot !== undefined && <Dot index={opt.dot} />}
+                <span>{opt.title}</span>
+                {opt.current && <span className="caption muted"> · é o atual</span>}
+              </span>
+              {opt.hint && <span className="caption muted">{opt.hint}</span>}
+            </label>
+          ))}
+        </fieldset>
+        <div className="cq-form-actions">
+          <button type="button" className="btn btn-outline" onClick={onCancel}>Cancelar</button>
+          <button type="submit" className="btn btn-primary" disabled={!choice}>Mover</button>
         </div>
       </form>
     </div>
@@ -183,20 +281,130 @@ function HoursField({ item, disabled, onSave }) {
   )
 }
 
-function ItemMenu({ item, onEdit, onRemove, onClose }) {
+// Subir e descer pelo menu: a alternativa de um clique ao arraste no computador (WCAG 2.5.7).
+function StepButtons({ first, last, onStep }) {
+  return (
+    <>
+      <button type="button" disabled={first} onClick={() => onStep(-1)}>Subir uma posição</button>
+      <button type="button" disabled={last} onClick={() => onStep(1)}>Descer uma posição</button>
+    </>
+  )
+}
+
+function ItemMenu({ item, targets, moveBlock, canOrder, first, last, onEdit, onStep, onMoveTo, onRemove, onClose }) {
+  const [moving, setMoving] = useState(false)
   useEscape(onClose)
   return (
     <div className="ct-menu" aria-label={`Ações de ${item.title}`}>
       <button type="button" onClick={onEdit}>{item.locked ? 'Editar nome e link' : 'Editar'}</button>
+      {canOrder && !item.locked && <StepButtons first={first} last={last} onStep={onStep} />}
+      <button type="button" aria-expanded={moving} disabled={Boolean(moveBlock)} onClick={() => setMoving(!moving)}>
+        Mover para outro tópico <span aria-hidden="true">›</span>
+      </button>
+      {moving && targets.filter((t) => !t.current).map((t) => (
+        <button key={t.id} type="button" className="sub" onClick={() => onMoveTo(t.id)}>
+          <span className="cq-menu-place">{t.place}</span> {t.title}
+        </button>
+      ))}
       <button type="button" className="danger" disabled={item.locked} onClick={onRemove}>Remover item</button>
       {item.locked && <p className="caption muted cq-menu-note">{q.LOCKED_NOTE}</p>}
+      {!item.locked && moveBlock && <p className="caption muted cq-menu-note">{moveBlock}</p>}
     </div>
   )
 }
 
-function ItemRow({ item, busy, menuOpen, onMenu, onEdit, onHours, onRemove }) {
+function TopicMenu({
+  node, sections, first, last, phone, canOrder, onRename, onTrack, onPickTrack, onStep, onStart, onEnd, onRemove, onClose,
+}) {
+  const [moving, setMoving] = useState(false)
+  useEscape(onClose)
+  const others = sections.filter((s) => s.id !== node.section_id)
+  const locked = o.nodeLocked(node)
   return (
-    <li className={`cq-item${item.locked ? ' locked' : ''}`}>
+    <div className="ct-menu" aria-label={`Ações do tópico ${node.title}`}>
+      <button type="button" onClick={onRename}>Renomear</button>
+      <button type="button" aria-expanded={phone ? undefined : moving} disabled={!others.length}
+        onClick={() => (phone ? onPickTrack() : setMoving(!moving))}>
+        Mover para outra trilha <span aria-hidden="true">›</span>
+      </button>
+      {moving && others.map((s) => (
+        <button key={s.id} type="button" className="sub" onClick={() => onTrack(s.id)}>
+          <Dot index={sections.indexOf(s)} /> {s.title}
+        </button>
+      ))}
+      {canOrder && !phone && <StepButtons first={first} last={last} onStep={onStep} />}
+      <button type="button" disabled={first} onClick={onStart}>Mover para o início da fila</button>
+      <button type="button" disabled={last} onClick={onEnd}>Mover para o fim da fila</button>
+      <button type="button" className="danger" disabled={locked} onClick={onRemove}>Remover tópico</button>
+      {locked && <p className="caption muted cq-menu-note">Um item deste tópico está com uma sessão aberta no timer.</p>}
+    </div>
+  )
+}
+
+function RenameTopic({ node, onSave, onCancel }) {
+  const [title, setTitle] = useState(node.title)
+  const ref = useRef(null)
+  useEffect(() => ref.current?.select(), [])
+  useEscape(onCancel)
+  const error = q.itemNameError(title, 'o tópico')
+  return (
+    <form className="cq-form cq-rename" aria-label={`Renomear ${node.title}`} noValidate
+      onSubmit={(e) => { e.preventDefault(); if (!error) onSave(serverTrim(title)) }}>
+      <NameField id={`cq-renomear-${node.id}`} label="Nome do tópico" value={title} inputRef={ref} error={error}
+        onChange={setTitle} />
+      <div className="cq-form-actions">
+        <button type="button" className="btn btn-outline" onClick={onCancel}>Cancelar</button>
+        <button type="submit" className="btn btn-primary" disabled={Boolean(error)}>Salvar</button>
+      </div>
+    </form>
+  )
+}
+
+// Alça de arrastar (desktop). Enquanto salva, ela fica aria-disabled e não some do foco (um botão
+// disabled perderia o foco do teclado no meio da mudança). O mouse arrasta com eventos de ponteiro (pointer events, sem o drag and
+// drop do HTML5, que não arrasta botão no Firefox); o teclado usa o modo de Espaço e setas. Item com
+// sessão aberta mostra o cadeado no lugar da alça.
+function Handle({ label, picked, disabled, handleRef, pointer, onKeyDown }) {
+  return (
+    <button type="button" ref={handleRef} className={`btn-icon cq-handle${picked ? ' picked' : ''}`}
+      aria-label={label} aria-describedby="cq-key-hint" aria-pressed={picked} aria-disabled={disabled || undefined}
+      onKeyDown={onKeyDown} {...pointer}>
+      <GripIcon />
+    </button>
+  )
+}
+
+function UpDown({ title, first, last, disabled, onMove }) {
+  return (
+    <span className="cq-updown">
+      {first ? <span className="cq-updown-gap" /> : (
+        <button type="button" className="btn-icon cq-arrow" aria-label={`Subir ${title}`} aria-disabled={disabled || undefined}
+          onClick={() => !disabled && onMove(-1)}><Arrow up /></button>
+      )}
+      {last ? <span className="cq-updown-gap" /> : (
+        <button type="button" className="btn-icon cq-arrow" aria-label={`Descer ${title}`} aria-disabled={disabled || undefined}
+          onClick={() => !disabled && onMove(1)}><Arrow /></button>
+      )}
+    </span>
+  )
+}
+
+function ItemRow({
+  item, nodeId, index, size, busy, phone, canDrag, menuOpen, drop, picked, targets, moveBlock, handleRef, onMenu, onEdit,
+  onHours, onRemove, onMoveTo, onStep, pointer, onHandleKey,
+}) {
+  const dropClass = drop ? ` drop-${drop}` : ''
+  return (
+    <li className={`cq-item${item.locked ? ' locked' : ''}${picked ? ' picked' : ''}${dropClass}`} data-item={item.id}
+      data-parent={nodeId}>
+      {canDrag && !phone && (
+        item.locked ? (
+          <span className="cq-lock" title={o.ITEM_LOCKED_MOVE}><LockIcon /></span>
+        ) : (
+          <Handle label={`Mover ${item.title}`} picked={picked} disabled={busy} handleRef={handleRef} pointer={pointer}
+            onKeyDown={onHandleKey} />
+        )
+      )}
       <div className="cq-item-main">
         <p className="cq-item-title">{item.title}</p>
         {item.url ? (
@@ -207,6 +415,7 @@ function ItemRow({ item, busy, menuOpen, onMenu, onEdit, onHours, onRemove }) {
         <span className="caption cq-phone-only cq-phone-text">
           {item.locked && <LockIcon />} {q.itemPhoneText(item)}
         </span>
+        {item.locked && canDrag && <span className="caption muted cq-desk-only cq-lock-note">{o.ITEM_LOCKED_MOVE}</span>}
       </div>
       <span className={`caption cq-status cq-desk-only${item.locked ? ' locked' : ''}`}>
         {item.locked && <LockIcon />} {q.itemStatusText(item)}
@@ -217,8 +426,17 @@ function ItemRow({ item, busy, menuOpen, onMenu, onEdit, onHours, onRemove }) {
       <div className="ct-menu-wrap cq-desk-only">
         <button type="button" className={`btn-icon ct-icon${menuOpen ? ' on' : ''}`} aria-label={`Ações de ${item.title}`}
           aria-expanded={menuOpen} disabled={busy} onClick={onMenu}>⋯</button>
-        {menuOpen && <ItemMenu item={item} onEdit={onEdit} onRemove={onRemove} onClose={onMenu} />}
+        {menuOpen && (
+          <ItemMenu item={item} targets={targets} moveBlock={moveBlock} canOrder={canDrag} first={index === 0}
+            last={index === size - 1} onEdit={onEdit} onStep={onStep} onMoveTo={onMoveTo}
+            onRemove={onRemove} onClose={onMenu} />
+        )}
       </div>
+      {phone && (
+        item.locked ? <span className="caption muted cq-no-move"><LockIcon /> Não move</span> : (
+          <UpDown title={item.title} first={index === 0} last={index === size - 1} disabled={busy} onMove={onStep} />
+        )
+      )}
       <button type="button" className="btn-icon cq-open cq-phone-only" aria-label={`Editar ${item.title}`} disabled={busy}
         onClick={onEdit}>›</button>
     </li>
@@ -263,9 +481,20 @@ function NewTopic({ sections, sectionId, onAdd, onCancel }) {
   )
 }
 
-function Forecast({ summary, before }) {
+function Forecast({ summary, before, dragging, order, phone }) {
   if (!summary) return <p className="caption muted">Calculando…</p>
   const now = q.finishText(summary.today, summary.projected_finish)
+  if (dragging) return <p className="caption cq-drag-hint">{o.DRAG_HINT}</p>
+  if (order) {
+    const view = o.orderSavedView(order.before, order.now, phone)
+    return view.title ? (
+      <>
+        <p className="caption-upper cq-panel-label cq-order-saved">{view.title}</p>
+        <p className="rf-finish-date">{view.change}</p>
+        <p className="caption muted">{view.note}</p>
+      </>
+    ) : <p className="caption cq-order-saved cq-panel-label">{view.change}</p>
+  }
   return (
     <>
       <p className="caption-upper cq-panel-label">Previsão de término</p>
@@ -286,22 +515,37 @@ export default function ContentScreen({ roadmapTitle, onClose }) {
   const [filter, setFilter] = useState(null)
   const [open, setOpen] = useState(() => new Set())
   const [edit, setEdit] = useState(null) // { itemId } ou { nodeId } (item novo)
-  const [menu, setMenu] = useState(null)
+  const [menu, setMenu] = useState(null) // id do item ou `t:${id do tópico}`
+  const [renaming, setRenaming] = useState(null)
   const [newTopic, setNewTopic] = useState(false)
   const [dialog, setDialog] = useState(null)
+  const [sheet, setSheet] = useState(null) // { kind: 'item' | 'node', id } (celular)
+  const [page, setPage] = useState(null) // tópico aberto no celular
   const [status, setStatus] = useState({ kind: 'idle' })
+  const [drag, setDrag] = useState(null) // mouse: { kind, id, nodeId, over, at, track }
+  const [kbd, setKbd] = useState(null) // teclado: { kind, id, nodeId, from, index }
+  const [announce, setAnnounce] = useState('')
+  const phone = usePhone()
   const titleRef = useRef(null)
   const changed = useRef(false)
+  const summaryRef = useRef(null)
+  const handles = useRef(new Map())
+  const hoverTimer = useRef(null)
+  const dragRef = useRef(null)
 
+  // Devolve a previsão de antes e a de agora (o painel mostra as duas depois de mudar a ordem).
   const refreshSummary = useCallback(async (keepBefore) => {
     try {
       const s = await api.summary()
-      setSummary((old) => {
-        if (keepBefore && old) setBefore(q.finishText(old.today, old.projected_finish))
-        return s
-      })
+      const old = summaryRef.current
+      const was = old ? q.finishText(old.today, old.projected_finish) : ''
+      if (keepBefore && old) setBefore(was)
+      summaryRef.current = s
+      setSummary(s)
+      return { before: was, now: q.finishText(s.today, s.projected_finish) }
     } catch {
       // a previsão é só informativa: sem ela a fila continua funcionando
+      return null
     }
   }, [])
 
@@ -310,7 +554,7 @@ export default function ContentScreen({ roadmapTitle, onClose }) {
       const out = await api.queue()
       setQueue(out)
       setLoad('ok')
-      setOpen((o) => (o.size || !out.nodes.length ? o : new Set([out.nodes[0].id])))
+      setOpen((s) => (s.size || !out.nodes.length ? s : new Set([out.nodes[0].id])))
     } catch (e) {
       setLoad(e?.status ? `Erro ${e.status}` : 'sem resposta do servidor')
     }
@@ -326,6 +570,11 @@ export default function ContentScreen({ roadmapTitle, onClose }) {
     window.addEventListener('focus', reload)
     return () => window.removeEventListener('focus', reload)
   }, [reload])
+  useEffect(() => () => clearTimeout(hoverTimer.current), [])
+  // No modo de teclado a linha muda de lugar: o foco volta para a alça dela.
+  useEffect(() => {
+    if (kbd) handles.current.get(kbd.id)?.focus()
+  }, [kbd])
 
   const close = useCallback(() => onClose(changed.current), [onClose])
   // Esc fecha a tela (o que está por cima, como menu e formulário, fecha antes: useEscape).
@@ -337,14 +586,20 @@ export default function ContentScreen({ roadmapTitle, onClose }) {
 
   // Uma mudança: chama a rota e mostra a fila que o servidor devolveu. Devolve true se salvou. Um 409
   // "confirm" (o item tem tempo estudado que a tela não sabia) devolve a visão para abrir o diálogo.
-  const run = async (call, { retry = true } = {}) => {
+  // Mudança de ordem (`order`): a tela já mostra a ordem nova; se falhar, volta para `rollback`.
+  const run = async (call, { retry = true, again = null, rollback = null, order = false } = {}) => {
     setStatus({ kind: 'saving' })
     try {
       const out = await call()
       setQueue(out)
       changed.current = true
-      setStatus({ kind: 'saved' })
-      refreshSummary(true)
+      if (order) {
+        const forecast = await refreshSummary(true)
+        setStatus({ kind: 'saved', order: forecast })
+      } else {
+        setStatus({ kind: 'saved' })
+        refreshSummary(true)
+      }
       return true
     } catch (e) {
       const view = q.failureView(e)
@@ -352,9 +607,10 @@ export default function ContentScreen({ roadmapTitle, onClose }) {
         setStatus({ kind: 'idle' })
         return view
       }
+      if (rollback) setQueue(rollback)
       if (view.reload) reload()
-      const again = view.retry && retry ? () => run(call) : null
-      setStatus({ kind: 'error', message: view.message, retry: again })
+      const redo = view.retry && retry ? (again || (() => run(call))) : null
+      setStatus({ kind: 'error', message: view.message, retry: redo })
       return false
     }
   }
@@ -416,16 +672,257 @@ export default function ContentScreen({ roadmapTitle, onClose }) {
     return api.queue()
   }, { retry: false }).then((r) => r === true)
 
-  const toggle = (id) => setOpen((o) => {
-    const next = new Set(o)
+  // ---------------------------------------------------------------- ordem (PR 2)
+
+  const saveOrder = (local, call) => {
+    const prev = queue
+    setQueue(local)
+    return run(call, { order: true, rollback: prev, again: () => saveOrder(local, call) })
+  }
+
+  // Depois de mover pelo menu, a linha remonta (ou troca de tópico) e o foco se perderia: volta para a alça.
+  const focusHandle = (id) => requestAnimationFrame(() => handles.current.get(id)?.focus())
+
+  const moveNode = (nodeId, index) => {
+    setMenu(null)
+    if (o.nodeIndex(queue, nodeId) === index) return Promise.resolve(true)
+    focusHandle(nodeId)
+    return saveOrder(o.moveNodeLocal(queue, nodeId, index), () => api.moveNode(nodeId, index))
+  }
+
+  const moveItem = (itemId, nodeId, index = null) => {
+    setMenu(null)
+    setSheet(null)
+    const local = o.moveItemLocal(queue, itemId, nodeId, index)
+    if (local === queue) return Promise.resolve(false)
+    if (index === null) setOpen((s) => new Set(s).add(nodeId))
+    focusHandle(itemId)
+    return saveOrder(local, () => api.moveItem(itemId, nodeId, index))
+  }
+
+  const moveTrack = (nodeId, sectionId) => {
+    setMenu(null)
+    setSheet(null)
+    const local = { ...queue, nodes: queue.nodes.map((n) => (n.id === nodeId ? { ...n, section_id: sectionId } : n)) }
+    return saveOrder(local, async () => {
+      await api.editNode(nodeId, { section_id: sectionId })
+      return api.queue()
+    })
+  }
+
+  const renameTopic = (node, title) => {
+    setRenaming(null)
+    if (title === node.title) return Promise.resolve(true)
+    return run(async () => {
+      await api.editNode(node.id, { title })
+      return api.queue()
+    })
+  }
+
+  const removeTopic = (node) => {
+    setMenu(null)
+    const view = { ...removeDialog({ node: o.topicRemoveShape(node) }), danger: true }
+    return ask(view, async () => {
+      await api.deleteNode(node.id)
+      return api.queue()
+    }).then((ok) => {
+      if (ok && page === node.id) setPage(null)
+      return ok
+    })
+  }
+
+  // Mouse: eventos de ponteiro na alça (com captura). Depois de 5 px vira arraste; a cada movimento,
+  // o elemento sob o ponteiro diz o alvo (linha de tópico, linha de item ou trilha). Soltar salva.
+  const pointer = (what) => ({
+    onPointerDown: (e) => {
+      if (e.button !== 0 || busy || kbd) return
+      e.currentTarget.setPointerCapture?.(e.pointerId)
+      dragRef.current = { what, x: e.clientX, y: e.clientY, active: false, target: null }
+    },
+    onPointerMove: (e) => {
+      const d = dragRef.current
+      if (!d) return
+      if (!d.active) {
+        if (Math.abs(e.clientX - d.x) + Math.abs(e.clientY - d.y) < DRAG_START_PX) return
+        d.active = true
+        setMenu(null)
+      }
+      e.preventDefault()
+      autoScroll(e.clientY)
+      const target = o.dropTarget(queue, d.what, document.elementFromPoint(e.clientX, e.clientY), e.clientY)
+      const into = target?.at === 'into' ? target.over : null
+      if (into !== (d.target?.at === 'into' ? d.target.over : null)) {
+        clearTimeout(hoverTimer.current)
+        // Item sobre outro tópico: contorno escuro e, depois de meio segundo, o tópico abre.
+        if (into) hoverTimer.current = setTimeout(() => setOpen((s) => new Set(s).add(into)), OPEN_ON_HOVER_MS)
+      }
+      d.target = target
+      setDrag({ ...d.what, ...(target || {}) })
+    },
+    onPointerUp: () => {
+      const d = dragRef.current
+      endDrag()
+      if (d?.active && d.target) drop(d.what, d.target)
+    },
+    onPointerCancel: endDrag,
+    onLostPointerCapture: () => {
+      if (dragRef.current?.active) endDrag()
+    },
+  })
+
+  function endDrag() {
+    clearTimeout(hoverTimer.current)
+    dragRef.current = null
+    setDrag(null)
+  }
+
+  const drop = (what, target) => {
+    if (target.track) return moveTrack(what.id, target.track)
+    if (what.kind === 'node') {
+      const to = o.dropIndex(o.nodeIndex(queue, what.id), o.nodeIndex(queue, target.over), target.at === 'after')
+      return moveNode(what.id, to)
+    }
+    if (target.at === 'into') return moveItem(what.id, target.over)
+    const node = queue.nodes.find((n) => n.id === target.node)
+    const over = node.items.findIndex((i) => i.id === target.over)
+    if (target.node !== what.nodeId) return moveItem(what.id, target.node, over + (target.at === 'after' ? 1 : 0))
+    const from = node.items.findIndex((i) => i.id === what.id)
+    const to = o.dropIndex(from, over, target.at === 'after')
+    return to === from ? Promise.resolve(true) : moveItem(what.id, target.node, to)
+  }
+
+  // Esc durante o arraste com o mouse cancela sem fechar a tela.
+  const mouseDragging = Boolean(drag)
+  useEffect(() => {
+    if (!mouseDragging) return undefined
+    const onKey = (e) => {
+      if (e.key !== 'Escape') return
+      e.stopPropagation()
+      endDrag()
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [mouseDragging])
+
+  // Teclado: Espaço ou Enter pega; setas, Home e End movem; Espaço ou Enter solta; Esc ou Tab cancela.
+  const keyDrag = (e, what, list) => {
+    const size = list.length
+    if (!kbd || kbd.id !== what.id) {
+      if ((e.key !== ' ' && e.key !== 'Enter') || busy) return
+      e.preventDefault()
+      const from = list.findIndex((x) => x.id === what.id)
+      setKbd({ ...what, from, index: from })
+      setAnnounce(o.pickText(what.title, from + 1, size))
+      return
+    }
+    if (e.key === 'Escape' || e.key === 'Tab') {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        e.stopPropagation()
+      }
+      setKbd(null)
+      setAnnounce(o.cancelText(what.title, kbd.from + 1))
+      return
+    }
+    if (e.key === ' ' || e.key === 'Enter') {
+      e.preventDefault()
+      const k = kbd
+      setKbd(null)
+      setAnnounce(o.dropText(what.title, k.index + 1, size))
+      if (k.index === k.from) return
+      if (k.kind === 'node') moveNode(k.id, k.index)
+      else moveItem(k.id, k.nodeId, k.index)
+      return
+    }
+    const to = o.keyTarget(kbd.index, e.key, size)
+    if (to === null) return
+    e.preventDefault()
+    if (to !== kbd.index) {
+      setKbd({ ...kbd, index: to })
+      setAnnounce(o.overText(what.title, to + 1, size))
+    }
+  }
+
+  const toggle = (id) => setOpen((s) => {
+    const next = new Set(s)
     if (next.has(id)) next.delete(id)
     else next.add(id)
     return next
   })
 
   const busy = status.kind === 'saving'
-  const nodes = queue ? q.visibleNodes(queue, filter) : []
+  const canDrag = !filter
+  const dragging = Boolean(drag || kbd)
+
+  // Teclado: a fila mostra a ordem que vai ficar. Mouse: a linha escura marca o lugar e os números
+  // mostram a ordem nova; as linhas não andam debaixo do ponteiro.
+  let view = queue
+  if (queue && kbd?.kind === 'node') view = o.moveNodeLocal(queue, kbd.id, kbd.index)
+  if (queue && kbd?.kind === 'item') view = o.moveItemLocal(queue, kbd.id, kbd.nodeId, kbd.index)
+  let places = null
+  if (queue && drag?.kind === 'node' && drag.over) {
+    const to = o.dropIndex(o.nodeIndex(queue, drag.id), o.nodeIndex(queue, drag.over), drag.at === 'after')
+    places = new Map(o.moveNodeLocal(queue, drag.id, to).nodes.map((n, i) => [n.id, i + 1]))
+  }
+  const nodes = view ? q.visibleNodes(view, filter) : []
   const editing = edit?.itemId ? q.findItem(queue, edit.itemId) : null
+  const pageNode = phone && page ? view?.nodes.find((n) => n.id === page) : null
+  const sheetItem = sheet?.kind === 'item' ? q.findItem(queue, sheet.id) : null
+  const sheetNode = sheet?.kind === 'node' ? queue?.nodes.find((n) => n.id === sheet.id) : null
+
+  const topicMenu = (n) => (
+    <TopicMenu node={n} sections={queue.sections} phone={phone} canOrder={canDrag}
+      first={o.nodeIndex(queue, n.id) === 0} last={o.nodeIndex(queue, n.id) === queue.nodes.length - 1}
+      onStep={(dir) => moveNode(n.id, o.nodeIndex(queue, n.id) + dir)}
+      onRename={() => { setMenu(null); setRenaming(n.id) }}
+      onTrack={(sid) => moveTrack(n.id, sid)}
+      onPickTrack={() => { setMenu(null); setSheet({ kind: 'node', id: n.id }) }}
+      onStart={() => moveNode(n.id, 0)} onEnd={() => moveNode(n.id, queue.nodes.length - 1)}
+      onRemove={() => removeTopic(n)} onClose={() => setMenu(null)} />
+  )
+
+  const itemList = (n) => (
+    <ul className="cq-items">
+      {n.items.map((it, index) => (
+        edit?.itemId === it.id && editing ? (
+          <li key={it.id} className="cq-item editing">
+            <ItemForm id={`cq-item-${it.id}`} heading={it.locked ? 'Editar nome e link' : 'Editar item'}
+              item={it} submit="Salvar"
+              initial={{ title: it.title, hours: q.hoursInput(it.hours), url: it.url || '' }}
+              onSubmit={(form) => saveItem(it, form)} onCancel={() => setEdit(null)}
+              onRemove={() => removeItem(it)}
+              onMove={() => { setEdit(null); setSheet({ kind: 'item', id: it.id }) }}
+              moveBlock={o.itemMoveBlock(queue, it.id)} />
+          </li>
+        ) : (
+          <ItemRow key={it.id} item={it} nodeId={n.id} index={index} size={n.items.length} busy={busy} phone={phone}
+            canDrag={canDrag} menuOpen={menu === it.id}
+            drop={drag?.kind === 'item' && drag.at !== 'into' && drag.over === it.id ? drag.at : null}
+            picked={(kbd?.kind === 'item' && kbd.id === it.id) || (drag?.kind === 'item' && drag.id === it.id)}
+            targets={menu === it.id ? o.itemTargets(queue, it.id) : []} moveBlock={o.itemMoveBlock(queue, it.id)}
+            handleRef={(el) => (el ? handles.current.set(it.id, el) : handles.current.delete(it.id))}
+            onMenu={() => setMenu(menu === it.id ? null : it.id)}
+            onEdit={() => { setMenu(null); setEdit({ itemId: it.id }) }}
+            onHours={(h) => saveHours(it, h)} onRemove={() => removeItem(it)}
+            onMoveTo={(nodeId) => moveItem(it.id, nodeId)}
+            onStep={(dir) => moveItem(it.id, n.id, index + dir)}
+            pointer={pointer({ kind: 'item', id: it.id, nodeId: n.id, title: it.title, single: n.items.length === 1 })}
+            onHandleKey={(e) => keyDrag(e, { kind: 'item', id: it.id, nodeId: n.id, title: it.title }, n.items)} />
+        )
+      ))}
+      <li className="cq-item cq-add">
+        {edit?.nodeId === n.id ? (
+          <ItemForm id={`cq-novo-${n.id}`} heading={`Novo item, no fim do "${n.title}"`} initial={NEW_ITEM}
+            submit="Adicionar" keepOpen onSubmit={(form) => addItem(n.id, form)} onCancel={() => setEdit(null)} />
+        ) : (
+          <button type="button" className="btn-text" disabled={busy}
+            onClick={() => { setMenu(null); setEdit({ nodeId: n.id }) }}>
+            + Adicionar item <span className="muted cq-phone-only">· entra no fim do tópico</span>
+          </button>
+        )}
+      </li>
+    </ul>
+  )
 
   return (
     <section className="rf cq" aria-labelledby="cq-title">
@@ -435,7 +932,8 @@ export default function ContentScreen({ roadmapTitle, onClose }) {
             <p className="caption-upper muted cq-eyebrow">Editar roadmap · {roadmapTitle}</p>
             <h1 className="display-xl rf-title" id="cq-title" ref={titleRef} tabIndex={-1}>Conteúdo e ordem</h1>
             <p className="body-lead">
-              Os tópicos na ordem de estudo, com os itens de cada um. Mude nomes, horas e links: cada mudança é salva na hora.
+              Os tópicos na ordem de estudo, com os itens de cada um. Arraste para mudar a ordem; mude nomes, horas e
+              links. Cada mudança é salva na hora.
             </p>
           </div>
           <div className="cq-top-actions">
@@ -446,6 +944,9 @@ export default function ContentScreen({ roadmapTitle, onClose }) {
             <button type="button" className="btn btn-outline" onClick={close}>Voltar para Editar roadmap</button>
           </div>
         </div>
+
+        <p className="cq-sr" id="cq-key-hint">{o.KEY_HINT}</p>
+        <p className="cq-sr" aria-live="assertive">{announce}</p>
 
         {load !== 'ok' && (
           load === 'loading' ? <p className="caption muted">Carregando a fila…</p> : (
@@ -459,20 +960,6 @@ export default function ContentScreen({ roadmapTitle, onClose }) {
         {queue && (
           <div className="rf-grid cq-grid">
             <div className="rf-main">
-              <div className="cq-filters">
-                <div className="cq-chips">
-                  <button type="button" className={`ct-chip cq-chip${filter ? '' : ' on'}`} aria-pressed={!filter}
-                    onClick={() => setFilter(null)}>Todas</button>
-                  {queue.sections.map((s, i) => (
-                    <button type="button" key={s.id} className={`ct-chip cq-chip${filter === s.id ? ' on' : ''}`}
-                      aria-pressed={filter === s.id} onClick={() => setFilter(s.id)}>
-                      <Dot index={i} />{s.title}
-                    </button>
-                  ))}
-                </div>
-                <span className="caption muted">{q.totalsText(nodes)}</span>
-              </div>
-
               {status.kind === 'error' && (
                 <div className="ct-failure" role="alert">
                   <span>{status.message}</span>
@@ -480,83 +967,144 @@ export default function ContentScreen({ roadmapTitle, onClose }) {
                 </div>
               )}
 
-              <ol className="rf-card cq-list" aria-label="Fila de estudo">
-                {nodes.map((n) => {
-                  const si = q.sectionIndex(queue, n.section_id)
-                  const expanded = open.has(n.id)
-                  return (
-                    <li key={n.id} className="cq-node">
-                      <button type="button" className="cq-node-head" aria-expanded={expanded} onClick={() => toggle(n.id)}>
-                        <span className="cq-place">{n.place}</span>
-                        <span className="cq-node-text">
-                          <span className="cq-node-title">{n.title}</span>
-                          <span className="caption muted cq-track"><Dot index={si} />{queue.sections[si]?.title}</span>
-                        </span>
-                        <span className="caption muted cq-size">{q.nodeSizeText(n)}</span>
-                        <Chevron up={expanded} />
-                      </button>
-                      {expanded && (
-                        <ul className="cq-items">
-                          {n.items.map((it) => (
-                            edit?.itemId === it.id && editing ? (
-                              <li key={it.id} className="cq-item editing">
-                                <ItemForm id={`cq-item-${it.id}`} heading={it.locked ? 'Editar nome e link' : 'Editar item'}
-                                  item={it} submit="Salvar"
-                                  initial={{ title: it.title, hours: q.hoursInput(it.hours), url: it.url || '' }}
-                                  onSubmit={(form) => saveItem(it, form)} onCancel={() => setEdit(null)}
-                                  onRemove={() => removeItem(it)} />
-                              </li>
+              {pageNode ? (
+                <div className="cq-page">
+                  <button type="button" className="btn-text cq-back" onClick={() => setPage(null)}>‹ Fila de estudo</button>
+                  <div className="cq-page-head">
+                    {renaming === pageNode.id ? (
+                      <RenameTopic node={pageNode} onSave={(t) => renameTopic(pageNode, t)} onCancel={() => setRenaming(null)} />
+                    ) : (
+                      <div>
+                        <h2 className="cq-page-title">{pageNode.title}</h2>
+                        <p className="caption muted">{o.placeText(view, pageNode)}</p>
+                      </div>
+                    )}
+                    <div className="ct-menu-wrap">
+                      <button type="button" className="btn-icon cq-arrow" aria-label={`Ações do tópico ${pageNode.title}`}
+                        aria-expanded={menu === `t:${pageNode.id}`} disabled={busy}
+                        onClick={() => setMenu(menu === `t:${pageNode.id}` ? null : `t:${pageNode.id}`)}>⋯</button>
+                      {menu === `t:${pageNode.id}` && topicMenu(pageNode)}
+                    </div>
+                  </div>
+                  <div className="rf-card">{itemList(pageNode)}</div>
+                </div>
+              ) : (
+                <>
+                  <div className="cq-filters">
+                    <div className="cq-chips">
+                      <button type="button" className={`ct-chip cq-chip${filter ? '' : ' on'}${drag?.kind === 'node' ? ' dim' : ''}`}
+                        aria-pressed={!filter} onClick={() => setFilter(null)}>Todas</button>
+                      {queue.sections.map((s, i) => {
+                        const target = drag?.kind === 'node' && queue.nodes.find((n) => n.id === drag.id)?.section_id !== s.id
+                        const current = drag?.kind === 'node' && !target
+                        const pill = ['ct-chip cq-chip', filter === s.id && 'on', target && 'target', current && 'dim',
+                          drag?.track === s.id && 'over'].filter(Boolean).join(' ')
+                        return (
+                          <button type="button" key={s.id} aria-pressed={filter === s.id} onClick={() => setFilter(s.id)}
+                            className={pill} data-track={s.id}>
+                            <Dot index={i} />{drag?.track === s.id ? `Soltar na ${s.title}` : s.title}
+                          </button>
+                        )
+                      })}
+                    </div>
+                    <span className="caption muted">{q.totalsText(nodes)}</span>
+                  </div>
+                  {filter && <p className="caption muted cq-filter-note">Com uma trilha escolhida, a ordem não muda por aqui. Volte para Todas para mudar a ordem.</p>}
+
+                  <ol className="rf-card cq-list" aria-label="Fila de estudo">
+                    {nodes.map((n) => {
+                      const si = q.sectionIndex(queue, n.section_id)
+                      const expanded = open.has(n.id)
+                      const index = n.place - 1
+                      const drop = drag && !drag.track && drag.over === n.id && (drag.kind === 'node' || drag.at === 'into')
+                        ? drag.at : null
+                      const picked = (kbd?.kind === 'node' && kbd.id === n.id) || (drag?.kind === 'node' && drag.id === n.id)
+                      return (
+                        <li key={n.id} className={`cq-node${drop ? ` drop-${drop}` : ''}${picked ? ' picked' : ''}`}
+                          data-node={n.id}>
+                          <div className="cq-node-row">
+                            {canDrag && !phone && (
+                              <Handle label={`Mover ${n.title}`} picked={picked} disabled={busy}
+                                handleRef={(el) => (el ? handles.current.set(n.id, el) : handles.current.delete(n.id))}
+                                pointer={pointer({ kind: 'node', id: n.id, title: n.title })}
+                                onKeyDown={(e) => keyDrag(e, { kind: 'node', id: n.id, title: n.title }, queue.nodes)} />
+                            )}
+                            {renaming === n.id && !phone ? (
+                              <RenameTopic node={n} onSave={(t) => renameTopic(n, t)} onCancel={() => setRenaming(null)} />
                             ) : (
-                              <ItemRow key={it.id} item={it} busy={busy} menuOpen={menu === it.id}
-                                onMenu={() => setMenu(menu === it.id ? null : it.id)}
-                                onEdit={() => { setMenu(null); setEdit({ itemId: it.id }) }}
-                                onHours={(h) => saveHours(it, h)} onRemove={() => removeItem(it)} />
-                            )
-                          ))}
-                          <li className="cq-item cq-add">
-                            {edit?.nodeId === n.id ? (
-                              <ItemForm id={`cq-novo-${n.id}`} heading={`Novo item, no fim do "${n.title}"`} initial={NEW_ITEM}
-                                submit="Adicionar" keepOpen onSubmit={(form) => addItem(n.id, form)} onCancel={() => setEdit(null)} />
-                            ) : (
-                              <button type="button" className="btn-text" disabled={busy}
-                                onClick={() => { setMenu(null); setEdit({ nodeId: n.id }) }}>
-                                + Adicionar item <span className="muted cq-phone-only">· entra no fim do tópico</span>
+                              <button type="button" className="cq-node-head" aria-expanded={phone ? undefined : expanded}
+                                onClick={() => (phone ? setPage(n.id) : toggle(n.id))}>
+                                <span className="cq-place">{places?.get(n.id) ?? n.place}</span>
+                                <span className="cq-node-text">
+                                  <span className="cq-node-title">{n.title}</span>
+                                  <span className="caption muted cq-track"><Dot index={si} />{queue.sections[si]?.title}</span>
+                                </span>
+                                <span className="caption muted cq-size">{q.nodeSizeText(n)}</span>
+                                {phone ? <span className="cq-chev" aria-hidden="true">›</span> : <Chevron up={expanded} />}
                               </button>
                             )}
-                          </li>
-                        </ul>
+                            {phone && canDrag && (
+                              <UpDown title={n.title} first={index === 0} last={index === queue.nodes.length - 1}
+                                disabled={busy} onMove={(dir) => moveNode(n.id, index + dir)} />
+                            )}
+                            {!phone && (
+                              <div className="ct-menu-wrap">
+                                <button type="button" className={`btn-icon ct-icon${menu === `t:${n.id}` ? ' on' : ''}`}
+                                  aria-label={`Ações do tópico ${n.title}`} aria-expanded={menu === `t:${n.id}`} disabled={busy}
+                                  onClick={() => setMenu(menu === `t:${n.id}` ? null : `t:${n.id}`)}>⋯</button>
+                                {menu === `t:${n.id}` && topicMenu(n)}
+                              </div>
+                            )}
+                          </div>
+                          {expanded && !phone && itemList(n)}
+                        </li>
+                      )
+                    })}
+                    <li className="cq-node cq-add-topic">
+                      {newTopic ? (
+                        <NewTopic sections={queue.sections} sectionId={filter} onAdd={addTopic} onCancel={() => setNewTopic(false)} />
+                      ) : (
+                        <button type="button" className="btn-text" disabled={busy || !queue.sections.length}
+                          onClick={() => setNewTopic(true)}>
+                          + Adicionar tópico <span className="muted">· entra no fim da fila</span>
+                        </button>
                       )}
                     </li>
-                  )
-                })}
-                <li className="cq-node cq-add-topic">
-                  {newTopic ? (
-                    <NewTopic sections={queue.sections} sectionId={filter} onAdd={addTopic} onCancel={() => setNewTopic(false)} />
-                  ) : (
-                    <button type="button" className="btn-text" disabled={busy || !queue.sections.length}
-                      onClick={() => setNewTopic(true)}>
-                      + Adicionar tópico <span className="muted">· entra no fim da fila</span>
-                    </button>
-                  )}
-                </li>
-              </ol>
+                  </ol>
+                </>
+              )}
               <p className="caption muted">
                 Item novo nasce com 1 h e sem link. Horas de 0,5 a 99, de meia em meia hora. Item com sessão aberta no timer
-                fica com as horas travadas até a sessão acabar.
+                fica com as horas e o lugar travados até a sessão acabar; o resto da fila passa por ele.
               </p>
             </div>
 
             <aside className="card rf-preview cq-panel" aria-live="polite">
               <div className="cq-panel-head">
                 <p className="caption-upper">Como vai ficar</p>
-                {status.kind === 'saved' && <span className="caption ct-saved">✓ Salvo</span>}
+                {status.kind === 'saved' && !status.order && <span className="caption ct-saved">✓ Salvo</span>}
               </div>
-              <Forecast summary={summary} before={before} />
+              <Forecast summary={summary} before={before} dragging={dragging} phone={phone}
+                order={status.kind === 'saved' ? status.order : null} />
               <p className="caption muted cq-desk-only">No ritmo das metas diárias, com as horas de cada item.</p>
             </aside>
           </div>
         )}
       </div>
+      {sheetItem && (
+        <ChoiceSheet id="cq-mover-item" title={`Mover "${sheetItem.item.title}"`}
+          text="Escolha o tópico. O item entra no fim dele e leva o progresso junto."
+          options={o.itemTargets(queue, sheetItem.item.id).map((t) => ({
+            id: t.id, title: `${t.place}. ${t.title}`, current: t.current, dot: q.sectionIndex(queue, t.section_id),
+          }))}
+          onPick={(nodeId) => moveItem(sheetItem.item.id, nodeId)} onCancel={() => setSheet(null)} />
+      )}
+      {sheetNode && (
+        <ChoiceSheet id="cq-mover-topico" title={`Mover "${sheetNode.title}"`}
+          text="Escolha a trilha. A posição do tópico na fila não muda."
+          options={queue.sections.map((s, i) => ({ id: s.id, title: s.title, current: s.id === sheetNode.section_id, dot: i }))}
+          onPick={(sid) => moveTrack(sheetNode.id, sid)} onCancel={() => setSheet(null)} />
+      )}
       {dialog && <Dialog view={dialog.view} onConfirm={dialog.onConfirm} onCancel={dialog.onCancel} />}
     </section>
   )

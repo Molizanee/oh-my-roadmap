@@ -2033,13 +2033,13 @@ def edit_item_row(conn, rid: str, item_id: str) -> dict:
     return row
 
 
-def check_item_open_session(conn, rid: str, item_id: str) -> None:
+def check_item_open_session(conn, rid: str, item_id: str, message: str = ITEM_LOCKED) -> None:
     """409 se o item tem sessão aberta e ainda válida (#57). Nada é gravado: a transação volta."""
     if conn.execute(
         "SELECT 1 FROM open_sessions WHERE roadmap_id = %s AND item_id = %s AND updated_at > %s LIMIT 1",
         (rid, item_id, clock() - OPEN_SESSION_TTL),
     ).fetchone():
-        raise HTTPException(409, {"message": ITEM_LOCKED, "reason": "open_session"})
+        raise HTTPException(409, {"message": message, "reason": "open_session"})
 
 
 def hours_status(item: dict, hours: float) -> str | None:
@@ -2123,6 +2123,124 @@ def delete_item(item_id: str, confirm: bool = False):
                                       "studied_min": int(item["studied_min"])})
         conn.execute("DELETE FROM progress WHERE item_id = %s AND roadmap_id = %s", (item_id, rid))
         conn.execute("DELETE FROM items WHERE id = %s AND roadmap_id = %s", (item_id, rid))
+        return queue_out(conn, rid)
+
+
+# ---------------------------------------------------------------- ordem (#51, PR 2)
+#
+# A fila de estudo é a ordem dos tópicos (nodes.position, no roadmap todo) e, dentro de cada tópico, a
+# ordem dos itens (items.position). A agenda e a previsão leem essas posições, então mudar a ordem
+# muda os próximos dias; os dias passados vêm das sessões salvas e não mudam. Cada rota move uma coisa
+# para uma posição e devolve a fila como ficou. Mover um tópico de trilha continua no PUT /api/nodes/{id}
+# e não muda a posição dele na fila.
+
+POSITION_RULE = "Escolha uma posição que exista na fila."
+ITEM_LOCKED_MOVE = ("Este item está com uma sessão aberta no timer. Termine ou cancele a sessão para mudar "
+                    "a ordem dele.")
+ONLY_ITEM = ("Este é o único item do tópico, e o tópico precisa de pelo menos 1 item. Adicione outro item "
+             "antes de mover este.")
+MAX_POSITION = 10_000
+
+
+def _position(value):
+    """Posição na lista, de 0 em diante, só como número inteiro: o erro sai em português, sem ecoar."""
+    if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= MAX_POSITION:
+        raise PydanticCustomError("invalid_position", POSITION_RULE)
+    return value
+
+
+def _node_ref(value):
+    if not isinstance(value, str) or not 0 < len(value) <= 100:
+        raise PydanticCustomError("invalid_node", NO_NODE)
+    return value
+
+
+Position = Annotated[int, BeforeValidator(_position)]
+NodeRef = Annotated[str, BeforeValidator(_node_ref)]
+
+
+class NodePositionIn(BaseModel):
+    """Lugar novo do tópico na fila de estudo: 0 é o primeiro."""
+    index: Position
+
+
+class ItemPositionIn(BaseModel):
+    """Tópico de destino (o mesmo ou outro) e o lugar do item nele, contado sem o próprio item. Sem
+    `index`, o item entra no fim do tópico."""
+    node_id: NodeRef
+    index: Position | None = None
+
+
+def check_position(index: int, size: int) -> None:
+    if index >= size:
+        raise HTTPException(422, POSITION_RULE)
+
+
+RENUMBER = {
+    "nodes": """UPDATE nodes t SET position = o.pos - 1 FROM unnest(%s::text[]) WITH ORDINALITY AS o(id, pos)
+                WHERE t.id = o.id AND t.roadmap_id = %s""",
+    "items": """UPDATE items t SET position = o.pos - 1 FROM unnest(%s::text[]) WITH ORDINALITY AS o(id, pos)
+                WHERE t.id = o.id AND t.roadmap_id = %s""",
+}
+
+
+def renumber(conn, table: str, rid: str, ids: list[str]) -> None:
+    """Grava as posições 0, 1, 2... na ordem de `ids`, em nodes ou items."""
+    if ids:
+        conn.execute(RENUMBER[table], (ids, rid))
+
+
+@app.put("/api/nodes/{node_id}/position", responses=errors(404, 409, 422, 503))
+def move_node(node_id: str, body: NodePositionIn):
+    """Leva o tópico para o lugar `index` da fila de estudo. Os outros andam uma casa. Tópico com item
+    em sessão aberta também se move: o item continua no tópico, e a sessão, ligada a ele."""
+    with get_conn() as conn:
+        rid = edit_roadmap(conn)
+        ids = [r["id"] for r in conn.execute(
+            "SELECT id FROM nodes WHERE roadmap_id = %s ORDER BY position, id", (rid,)
+        )]
+        if node_id not in ids:
+            raise HTTPException(404, NO_NODE)
+        check_position(body.index, len(ids))
+        ids.remove(node_id)
+        ids.insert(body.index, node_id)
+        renumber(conn, "nodes", rid, ids)
+        return queue_out(conn, rid)
+
+
+@app.put("/api/items/{item_id}/position", responses=errors(404, 409, 422, 503))
+def move_item(item_id: str, body: ItemPositionIn):
+    """Muda a ordem do item no tópico ou leva o item para outro tópico. Progresso e sessões continuam
+    ligados ao item (pelo id); as sessões passam a mostrar o tópico novo. Item com sessão aberta não se
+    move (409), mas os vizinhos passam por ele. O tópico de origem não fica vazio (422)."""
+    with get_conn() as conn:
+        rid = edit_roadmap(conn)
+        item = edit_item_row(conn, rid, item_id)
+        check_item_open_session(conn, rid, item_id, ITEM_LOCKED_MOVE)
+        if not conn.execute("SELECT 1 FROM nodes WHERE id = %s AND roadmap_id = %s",
+                            (body.node_id, rid)).fetchone():
+            raise HTTPException(422, NO_NODE)
+        source = item["node_id"]
+        target = [r["id"] for r in conn.execute(
+            "SELECT id FROM items WHERE node_id = %s AND roadmap_id = %s AND id <> %s ORDER BY position, id",
+            (body.node_id, rid, item_id),
+        )]
+        index = len(target) if body.index is None else body.index
+        check_position(index, len(target) + 1)
+        if body.node_id != source:
+            rest = [r["id"] for r in conn.execute(
+                "SELECT id FROM items WHERE node_id = %s AND roadmap_id = %s AND id <> %s ORDER BY position, id",
+                (source, rid, item_id),
+            )]
+            if not rest:
+                raise HTTPException(422, ONLY_ITEM)
+            conn.execute("UPDATE items SET node_id = %s WHERE id = %s AND roadmap_id = %s",
+                         (body.node_id, item_id, rid))
+            conn.execute("UPDATE sessions SET node_id = %s WHERE item_id = %s AND roadmap_id = %s",
+                         (body.node_id, item_id, rid))
+            renumber(conn, "items", rid, rest)
+        target.insert(index, item_id)
+        renumber(conn, "items", rid, target)
         return queue_out(conn, rid)
 
 
