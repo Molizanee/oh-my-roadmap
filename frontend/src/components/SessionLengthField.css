@@ -1,0 +1,26 @@
+/* "Duração da sessão" em "Editar roadmap" (#50). Arquivo próprio para não mexer no layout geral (#49). */
+.sl-choices { display: flex; flex-wrap: wrap; gap: 8px; }
+.sl-pill {
+  position: relative; display: inline-flex; align-items: center; height: 38px; padding: 0 16px;
+  border: 1px solid var(--color-hairline-strong); border-radius: var(--radius-pill); background: var(--color-surface);
+  color: var(--color-ink); font-size: var(--text-sm); font-weight: var(--font-weight-medium); cursor: pointer;
+}
+.sl-pill input { position: absolute; opacity: 0; width: 1px; height: 1px; margin: 0; pointer-events: none; }
+.sl-pill:has(input:focus-visible) { outline: 2px solid var(--color-ink); outline-offset: 2px; }
+.sl-pill.checked { background: var(--color-primary); border-color: var(--color-primary); color: #fff; }
+.sl-other { margin-top: 12px; }
+.sl-field {
+  display: inline-flex; align-items: center; gap: 6px; width: 120px; height: 38px; padding: 0 12px;
+  border: 1px solid var(--color-hairline-strong); border-radius: var(--radius-sm); background: var(--color-surface);
+}
+.sl-field:focus-within { border-color: var(--color-ink); }
+.sl-field.invalid { border-color: var(--color-error); }
+.sl-input { width: 100%; min-width: 0; border: 0; padding: 0; background: transparent; outline: none; font-size: var(--text-sm); }
+.sl-suffix { font-size: var(--text-sm); color: var(--color-muted); }
+.sl-other p { margin: 4px 0 0; }
+
+@media (max-width: 640px) {
+  .sl-pill { height: 44px; }
+  .sl-field { width: 100%; height: 44px; }
+  .sl-input, .sl-suffix { font-size: var(--text-base); }
+}

@@ -1,0 +1,23 @@
+/* "−10 min" e "+10 min" do timer (#50, Paper "Sessão: timer com −10 e +10" e "Sessão: celular (#49)").
+   Computador: um de cada lado do relógio. Celular: numa linha própria, abaixo do relógio. */
+.session-clock-row {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "minus clock plus";
+  align-items: center; gap: var(--spacing-base);
+}
+.session-clock-row .session-clock { grid-area: clock; }
+.session-adjust {
+  height: 40px; min-width: 84px; padding: 0 16px; border-radius: var(--radius-pill);
+  border: 1px solid var(--color-hairline-strong); background: var(--color-surface); color: var(--color-ink);
+  font-size: var(--text-sm); font-weight: var(--font-weight-medium); line-height: 20px; white-space: nowrap;
+}
+.session-adjust:first-child { grid-area: minus; }
+.session-adjust:last-child { grid-area: plus; }
+.session-adjust:focus-visible { outline: 2px solid var(--color-ink); outline-offset: 2px; }
+.session-adjust[aria-disabled="true"] { color: var(--color-muted-soft); border-color: var(--color-hairline); cursor: default; }
+
+@media (max-width: 640px) {
+  .session-clock-row {
+    grid-template-columns: 1fr 1fr; grid-template-areas: "clock clock" "minus plus"; gap: var(--spacing-sm);
+  }
+  .session-adjust { height: 44px; }
+}

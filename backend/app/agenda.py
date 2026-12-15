@@ -11,7 +11,8 @@ Regras (aprovadas pelo Molizane em 12/12, com a correção das horas por item):
 - Histórico (dias passados e a parte já feita de hoje): os itens com minutos registrados no dia e os
   concluídos no dia. Ele não muda quando a agenda é recalculada.
 - "Dia x/y" de um tópico: a posição do dia entre os dias da agenda em que o tópico aparece.
-- 45 min (SESSION_MIN) é a duração de uma sessão do timer (MOL-87), não do item.
+- 45 min (SESSION_MIN) é a duração padrão de uma sessão do timer (MOL-87), não do item. Cada roadmap
+  pode ter a sua (#50, roadmaps.session_min, de 5 a 180 min).
 
 Custo: um passe pelos dias de hoje até o fim do plano (no máximo PROJECTION_DAYS + 1, ver PUT
 /api/plan), um pelos itens e um pelos dias com sessão. Memória proporcional a itens + dias de agenda.
@@ -64,6 +65,7 @@ class Agenda:
     unscheduled_items: int  # itens com minutos que não cabem até o fim do plano
     unscheduled_min: int
     finish: date | None  # dia do último minuto previsto; None se nada falta ou se não cabe
+    session: int = SESSION_MIN  # duração padrão da sessão do timer neste roadmap (#50)
 
 
 def node_status(node: Node) -> str:
@@ -77,9 +79,9 @@ def node_status(node: Node) -> str:
     return "pending"
 
 
-def session_min(left_min: int) -> int:
-    """Duração da próxima sessão do timer: 45 min, ou menos se falta menos no item."""
-    return min(SESSION_MIN, left_min)
+def session_min(left_min: int, default: int = SESSION_MIN) -> int:
+    """Duração da próxima sessão do timer: a padrão do roadmap, ou menos se falta menos no item."""
+    return min(default, left_min)
 
 
 def _plan_days(plan: engine.Plan, first: date):
@@ -165,9 +167,11 @@ def build(
     today: date,
     item_minutes: dict[date, dict[str, int]] | None = None,
     studied_today: int = 0,
+    session: int = SESSION_MIN,
 ) -> Agenda:
     """`item_minutes`: minutos registrados por dia e item. `studied_today`: tudo o que foi
-    estudado hoje, com ou sem item (tira da meta de hoje, como na previsão)."""
+    estudado hoje, com ou sem item (tira da meta de hoje, como na previsão). `session`: duração
+    padrão da sessão do timer no roadmap; só muda o `session_min` dos itens, nunca a agenda."""
     ordered = [it for n in nodes for it in n.items if it.status != "skipped"]
     by_day, total = _history(ordered, item_minutes or {}, today)
     left = {it.id: engine.item_left_min(it.estimate_min, it.status, total.get(it.id, 0)) for it in ordered}
@@ -202,6 +206,7 @@ def build(
         unscheduled_items=unscheduled_items,
         unscheduled_min=unscheduled_min,
         finish=None if unscheduled_items else finish,
+        session=session,
     )
 
 
@@ -227,7 +232,7 @@ def _item_out(agenda: Agenda, nodes_by_id: dict[str, Node], s: Slot) -> dict:
         "minutes": s.minutes,
         "studied_min": s.studied_min,
         "left_min": left,
-        "session_min": session_min(left),
+        "session_min": session_min(left, agenda.session),
         "continued": s.continued,
         "finishes": s.finishes,
         "link": it.link,

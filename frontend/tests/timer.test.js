@@ -2,7 +2,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  LOCK_NAME, STORAGE_KEY, clock, createTimer, elapsed, finish, finishAndSave, isExpired, leftAfterText, legend,
+  LOCK_NAME, STORAGE_KEY, adjustLimits, adjustTimer, clock, createTimer, elapsed, finish, finishAndSave, isExpired, leftAfterText, legend,
   loadTimer, notificationState, pause, pausedFor, positionInToday, remaining, resume, saveTimer, sessionLength,
   wholeMinutes, zonedIso,
 } from '../src/timer.js'
@@ -44,13 +44,68 @@ function recorder() {
   return { calls, post }
 }
 
-test('sessão de 45 min, ou menos quando o item tem menos', () => {
+test('sessão com a duração escolhida, ou menos quando o item tem menos (#50)', () => {
   assert.equal(sessionLength(item(), 45), 45)
   assert.equal(sessionLength(item({ left_min: 20, session_min: 20 }), 20), 20)
-  assert.equal(sessionLength(item({ session_min: 30 }), 45), 30)
-  assert.equal(sessionLength(item(), 90), 45) // nunca passa de 45
+  assert.equal(sessionLength(item({ session_min: 30 }), undefined), 30) // sem escolha, vale o session_min do item
+  assert.equal(sessionLength(item(), 90), 90) // a escolha de 90 min não é cortada em 45
+  assert.equal(sessionLength(item({ left_min: 600 }), 180), 180)
+  assert.equal(sessionLength(item({ left_min: 600 }), 240), 180) // nunca passa de 180
+  assert.equal(sessionLength(item({ left_min: 60 }), 90), 60) // nunca passa do que falta no item
   assert.equal(sessionLength(item({ left_min: 0, session_min: 0 }), 0), 0)
   assert.equal(sessionLength(item({ left_min: 12.7, session_min: undefined }), undefined), 12)
+})
+
+test('−10 min: desligado quando o timer ficaria abaixo de 1 min (#50)', () => {
+  const t = timer() // 45 min, item com 180 por fazer
+  assert.equal(adjustLimits(t, T0 + 34 * MIN).minus.enabled, true) // faltam 11 min
+  const tight = adjustLimits(t, T0 + 34 * MIN + SEC) // faltam 10:59
+  assert.equal(tight.minus.enabled, false)
+  assert.equal(tight.minus.reason, 'O timer não fica abaixo de 1 min.')
+  const less = adjustTimer(t, T0 + 34 * MIN, -1)
+  assert.equal(less.durationMs, 35 * MIN)
+  assert.equal(remaining(less, T0 + 34 * MIN), MIN) // fica 1 min no relógio
+  assert.equal(adjustTimer(t, T0 + 34 * MIN + SEC, -1), t) // o clique não muda nada
+})
+
+test('+10 min: soma 10, ou só o que falta até o item acabar, e desliga quando a sessão cobre o item (#50)', () => {
+  const t = timer({}, { left_min: 52 }) // 45 min de sessão, faltam 52 no item
+  const near = adjustLimits(t, T0)
+  assert.equal(near.plus.enabled, true)
+  assert.equal(near.plus.label, '+7 min')
+  const more = adjustTimer(t, T0, 1)
+  assert.equal(more.durationMs, 52 * MIN)
+  const full = adjustLimits(more, T0)
+  assert.equal(full.plus.enabled, false)
+  assert.equal(full.plus.label, '+10 min')
+  assert.equal(full.plus.reason, 'A sessão já cobre o que falta no item.')
+  assert.equal(adjustTimer(more, T0, 1), more)
+  assert.equal(adjustLimits(timer(), T0).plus.label, '+10 min') // longe do limite, soma 10
+  assert.equal(adjustTimer(timer(), T0, 1).durationMs, 55 * MIN)
+  // Sem o que falta no item (timer antigo), o teto é 180 min.
+  const old = timer({ leftBeforeMin: null, durationMs: 175 * MIN })
+  assert.equal(adjustLimits(old, T0).plus.label, '+5 min')
+})
+
+test('±10 muda só a duração: pausa, minutos contados e início continuam (#50)', () => {
+  const paused = pause(timer(), T0 + 20 * MIN)
+  const limits = adjustLimits(paused, T0 + 60 * MIN) // pausado, o relógio não anda
+  assert.equal(limits.minus.enabled, true)
+  const less = adjustTimer(paused, T0 + 60 * MIN, -1)
+  assert.deepEqual({ ...less, durationMs: paused.durationMs }, paused)
+  assert.equal(remaining(less, T0 + 60 * MIN), 15 * MIN)
+  const more = adjustTimer(paused, T0 + 60 * MIN, 1)
+  assert.deepEqual({ ...more, durationMs: paused.durationMs }, paused)
+  assert.equal(remaining(more, T0 + 60 * MIN), 35 * MIN)
+})
+
+test('±10 desligado depois do fim (#50)', () => {
+  const done = finish(timer(), T0 + 45 * MIN)
+  const limits = adjustLimits(done, T0 + 45 * MIN)
+  assert.equal(limits.minus.enabled, false)
+  assert.equal(limits.plus.enabled, false)
+  assert.equal(adjustTimer(done, T0 + 45 * MIN, 1), done)
+  assert.equal(adjustTimer(done, T0 + 45 * MIN, -1), done)
 })
 
 test('timer conta o tempo e chega a 00:00 no fim', () => {

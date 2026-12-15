@@ -2,9 +2,10 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, fmtMin } from '../api.js'
 import { closeNotice, notify, startAlarm, unlockAudio } from '../alarm.js'
 import {
-  clock, doneText, elapsed, finish, finishAndSave, goalLeftText, isExpired, leftAfterText, legend, markDoneText,
+  adjustLimits, adjustTimer, clock, doneText, elapsed, finish, finishAndSave, goalLeftText, isExpired, leftAfterText, legend, markDoneText,
   markItemDone, onOpen, pause, pausedFor, remaining, removedText, resume, wholeMinutes,
 } from '../timer.js'
+import './SessionAdjust.css'
 
 // Tela da sessão com timer (MOL-87, Paper "Sessão: timer rodando", "pausada" e "sem permissão de notificação").
 // O fim do tempo grava a sessão e toca o alarme. "Sessão: tempo esgotado" (MOL-88): brilho pêssego, 00:00,
@@ -12,6 +13,21 @@ import {
 // o item inteiro e volta ao card) e "+10 min" (extensão no mesmo item, gravada como outra sessão).
 
 const RING_MS = 60000
+
+/**
+ * "−10 min" e "+10 min" (#50, Paper "Sessão: timer com −10 e +10"), com a sessão rodando ou pausada. Mudam o
+ * relógio, a barra, o alarme e a linha do item; o tempo já feito não muda. Desligado, o botão não faz nada e
+ * diz o motivo ao passar o mouse (aria-disabled, para o motivo aparecer e ser lido).
+ */
+function AdjustButton({ limit, label, aria, onClick }) {
+  const off = !limit.enabled
+  return (
+    <button type="button" className="session-adjust" aria-disabled={off} title={limit.reason || undefined}
+      aria-label={off ? `${aria}. ${limit.reason}` : aria} onClick={off ? undefined : onClick}>
+      {label}
+    </button>
+  )
+}
 
 function PauseIcon() {
   return (
@@ -400,6 +416,9 @@ export default function SessionTimer({
     },
   }
   const finished = timer.phase === 'finished'
+  const limits = adjustLimits(timer, now)
+  const adjust = (delta) => onChange(adjustTimer(timerRef.current, Date.now(), delta))
+  const off = { enabled: false, reason: '' }
   let screenClass = 'session-screen'
   if (paused) screenClass += ' paused'
   if (finished) screenClass += ' finished'
@@ -413,7 +432,17 @@ export default function SessionTimer({
           {leftAfter && <span className="session-left">{leftAfter}</span>}
         </div>
         <div className="session-timer">
-          <p className="session-clock" aria-live="off">{clock(remaining(timer, now), true)}</p>
+          <div className="session-clock-row">
+            {!finished && (
+              <AdjustButton limit={busy ? off : limits.minus} label="−10 min" aria="Tirar 10 min da sessão"
+                onClick={() => adjust(-1)} />
+            )}
+            <p className="session-clock" aria-live="off">{clock(remaining(timer, now), true)}</p>
+            {!finished && (
+              <AdjustButton limit={busy ? off : limits.plus} label={limits.plus.label}
+                aria={`Somar ${limits.plus.label.slice(1)} à sessão`} onClick={() => adjust(1)} />
+            )}
+          </div>
           <progress className="session-bar" aria-label="Tempo da sessão" value={pct} max={1} />
           <div className="session-caption">
             <span>{clock(done)} feitos</span>
