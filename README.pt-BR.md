@@ -170,7 +170,7 @@ flowchart LR
 - **`main` protegida.** Um ruleset do repositório exige pull request para toda mudança, bloqueia force push e exclusão da branch e bloqueia o merge com alertas do CodeQL de severidade alta.
 - **Checagens automáticas em todo pull request.** Testes do backend contra um Postgres descartável, build e testes do frontend, CodeQL e SonarCloud. Os problemas são corrigidos no código; nada é marcado como falso positivo para a checagem passar.
 - **Permissões separadas.** Os agentes de revisão e de QA relatam os achados; as correções voltam para os engenheiros, que só escrevem código nas próprias branches.
-- **Público e seguro por padrão.** Nenhum segredo ou dado pessoal no repositório. Os prints usam dados de exemplo, os dados de teste são fictícios, e os bancos de teste são criados a cada rodada e apagados depois.
+- **Público e seguro por padrão.** Nenhum segredo no repositório. Os prints usam dados de exemplo, os dados de teste são fictícios, e os bancos de teste são criados a cada rodada e apagados depois.
 - **Memória e decisões compartilhadas.** As decisões de produto são escritas uma vez nas issues e no canal do time e reaproveitadas por todos os agentes, para a mesma pergunta não ser feita duas vezes.
 
 ## Licença

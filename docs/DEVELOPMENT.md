@@ -240,6 +240,14 @@ cd frontend && npm install && npm run dev
 O conteúdo fica em `backend/app/seed.py`: `SECTIONS`, `NODES` e itens com horas estimadas. Ao
 reiniciar, o seed é sincronizado por id sem apagar o progresso dos itens que continuam existindo.
 
+**Depois de qualquer edição de conteúdo ou importação no app, o `seed.py` deixa de ser aplicado.** A
+primeira mudança que dá certo em trilha, tópico ou material (criar, editar, mudar a ordem, remover)
+ou a primeira importação grava `seed_sync = false` no roadmap. A partir daí o conteúdo vale como está
+no banco: reiniciar não desfaz a edição, e mudanças no `seed.py` não chegam mais a esse roadmap. Continue a editar pelo app. Marcar progresso, registrar sessões e mudar datas ou metas não
+desligam o seed.
+
+O resto desta seção vale só enquanto o seed está ligado.
+
 Cada item tem o número escrito na linha, e o id é o tópico mais esse número (`(5, "OLTP vs OLAP", 1)`
 em `databases` é `databases-05`). Remover uma linha não muda o id das outras. Nunca renumere nem
 reuse um número.
@@ -261,7 +269,7 @@ Antes de subir um corte no banco real, faça um backup do Postgres: o sync apaga
 
 O plano vive no banco (tabelas `roadmaps`, `day_types`, `day_type_goals` e `plan_periods`, criadas
 pela migração 0002) e muda pela API ou pela tela de metas, nunca pelo repo. O repo é público e não
-guarda datas pessoais. Num banco novo, o start cria um plano de exemplo de 12 semanas a partir de
+guarda segredos. Num banco novo, o start cria um plano de exemplo de 12 semanas a partir de
 hoje, sem nenhum período.
 
 - **Tipos de dia:** Trabalho e faculdade (padrão), Trabalho sem faculdade, Férias do trabalho e Off.
@@ -295,17 +303,6 @@ Os períodos (férias, dias off) mudam pelo `/api/periods`, e as metas pela tela
 
 ## API
 
-| Método | Rota | Uso |
-|---|---|---|
-| GET | `/api/roadmap` | Nós, itens, status e previsão por nó |
-| PUT | `/api/items/{id}/status` | `pending`, `in_progress`, `done`, `skipped` |
-| GET | `/api/calendar` | Dias do plano (e hoje) com tipo, meta e minutos estudados |
-| GET | `/api/summary` | Números do topo (hoje, progresso, sequência, shields, previsão, ritmo) |
-| GET | `/api/streak?days=14` | Sequência, shields, progresso do próximo shield e o status dos últimos dias (até 400) |
-| GET/POST/DELETE | `/api/sessions` | Sessões de estudo (`item_id` opcional; `day` padrão hoje, nunca no futuro) |
-| GET/PUT | `/api/plan` | Plano: datas, fuso, tipos de dia, metas, períodos, totais e ritmo |
-| PUT | `/api/day-types/{id}/goal` | As 3 metas do tipo (`weekday`, `saturday`, `sunday`) |
-| GET/POST | `/api/periods` | Períodos do plano |
-| PUT/DELETE | `/api/periods/{id}` | Editar ou apagar um período |
-| GET | `/api/days?from=&to=` | Tipo e meta de cada dia (até 400 dias por chamada) |
-| GET | `/api/agenda?date=` ou `?from=&to=` | Agenda do dia (padrão hoje) ou de até 400 dias: por item, minutos no dia, quanto falta, se continua de outro dia e se termina no dia; tópicos, trilha e "dia x/y" de cada tópico; o que não cabe até o fim do plano |
+A lista completa das rotas, com os campos e os erros de cada uma, está em `/docs` no app rodando
+(`http://127.0.0.1:3333/docs`, ou `http://127.0.0.1:8000/docs` sem Docker). O FastAPI gera essa
+página a partir do código.
