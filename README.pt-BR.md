@@ -32,7 +32,7 @@ Roadmaps de estudo listam tópicos, mas não dizem o que estudar hoje, se a sua 
 - **Ritmo e previsão de término.** O trabalho que falta é distribuído pelas metas dos próximos dias. O app mostra a data prevista de término, se você está no ritmo e as horas que faltam.
 - **Sequência de dias com shields.** Um dia só conta quando a meta é cumprida. A cada 3 metas cumpridas você ganha 1 shield, usado sozinho num dia de estudo perdido para a sequência não quebrar. Dias off não quebram a sequência.
 - **Celular.** Todas as telas funcionam no navegador do celular.
-- **Seus dados, seu banco.** Roda na sua máquina com Docker, sem conta e sem login. Os dados ficam no Postgres: um local por padrão, ou um banco na nuvem no Supabase ou no Neon.
+- **Seus dados, seu banco.** Roda na sua máquina com Docker, sem conta e sem login. O app não tem autenticação: quem abrir o endereço dele pode ver e mudar os seus dados, então deixe só no `127.0.0.1` ou numa rede privada. Os dados ficam no Postgres: um local por padrão, ou um banco na nuvem no Supabase ou no Neon.
 
 O layout é inspirado no roadmap.sh, mas o projeto não tem ligação com ele.
 
@@ -59,7 +59,7 @@ Os dados ficam no volume `my-own-roadmap-sh_pg-data`. Reiniciar ou reconstruir n
 ### Supabase
 
 1. Crie o projeto e rode uma vez o bootstrap do role no SQL Editor. É o mesmo SQL de `deploy/postgres/initdb/01-omr-bootstrap.sh`, com a sua senha no lugar de `:'pw'`.
-2. Desligue a Data API, porque o app fala direto com o Postgres.
+2. Desligue a Data API, porque o app fala direto com o Postgres, e rode `revoke execute on function public.rls_auto_enable() from anon, authenticated;` no SQL Editor se essa função existir.
 3. Baixe o certificado CA do Supabase para `deploy/certs/supabase-ca.crt`. O Compose monta essa pasta só para leitura.
 4. Use o session pooler (porta 5432, IPv4). No pooler, o usuário leva o ref do projeto: `omr_app.<project-ref>`.
 
@@ -93,7 +93,7 @@ Depois suba o app com `docker compose up -d --build`.
   OMR_LOCAL_DB=0 DATABASE_URL="$(cat /caminho/seguro/database-url)" docker compose up -d --build
   ```
 
-- A URL de um banco na nuvem precisa ter `sslmode` igual a `require`, `verify-ca` ou `verify-full`. `disable` só vale para banco local.
+- A URL de um banco na nuvem precisa ter `sslmode` igual a `require`, `verify-ca` ou `verify-full`. `disable` só vale para banco local. `require` cifra a conexão, mas não confere a identidade do servidor. Use `verify-full`, como nos exemplos acima: ele confere o certificado e o nome do servidor. `verify-ca` confere só o certificado.
 
 Ambiente de desenvolvimento, testes, migrações e a referência da API estão em [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 

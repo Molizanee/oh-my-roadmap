@@ -32,7 +32,7 @@ Learning roadmaps list topics, but they do not say what to study today, whether 
 - **Pace and projected finish.** The remaining work is spread over the goals of the coming days. The app shows the projected finish date, whether you are on track and the hours left.
 - **Day streak with shields.** A day counts only when its goal is met. Every 3 goals met earn 1 shield, used automatically on a missed study day so the streak does not break. Off days do not break it.
 - **Phone layout.** Every screen works on a phone browser.
-- **Your data, your database.** Runs on your machine with Docker, with no account and no login. Data lives in Postgres: a local one by default, or a cloud database on Supabase or Neon.
+- **Your data, your database.** Runs on your machine with Docker, with no account and no login. The app has no authentication: anyone who can open its address can read and change your data, so keep it only on `127.0.0.1` or on a private network. Data lives in Postgres: a local one by default, or a cloud database on Supabase or Neon.
 
 The layout is inspired by roadmap.sh, but the project is not affiliated with it.
 
@@ -59,7 +59,7 @@ Data lives in the `my-own-roadmap-sh_pg-data` volume. Restarting or rebuilding k
 ### Supabase
 
 1. Create a project and run the role bootstrap once in the SQL Editor. It is the same SQL as `deploy/postgres/initdb/01-omr-bootstrap.sh`, with your own password in place of `:'pw'`.
-2. Turn off the Data API, because the app talks to Postgres directly.
+2. Turn off the Data API, because the app talks to Postgres directly, and run `revoke execute on function public.rls_auto_enable() from anon, authenticated;` in the SQL Editor if that function exists.
 3. Download the Supabase CA certificate to `deploy/certs/supabase-ca.crt`. Compose mounts that folder read-only.
 4. Use the session pooler (port 5432, IPv4). On the pooler, the user includes the project ref: `omr_app.<project-ref>`.
 
@@ -93,7 +93,7 @@ Then start the app with `docker compose up -d --build`.
   OMR_LOCAL_DB=0 DATABASE_URL="$(cat /secure/path/database-url)" docker compose up -d --build
   ```
 
-- A cloud database URL must set `sslmode` to `require`, `verify-ca` or `verify-full`. `disable` is accepted only for a local database.
+- A cloud database URL must set `sslmode` to `require`, `verify-ca` or `verify-full`. `disable` is accepted only for a local database. `require` encrypts the connection but does not check the identity of the server. Use `verify-full`, as in the examples above: it checks the certificate and the host name. `verify-ca` checks only the certificate.
 
 Development setup, tests, migrations and the API reference are in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) (in Brazilian Portuguese).
 
