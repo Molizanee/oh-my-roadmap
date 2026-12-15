@@ -203,8 +203,10 @@ test('outro 409 (roadmap ativo mudou): a tela fica e mostra o texto do servidor'
 
 test('falha qualquer: recarrega as trilhas do servidor e não diz "Nada foi alterado" (#54)', async () => {
   const server = [{ id: 's1', title: 'Trilha 1', materials: [COURSE], nodes: [] }]
-  const out = await recoverFromFailure(new TypeError('Failed to fetch'), async () => ({ sections: server }))
-  assert.deepEqual(out, { sections: server, message: SAVE_FAILED, retry: true })
+  const before = { sections: server }
+  const wanted = applyMaterialChanges(before, { s1: [COURSE, BOOK] })
+  const out = await recoverFromFailure(new TypeError('Failed to fetch'), async () => ({ sections: server }), before, wanted)
+  assert.deepEqual(out, { sections: server, state: 'unsaved', message: SAVE_FAILED, retry: true })
   assert.doesNotMatch(SAVE_FAILED, /Nada foi alterado/)
   const lost = await recoverFromFailure(Object.assign(new Error('500'), { status: 500 }), async () => {
     throw new Error('sem rede')

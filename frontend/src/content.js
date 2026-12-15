@@ -22,6 +22,9 @@ export const SAVE_FAILED = 'Não deu para salvar esta mudança. A lista abaixo m
 export const SAVE_UNKNOWN =
   'Não deu para salvar esta mudança nem conferir o que ficou salvo. Feche e abra "Editar roadmap" de novo.'
 export const MATERIALS_CONFLICT = 'Os materiais mudaram em outra aba. A lista foi atualizada: confira e faça a mudança de novo.'
+export const SAVED_NO_REPLY = 'A mudança foi salva, mas a resposta do servidor não chegou. A lista abaixo mostra o que está salvo agora.'
+export const CHANGED_ELSEWHERE =
+  'A lista mudou em outra aba ou aparelho e não deu para confirmar esta mudança. A lista abaixo mostra o que está salvo agora: confira e, se precisar, faça a mudança de novo.'
 export const KINDS = [
   ['course', 'Curso'],
   ['book', 'Livro'],
@@ -71,6 +74,29 @@ export function sectionText(section) {
 // Linha do tópico na trilha aberta: "1 item · 1 h".
 export function nodeText(node) {
   return `${plural(node.items, 'item', 'itens')} · ${fmtHours(node.hours)}`
+}
+
+// Os espaços que o str.strip() do backend tira das pontas (str.isspace do Python). O trim() do JS não
+// é igual: tira também o U+FEFF e deixa U+001C a U+001F e U+0085. A tela monta o nome como o backend
+// grava, para a conferência depois de uma resposta perdida não ver "mudou em outra aba" à toa.
+const SERVER_SPACES = new Set(['\t', '\n', '\v', '\f', '\r', '\x1c', '\x1d', '\x1e', '\x1f', ' ', '\x85', '\xa0',
+  '\u1680', '\u2028', '\u2029', '\u202f', '\u205f', '\u3000',
+  ...Array.from({ length: 11 }, (_, i) => String.fromCodePoint(0x2000 + i))])
+
+export function serverTrim(text = '') {
+  let start = 0
+  let end = text.length
+  while (start < end && SERVER_SPACES.has(text[start])) start += 1
+  while (end > start && SERVER_SPACES.has(text[end - 1])) end -= 1
+  return text.slice(start, end)
+}
+
+// Tira das pontas os espaços dos dois lados (trim() do JS e strip() do backend). O que sai daqui o
+// backend grava igual, e um link com U+FEFF na frente continua passando como passava.
+function trimBoth(text = '') {
+  let s = text
+  for (let t = serverTrim(s.trim()); t !== s; t = serverTrim(s.trim())) s = t
+  return s
 }
 
 // Mesmas regras do backend: 1 a 120 caracteres depois de tirar os espaços das pontas.
@@ -139,11 +165,11 @@ function swap(list, index, dir) {
 }
 
 export function addSection(content, title, id = localId('s')) {
-  return { ...content, sections: [...content.sections, { id, title: title.trim(), materials: [], nodes: [] }] }
+  return { ...content, sections: [...content.sections, { id, title: serverTrim(title), materials: [], nodes: [] }] }
 }
 
 export function renameSection(content, id, title) {
-  return mapSection(content, id, (s) => ({ ...s, title: title.trim() }))
+  return mapSection(content, id, (s) => ({ ...s, title: serverTrim(title) }))
 }
 
 export function removeSection(content, id) {
@@ -156,7 +182,7 @@ export function moveSection(content, id, dir) {
 }
 
 export function addTopic(content, sectionId, title, id = localId('n')) {
-  const node = { id, title: title.trim(), items: 1, hours: 1, with_progress: 0 }
+  const node = { id, title: serverTrim(title), items: 1, hours: 1, with_progress: 0 }
   return mapSection(content, sectionId, (s) => ({ ...s, nodes: [...s.nodes, node] }))
 }
 
@@ -164,7 +190,7 @@ export function renameTopic(content, nodeId, title) {
   return {
     ...content,
     sections: content.sections.map((s) => ({
-      ...s, nodes: s.nodes.map((n) => (n.id === nodeId ? { ...n, title: title.trim() } : n)),
+      ...s, nodes: s.nodes.map((n) => (n.id === nodeId ? { ...n, title: serverTrim(title) } : n)),
     })),
   }
 }
@@ -189,7 +215,7 @@ export function setMaterials(content, sectionId, materials) {
 }
 
 export function cleanMaterial(m) {
-  return { kind: m.kind, title: m.title.trim(), url: (m.url || '').trim() }
+  return { kind: m.kind, title: trimBoth(m.title), url: trimBoth(m.url || '') }
 }
 
 // Materiais de todas as trilhas, na ordem das trilhas, com a trilha de cada um.
@@ -246,13 +272,51 @@ export function removeMaterialCall(api, content, sectionId, index) {
   return api.saveMaterials(sectionId, changes[sectionId], materialsOf(content, sectionId))
 }
 
+// Chave para comparar trilhas: ids, nomes, materiais e tópicos. Um id fora de `known` (o local da
+// tela ou o que o servidor acabou de criar) vira ''. Com `ordered` false a ordem dos tópicos dentro da
+// trilha não conta (mover para outra trilha guarda o lugar do tópico na ordem de estudo).
+function contentKey(sections, known, ordered) {
+  const id = (x) => (known.has(x) ? x : '')
+  return JSON.stringify(sections.map((s) => {
+    const nodes = s.nodes.map((n) => JSON.stringify([id(n.id), serverTrim(n.title)]))
+    if (!ordered) nodes.sort((a, b) => a.localeCompare(b))
+    return [id(s.id), serverTrim(s.title), s.materials.map((m) => [m.kind, serverTrim(m.title), serverTrim(m.url || '')]), nodes]
+  }))
+}
+
+// Depois de uma resposta perdida (#61, #62): as trilhas do servidor já têm a mudança ('saved'), estão
+// como antes dela ('unsaved') ou outra aba ou aparelho mudou a lista ('changed').
+export function savedState(sections, before, wanted) {
+  const known = new Set(before.sections.flatMap((s) => [s.id, ...s.nodes.map((n) => n.id)]))
+  const key = (list, ordered) => contentKey(list, known, ordered)
+  const now = key(sections, true)
+  if (now === key(wanted.sections, true)) return 'saved'
+  if (now === key(before.sections, true)) return 'unsaved'
+  const loose = key(sections, false)
+  if (loose === key(wanted.sections, false) && loose !== key(before.sections, false)) return 'saved'
+  return 'changed'
+}
+
+const OUTCOMES = {
+  saved: { message: SAVED_NO_REPLY, retry: false },
+  unsaved: { message: SAVE_FAILED, retry: true },
+  changed: { message: CHANGED_ELSEWHERE, retry: false },
+}
+
+// Recarrega as trilhas e compara com a tela antes (`before`) e com a mudança (`wanted`).
+export async function checkSaved(reload, before, wanted) {
+  const out = await reload()
+  const state = savedState(out.sections, before, wanted)
+  return { sections: out.sections, state, ...OUTCOMES[state] }
+}
+
 // Depois de uma falha no Editar roadmap, o que a tela mostra e diz. `sections` null: manter a tela.
 // - 409 dos materiais: as trilhas do próprio 409 e o aviso de conflito, sem "Tentar de novo".
 // - Outro 409 (o roadmap ativo mudou em outra aba): nada foi gravado; a tela fica e mostra o texto do
 //   servidor, que pede para fechar e abrir de novo.
-// - Qualquer outra falha: recarrega as trilhas do servidor e diz que a lista mostra o que está salvo.
-//   Se nem a recarga der certo, diz que não deu para conferir.
-export async function recoverFromFailure(error, reload) {
+// - Qualquer outra falha: recarrega as trilhas e confere se a mudança ficou salva (checkSaved). Só o
+//   que não foi gravado ganha "Tentar de novo". Se nem a recarga der certo, diz que não deu para conferir.
+export async function recoverFromFailure(error, reload, before, wanted) {
   const detail = error?.detail
   if (error?.status === 409 && Array.isArray(detail?.sections)) {
     return { sections: detail.sections, message: detail.message || MATERIALS_CONFLICT, retry: false }
@@ -261,10 +325,25 @@ export async function recoverFromFailure(error, reload) {
     return { sections: null, message: typeof detail === 'string' ? detail : SAVE_UNKNOWN, retry: false }
   }
   try {
-    const out = await reload()
-    return { sections: out.sections, message: SAVE_FAILED, retry: true }
+    return await checkSaved(reload, before, wanted)
   } catch {
     return { sections: null, message: SAVE_UNKNOWN, retry: true }
+  }
+}
+
+// Uma mudança no Editar roadmap, do pedido ao que a tela mostra. `verify` é o "Tentar de novo": antes
+// de gravar de novo confere o que está salvo, porque a tentativa anterior pode ter gravado sem a
+// resposta chegar. Assim criar uma trilha ou um tópico nunca grava duas vezes.
+export async function runChange({ before, wanted, remote, reload, verify = false }) {
+  try {
+    if (verify) {
+      const seen = await checkSaved(reload, before, wanted)
+      if (seen.state !== 'unsaved') return seen
+    }
+    const out = await remote()
+    return { sections: out.sections, state: 'saved', message: '', retry: false }
+  } catch (e) {
+    return recoverFromFailure(e, reload, before, wanted)
   }
 }
 

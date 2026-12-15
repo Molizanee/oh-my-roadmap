@@ -174,6 +174,17 @@ async def invalid_data(_request: Request, _exc: psycopg.DataError) -> JSONRespon
     return JSONResponse(status_code=422, content=BAD_TEXT)
 
 
+DB_BUSY = "O banco está ocupado com outra gravação e nada foi gravado. Tente de novo em alguns segundos."
+
+
+@app.exception_handler(psycopg.errors.LockNotAvailable)
+@app.exception_handler(psycopg.errors.QueryCanceled)
+async def db_busy(_request: Request, _exc: psycopg.OperationalError) -> JSONResponse:
+    """#63: passou o tempo máximo de espera (lock_timeout ou statement_timeout, ver edit_roadmap).
+    A transação já voltou inteira: 503 com texto claro, nunca 500."""
+    return JSONResponse(status_code=503, content={"detail": DB_BUSY})
+
+
 # ---------------------------------------------------------------- helpers
 
 def _utcnow() -> datetime:
@@ -1462,10 +1473,21 @@ def insert_items(conn, rid: str, node_id: str, items: list[ItemIn], first: int) 
         )
 
 
+# #63: tempo máximo de espera nas gravações do Editar roadmap, só nesta transação (SET LOCAL).
+LOCK_TIMEOUT = "5s"
+STATEMENT_TIMEOUT = "10s"
+
+
 def edit_roadmap(conn) -> str:
     """O roadmap ativo, travado até o fim da transação: duas abas editando entram uma de cada vez,
     e limites e posições são conferidos sobre o resultado da outra. A primeira edição que dá certo
-    tira o roadmap do sync do seed (seed_sync = false): um restart não desfaz a edição."""
+    tira o roadmap do sync do seed (seed_sync = false): um restart não desfaz a edição.
+    Quem espera a trava desiste depois de LOCK_TIMEOUT e cada comando depois de STATEMENT_TIMEOUT:
+    a transação volta inteira e a rota responde 503 (db_busy)."""
+    conn.execute(
+        "SELECT set_config('lock_timeout', %s, true), set_config('statement_timeout', %s, true)",
+        (LOCK_TIMEOUT, STATEMENT_TIMEOUT),
+    )
     rid = load_roadmap(conn)["id"]
     row = conn.execute(
         "UPDATE roadmaps SET seed_sync = false WHERE id = %s AND active RETURNING id", (rid,)
