@@ -97,7 +97,11 @@ button, input, select { font: inherit; color: inherit; }
 button { cursor: pointer; }
 a { color: var(--color-ink); }
 
-.container { max-width: calc(var(--container-content) + 2 * var(--spacing-lg)); margin: 0 auto; padding: 0 var(--spacing-lg); }
+/* #49 (B12): o celular deitado passa de 767 px e usa este desenho. O entalhe só conta quando é maior que a margem. */
+.container {
+  max-width: calc(var(--container-content) + 2 * var(--spacing-lg)); margin: 0 auto;
+  padding: 0 max(var(--spacing-lg), env(safe-area-inset-right)) 0 max(var(--spacing-lg), env(safe-area-inset-left));
+}
 
 /* ---------- tipografia ---------- */
 .display-xl, .display-lg, .display-md, .display-sm, .wordmark, .stat-value {
@@ -395,7 +399,7 @@ p.caption { margin: 8px 0 0; }
 .overlay.center { justify-content: center; align-items: flex-start; padding: 64px 16px; overflow-y: auto; }
 .drawer {
   width: min(520px, 100%); height: 100%; overflow-y: auto;
-  background: var(--color-canvas-soft); padding: 24px 32px 48px; border-left: 1px solid var(--color-hairline);
+  background: var(--color-canvas-soft); padding: 24px max(32px, env(safe-area-inset-right)) 48px 32px; border-left: 1px solid var(--color-hairline);
 }
 .drawer-head { display: flex; justify-content: space-between; align-items: center; }
 .drawer-sub { margin: 28px 0 8px; }
@@ -461,7 +465,14 @@ p.caption { margin: 8px 0 0; }
   .display-lg { font-size: 28px; }
   .grid-2 { grid-template-columns: 1fr; }
   .orb { transform: scale(0.6); }
-  .drawer { padding: 20px; }
+  .drawer { padding: 20px max(20px, env(safe-area-inset-right)) 20px max(20px, env(safe-area-inset-left)); }
+}
+/* Celular deitado com entalhe (B12): a área segura tira até 118 px da largura e o topo ainda cabe em uma linha. */
+@media (min-width: 768px) and (max-height: 480px) {
+  .nav-inner { gap: 16px; }
+  .nav-links { gap: 16px; }
+  .nav-actions { gap: 8px; }
+  .nav-actions .btn-icon { flex-shrink: 0; }
 }
 @media (max-width: 640px) {
   .session-body { padding: 32px var(--spacing-lg); gap: 32px; }
@@ -471,4 +482,129 @@ p.caption { margin: 8px 0 0; }
   .stats { grid-template-columns: 1fr; }
   .streak-card { flex-wrap: wrap; }
   .streak-week { padding-left: 0; border-left: 0; }
+}
+
+/* ---------- celular (#49, Paper Pa1 em 390 px) ----------
+   Tudo abaixo vale só até 767 px; de 768 px para cima nada muda. O menu do topo só é montado no celular. */
+.nav-menu-btn {
+  width: 44px; height: 44px; padding: 0; margin-left: auto; border: 0; border-radius: var(--radius-pill);
+  background: transparent; color: var(--color-ink); display: inline-flex; align-items: center; justify-content: center;
+}
+.nav-backdrop { position: fixed; inset: 0; z-index: 8; padding: 0; border: 0; background: #0c0a0952; }
+.nav-menu {
+  position: fixed; z-index: 9; left: 0; right: 0; top: calc(56px + env(safe-area-inset-top));
+  display: flex; flex-direction: column; max-height: calc(100dvh - 56px - env(safe-area-inset-top)); overflow-y: auto;
+  padding: 8px max(16px, env(safe-area-inset-right)) 20px max(16px, env(safe-area-inset-left));
+  background: var(--color-surface); border-bottom: 1px solid var(--color-hairline);
+}
+.nav-menu-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 52px; padding: 0;
+  border: 0; border-bottom: 1px solid var(--color-hairline); background: none; text-align: left;
+  font-size: 17px; font-weight: var(--font-weight-medium); line-height: 24px; color: var(--color-ink); text-decoration: none;
+  letter-spacing: 0;
+}
+.nav-menu-row[aria-current="page"] { font-weight: var(--font-weight-semibold); }
+.nav-menu-row:disabled { color: var(--color-muted); }
+.nav-menu-value { font-size: var(--text-sm); font-weight: var(--font-weight-regular); color: var(--color-muted); }
+.btn.nav-menu-new { width: 100%; height: 48px; margin-top: 12px; border: 0; }
+
+@media (max-width: 767px) {
+  html { scroll-padding-top: calc(64px + env(safe-area-inset-top)); }
+  .container { padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16px, env(safe-area-inset-right)); }
+  .btn, .btn-icon { min-height: 44px; }
+  .btn-icon { width: 44px; height: 44px; }
+  /* 16 px ou mais nos campos: abaixo disso o Safari do iPhone dá zoom ao tocar. */
+  .input, select, textarea, input { font-size: 16px; }
+
+  /* topo */
+  .top-nav { padding-top: env(safe-area-inset-top); }
+  .top-nav.menu-open { background: var(--color-surface); }
+  .nav-inner {
+    height: 56px; gap: 8px;
+    padding: 0 max(8px, env(safe-area-inset-right)) 0 max(16px, env(safe-area-inset-left));
+  }
+  .wordmark { font-size: 20px; line-height: 24px; }
+
+  /* Alvo de toque de 44 px (B8, B16): a área clicável cresce a partir do centro e o desenho fica igual. */
+  .btn-text, .wordmark, .pill, .segmented button, .tl-mode button, .ct-seg button, .ct-link, .today-check, .today-item-link,
+  .im-tab, .im-known { position: relative; }
+  .btn-text::after, .wordmark::after, .pill::after, .segmented button::after, .tl-mode button::after, .ct-seg button::after,
+  .ct-link::after, .today-check::after, .today-item-link::after, .im-tab::after, .im-known::after {
+    content: ''; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+    width: 100%; height: 100%; min-width: 44px; min-height: 44px;
+  }
+
+  /* hero: só título, progresso dos tópicos e sequência */
+  .hero { padding: 8px 0 20px; }
+  .hero .orb { display: none; }
+  .hero-top { flex-direction: column; gap: 16px; align-items: stretch; }
+  .hero-title { flex: none; }
+  .hero .caption-upper { font-size: 11px; }
+  .display-xl { font-size: 40px; line-height: 44px; letter-spacing: -0.8px; margin: 8px 0 12px; }
+  .hero .body-lead, .hero .hero-plan, .hero .hero-ctas, .hero .stats { display: none; }
+  .hero-progress { display: flex; flex-direction: column; gap: 8px; }
+  .hero-progress p { display: flex; align-items: baseline; gap: 8px; margin: 0; }
+  .hero-progress-value {
+    font-family: var(--font-display); font-size: 28px; line-height: 32px; color: var(--color-ink);
+    font-variant-numeric: tabular-nums;
+  }
+  .hero-progress-caption { font-size: 14px; line-height: 20px; color: var(--color-body); }
+
+  /* sequência */
+  .streak-card {
+    display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 12px 14px; padding: 16px;
+  }
+  .streak-flame { width: 32px; height: 40px; }
+  .streak-value { font-size: 32px; line-height: 34px; }
+  .streak-unit { font-size: 15px; line-height: 20px; }
+  .streak-week { grid-column: 1 / -1; padding: 12px 0 0; border-left: 0; border-top: 1px solid var(--color-hairline); }
+  .streak-days { justify-content: space-between; }
+  .streak-day { width: 32px; }
+  .streak-dot { width: 16px; height: 16px; }
+  .streak-rules, .streak-legend { display: none; }
+
+  /* Estudo de hoje */
+  .today-section { padding: 0 0 24px; }
+  .today-card { padding: 20px 16px 8px; gap: 16px; }
+  .today-title { font-size: 30px; line-height: 36px; }
+  .today-text { font-size: 14px; line-height: 20px; }
+  .today-actions, .today-cta { width: 100%; align-items: stretch; }
+  .today-cta .btn, .today-actions > .btn { width: 100%; height: 48px; }
+  .today-hint { text-align: center; }
+  .today-row { min-height: 52px; }
+
+  /* sessão */
+  .session-screen { min-height: calc(100dvh - 56px - env(safe-area-inset-top)); }
+  .session-body { padding: 24px max(16px, env(safe-area-inset-right)) 24px max(16px, env(safe-area-inset-left)); gap: 24px; }
+  .session-legend { font-size: 11px; }
+  .session-title { font-size: 32px; line-height: 38px; overflow-wrap: anywhere; }
+  .session-clock { font-size: 128px; line-height: 120px; white-space: nowrap; }
+  .session-actions { width: 100%; }
+  .session-buttons { flex-direction: column; flex-wrap: nowrap; width: 100%; }
+  .btn.session-btn { width: 100%; min-height: 52px; }
+  .session-screen.finished .session-buttons { display: grid; grid-template-columns: 1fr 104px; }
+  .session-screen.finished .session-buttons > :first-child { grid-column: 1 / -1; }
+  .session-notice { flex-wrap: wrap; }
+  .session-footer {
+    position: sticky; bottom: 0; flex-direction: column; align-items: stretch; gap: 8px;
+    padding: 12px max(16px, env(safe-area-inset-right)) calc(12px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  }
+  .session-footer-bar { flex: 1 1 auto; width: auto; }
+
+  .overlay.center {
+    padding: calc(16px + env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+      calc(16px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  }
+}
+@media (max-width: 389px) {
+  .session-clock { font-size: 120px; line-height: 112px; }
+}
+/* B9: com as barras do Safari na tela sobram de 635 a 745 px. O relógio, o nome e os espaços encolhem, e Pausar e
+   Encerrar ficam lado a lado, para os dois caberem acima do rodapé sem rolar. */
+@media (max-width: 767px) and (max-height: 760px) {
+  .session-body { padding-top: 12px; padding-bottom: 12px; gap: 12px; }
+  .session-title { font-size: 24px; line-height: 28px; }
+  .session-clock { font-size: 88px; line-height: 80px; }
+  .session-screen:not(.finished) .session-buttons { flex-direction: row; }
+  .session-screen:not(.finished) .session-btn { flex: 1 1 0; width: auto; }
 }

@@ -281,8 +281,10 @@ function SectionRow({ section, tracks, suggestion, editing, on }) {
   return (
     <li className="im-sec">
       <div className="im-sec-row">
-        <input type="checkbox" className="im-check" checked={section.include} aria-label={`Incluir ${section.title}`}
-          onChange={on.include} />
+        <label className="im-check-hit">
+          <input type="checkbox" className="im-check" checked={section.include} aria-label={`Incluir ${section.title}`}
+            onChange={on.include} />
+        </label>
         <div className="im-cell-title">
           <span className="im-title-line">
             <button type="button" className="btn-icon im-open" aria-expanded={section.open}

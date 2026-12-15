@@ -89,26 +89,27 @@ export function progressLine(agenda, summary) {
 }
 
 /** Primeira semana mostrada ao abrir: a de hoje, sem passar do fim do plano. */
-export function initialWeek(plan) {
-  return clampWeek(plan, weekIndex(plan, plan.today))
+export function initialWeek(plan, size = WINDOW_WEEKS) {
+  return clampWeek(plan, weekIndex(plan, plan.today), size)
 }
 
-export function clampWeek(plan, week) {
-  const last = Math.max(0, weekCount(plan) - WINDOW_WEEKS)
+/** `size`: semanas na janela (2 no computador, 1 no celular, #49). */
+export function clampWeek(plan, week, size = WINDOW_WEEKS) {
+  const last = Math.max(0, weekCount(plan) - size)
   return Math.min(last, Math.max(0, week))
 }
 
-/** Datas da janela visível (2 semanas), mesmo depois do fim do plano. */
-export function windowDates(plan, week) {
+/** Datas da janela visível (2 semanas, ou `size`), mesmo depois do fim do plano. */
+export function windowDates(plan, week, size = WINDOW_WEEKS) {
   const first = addDays(plan.start_date, week * 7)
-  return Array.from({ length: WINDOW_WEEKS * 7 }, (_, i) => addDays(first, i))
+  return Array.from({ length: size * 7 }, (_, i) => addDays(first, i))
 }
 
 /** Semanas da janela: número, primeiro e último dia (o último não passa do fim do plano). */
-export function windowWeeks(plan, week) {
+export function windowWeeks(plan, week, size = WINDOW_WEEKS) {
   const total = weekCount(plan)
   const out = []
-  for (let w = week; w < Math.min(week + WINDOW_WEEKS, total); w++) {
+  for (let w = week; w < Math.min(week + size, total); w++) {
     const from = addDays(plan.start_date, w * 7)
     const to = daysBetween(addDays(from, 6), plan.end_date) < 0 ? plan.end_date : addDays(from, 6)
     out.push({ number: w + 1, from, to, days: daysBetween(from, to) + 1 })
@@ -117,8 +118,8 @@ export function windowWeeks(plan, week) {
 }
 
 /** "Semanas 1 e 2", ou "Semana 12" quando só uma cabe. */
-export function windowLabel(plan, week) {
-  const nums = windowWeeks(plan, week).map((w) => w.number)
+export function windowLabel(plan, week, size = WINDOW_WEEKS) {
+  const nums = windowWeeks(plan, week, size).map((w) => w.number)
   return nums.length > 1 ? `Semanas ${nums.join(' e ')}` : `Semana ${nums[0]}`
 }
 
