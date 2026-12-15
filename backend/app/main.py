@@ -585,15 +585,20 @@ def set_status(item_id: str, body: StatusIn):
         rid = load_roadmap(conn)["id"]
         if not conn.execute("SELECT 1 FROM items WHERE id = %s AND roadmap_id = %s", (item_id, rid)).fetchone():
             raise HTTPException(404, ITEM_NOT_FOUND)
-        completed = clock().replace(microsecond=0) if body.status == "done" else None
-        conn.execute(
-            """INSERT INTO progress (item_id, status, updated_at, completed_at, roadmap_id)
-               VALUES (%s, %s, now(), %s, %s)
-               ON CONFLICT(item_id) DO UPDATE SET status = excluded.status, updated_at = excluded.updated_at,
-               completed_at = excluded.completed_at""",
-            (item_id, body.status, completed, rid),
-        )
+        set_item_status(conn, rid, item_id, body.status)
     return {"id": item_id, "status": body.status}
+
+
+def set_item_status(conn, rid: str, item_id: str, status: str) -> None:
+    """Grava o status do item; concluído guarda a hora (clock) em completed_at."""
+    completed = clock().replace(microsecond=0) if status == "done" else None
+    conn.execute(
+        """INSERT INTO progress (item_id, status, updated_at, completed_at, roadmap_id)
+           VALUES (%s, %s, now(), %s, %s)
+           ON CONFLICT(item_id) DO UPDATE SET status = excluded.status, updated_at = excluded.updated_at,
+           completed_at = excluded.completed_at""",
+        (item_id, status, completed, rid),
+    )
 
 
 @app.get("/api/calendar", responses=errors(503))
@@ -1636,20 +1641,23 @@ def sections_out(conn, rid: str) -> dict:
     nodes = conn.execute(
         """SELECT n.id, n.section_id, n.title, count(i.id) AS items, COALESCE(sum(i.hours), 0) AS hours,
                   count(i.id) FILTER (WHERE COALESCE(p.status, 'pending') <> 'pending'
-                                         OR s.item_id IS NOT NULL) AS with_progress
+                                         OR s.item_id IS NOT NULL) AS with_progress,
+                  COALESCE(sum(s.m), 0) AS studied_min
            FROM nodes n
            LEFT JOIN items i ON i.node_id = n.id AND i.roadmap_id = n.roadmap_id
            LEFT JOIN progress p ON p.item_id = i.id
-           LEFT JOIN (SELECT DISTINCT item_id FROM sessions WHERE roadmap_id = %(r)s) s ON s.item_id = i.id
+           LEFT JOIN (SELECT item_id, sum(minutes) AS m FROM sessions
+                      WHERE roadmap_id = %(r)s AND item_id IS NOT NULL GROUP BY item_id) s ON s.item_id = i.id
            WHERE n.roadmap_id = %(r)s
            GROUP BY n.id ORDER BY n.position, n.id""",
         {"r": rid},
     ).fetchall()
     out = {s["id"]: {"id": s["id"], "title": s["title"], "materials": s["materials"], "nodes": []} for s in sections}
     for n in nodes:
+        # #51: studied_min é o tempo estudado nos itens do tópico, para o diálogo de remover.
         out[n["section_id"]]["nodes"].append({
             "id": n["id"], "title": n["title"], "items": n["items"], "hours": float(n["hours"]),
-            "with_progress": n["with_progress"],
+            "with_progress": n["with_progress"], "studied_min": int(n["studied_min"]),
         })
     return {
         "sections": list(out.values()),
@@ -1903,6 +1911,213 @@ def delete_node(node_id: str):
         ).fetchone() is None:
             raise HTTPException(404, NO_NODE)
         return sections_out(conn, rid)
+
+
+# ---------------------------------------------------------------- itens e horas (#51, PR 1)
+#
+# Tela "Conteúdo e ordem": a fila de estudo (tópicos na ordem de estudo, com os itens). Criar,
+# renomear, mudar horas e link e remover item. Cada mudança é salva na hora e devolve a fila como
+# ficou (queue_out). Item com sessão aberta no timer (#57) não muda de horas nem sai (409).
+
+ITEM_HOURS_MIN = 0.5
+ITEM_HOURS_MAX = 99
+HOURS_RULE = "Use um valor entre 0,5 e 99 h."
+ITEM_LOCKED = "Este item tem uma sessão de estudo aberta. Termine a sessão para mudar as horas ou remover o item."
+ITEM_CONFIRM = "Este item já tem tempo estudado. Confirme para remover o item e esse tempo do progresso."
+LAST_ITEM = "O tópico precisa de pelo menos 1 item. Para tirar tudo, remova o tópico em Editar roadmap."
+NOTHING_TO_CHANGE = "Informe o nome, as horas ou o link"
+
+
+def _hours_number(value):
+    """Horas só como número (nada de texto, booleano ou infinito): o erro sai em português."""
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value != value or abs(value) == float("inf"):
+        raise PydanticCustomError("invalid_hours", HOURS_RULE)
+    return float(value)
+
+
+def _item_hours(value: float | None) -> float | None:
+    """De 0,5 a 99 h, de meia em meia hora, com a mesma frase que a tela mostra."""
+    if value is None:
+        return None
+    if value < ITEM_HOURS_MIN:
+        raise PydanticCustomError("hours_min", "O mínimo é 0,5 h.")
+    if value > ITEM_HOURS_MAX:
+        raise PydanticCustomError("hours_max", "O máximo é 99 h.")
+    if value * 2 != int(value * 2):
+        raise PydanticCustomError("hours_step", "Use horas de meia em meia: 1 ou 1,5.")
+    return value
+
+
+ItemHours = Annotated[float | None, BeforeValidator(_hours_number), AfterValidator(_item_hours)]
+ItemLink = Annotated[str, BeforeValidator(lambda v: "" if v is None else v), Field(max_length=2000),
+                     AfterValidator(_https_link)]
+
+
+class NewItemIn(BaseModel):
+    """Item novo no fim do tópico: nasce com 1 h e sem link, se a tela não mandar outros."""
+    node_id: str = Field(max_length=100)
+    title: Name
+    hours: ItemHours = NEW_TOPIC_HOURS
+    url: ItemLink = ""
+
+
+class ItemEditIn(BaseModel):
+    """Renomear, mudar as horas e/ou o link. Link vazio ou null tira o link."""
+    title: OptionalName = None
+    hours: ItemHours = None
+    url: ItemLink = ""
+
+
+def queue_out(conn, rid: str) -> dict:
+    """A fila de estudo do roadmap: trilhas, tópicos na ordem de estudo e os itens de cada tópico com
+    status, tempo estudado (minutos e sessões) e se têm sessão aberta no timer (`locked`)."""
+    sections = conn.execute(
+        "SELECT id, title FROM sections WHERE roadmap_id = %s ORDER BY position, id", (rid,)
+    ).fetchall()
+    nodes = conn.execute(
+        "SELECT id, section_id, title FROM nodes WHERE roadmap_id = %s ORDER BY position, id", (rid,)
+    ).fetchall()
+    items = conn.execute(
+        """SELECT i.id, i.node_id, i.title, i.hours, i.source_url, COALESCE(p.status, 'pending') AS status,
+                  COALESCE(s.m, 0) AS studied_min, COALESCE(s.n, 0) AS sessions,
+                  EXISTS (SELECT 1 FROM open_sessions o WHERE o.item_id = i.id AND o.roadmap_id = i.roadmap_id
+                          AND o.updated_at > %(since)s) AS locked
+           FROM items i
+           LEFT JOIN progress p ON p.item_id = i.id
+           LEFT JOIN (SELECT item_id, sum(minutes) AS m, count(*) AS n FROM sessions
+                      WHERE roadmap_id = %(r)s AND item_id IS NOT NULL GROUP BY item_id) s ON s.item_id = i.id
+           WHERE i.roadmap_id = %(r)s ORDER BY i.node_id, i.position, i.id""",
+        {"r": rid, "since": clock() - OPEN_SESSION_TTL},
+    ).fetchall()
+    by_node: dict[str, list] = {}
+    for it in items:
+        by_node.setdefault(it["node_id"], []).append({
+            "id": it["id"], "title": it["title"], "hours": float(it["hours"]), "url": it["source_url"] or None,
+            "status": it["status"], "studied_min": int(it["studied_min"]), "sessions": int(it["sessions"]),
+            "locked": it["locked"],
+        })
+    out_nodes = [{"id": n["id"], "section_id": n["section_id"], "title": n["title"], "items": by_node.get(n["id"], [])}
+                 for n in nodes]
+    all_items = [it for n in out_nodes for it in n["items"]]
+    return {
+        "sections": [{"id": s["id"], "title": s["title"]} for s in sections],
+        "nodes": out_nodes,
+        "totals": {
+            "nodes": len(out_nodes),
+            "items": len(all_items),
+            "hours": round(sum(it["hours"] for it in all_items), 1),
+        },
+    }
+
+
+def edit_item_row(conn, rid: str, item_id: str) -> dict:
+    """O item do roadmap ativo, com status e tempo estudado. De outro roadmap ou inexistente: 404."""
+    row = conn.execute(
+        """SELECT i.id, i.node_id, i.hours, COALESCE(p.status, 'pending') AS status,
+                  (SELECT COALESCE(sum(minutes), 0) FROM sessions s
+                   WHERE s.item_id = i.id AND s.roadmap_id = i.roadmap_id) AS studied_min
+           FROM items i LEFT JOIN progress p ON p.item_id = i.id
+           WHERE i.id = %s AND i.roadmap_id = %s""",
+        (item_id, rid),
+    ).fetchone()
+    if row is None:
+        raise HTTPException(404, ITEM_NOT_FOUND)
+    return row
+
+
+def check_item_open_session(conn, rid: str, item_id: str) -> None:
+    """409 se o item tem sessão aberta e ainda válida (#57). Nada é gravado: a transação volta."""
+    if conn.execute(
+        "SELECT 1 FROM open_sessions WHERE roadmap_id = %s AND item_id = %s AND updated_at > %s LIMIT 1",
+        (rid, item_id, clock() - OPEN_SESSION_TTL),
+    ).fetchone():
+        raise HTTPException(409, {"message": ITEM_LOCKED, "reason": "open_session"})
+
+
+def hours_status(item: dict, hours: float) -> str | None:
+    """O status novo depois de mudar as horas, ou None se não muda. Horas iguais ou abaixo do que já
+    foi estudado concluem o item (sem apagar minutos). Voltar a subir acima do estudado reabre o item
+    que estava concluído por causa das horas."""
+    studied = item["studied_min"]
+    if not studied:
+        return None
+    new_min, old_min = engine.estimate_min(hours), engine.estimate_min(item["hours"])
+    if new_min <= studied and item["status"] not in ("done", "skipped"):
+        return "done"
+    if item["status"] == "done" and old_min <= studied < new_min:
+        return "in_progress"
+    return None
+
+
+@app.get("/api/queue", responses=errors(503))
+def get_queue():
+    with get_conn() as conn:
+        return queue_out(conn, load_roadmap(conn)["id"])
+
+
+@app.post("/api/items", status_code=201, responses=errors(409, 422, 503))
+def add_item(body: NewItemIn):
+    """Item novo no fim do tópico."""
+    with get_conn() as conn:
+        rid = edit_roadmap(conn)
+        if not conn.execute("SELECT 1 FROM nodes WHERE id = %s AND roadmap_id = %s", (body.node_id, rid)).fetchone():
+            raise HTTPException(422, NO_NODE)
+        check_limits(conn, rid, items=1)
+        last = conn.execute(
+            "SELECT COALESCE(max(position), -1) AS p FROM items WHERE node_id = %s AND roadmap_id = %s",
+            (body.node_id, rid),
+        ).fetchone()["p"]
+        hours = NEW_TOPIC_HOURS if body.hours is None else body.hours
+        insert_items(conn, rid, body.node_id, [ItemIn(title=body.title, hours=hours, url=body.url)], last + 1)
+        return queue_out(conn, rid)
+
+
+@app.put("/api/items/{item_id}", responses=errors(404, 409, 422, 503))
+def edit_item(item_id: str, body: ItemEditIn):
+    """Renomeia, muda as horas e/ou o link. Progresso e sessões continuam ligados ao item. Com sessão
+    aberta no timer, nome e link mudam, mas as horas não (409)."""
+    sent = body.model_fields_set
+    if body.title is None and body.hours is None and "url" not in sent:
+        raise HTTPException(422, NOTHING_TO_CHANGE)
+    with get_conn() as conn:
+        rid = edit_roadmap(conn)
+        item = edit_item_row(conn, rid, item_id)
+        if body.hours is not None and body.hours != item["hours"]:
+            check_item_open_session(conn, rid, item_id)
+            conn.execute("UPDATE items SET hours = %s WHERE id = %s AND roadmap_id = %s", (body.hours, item_id, rid))
+            status = hours_status(item, body.hours)
+            if status:
+                set_item_status(conn, rid, item_id, status)
+        if body.title is not None:
+            conn.execute("UPDATE items SET title = %s WHERE id = %s AND roadmap_id = %s", (body.title, item_id, rid))
+        if "url" in sent:
+            conn.execute("UPDATE items SET source_url = %s WHERE id = %s AND roadmap_id = %s",
+                         (body.url or None, item_id, rid))
+        return queue_out(conn, rid)
+
+
+@app.delete("/api/items/{item_id}", responses=errors(404, 409, 422, 503))
+def delete_item(item_id: str, confirm: bool = False):
+    """Remove o item e o progresso dele. As sessões ficam: os minutos dos dias passados continuam
+    contando para a meta do dia, a sequência e os shields. Item com tempo estudado só sai com
+    `confirm=true` (a tela pergunta antes)."""
+    with get_conn() as conn:
+        rid = edit_roadmap(conn)
+        item = edit_item_row(conn, rid, item_id)
+        check_item_open_session(conn, rid, item_id)
+        siblings = conn.execute(
+            "SELECT count(*) AS n FROM items WHERE node_id = %s AND roadmap_id = %s", (item["node_id"], rid)
+        ).fetchone()["n"]
+        if siblings <= 1:
+            raise HTTPException(422, LAST_ITEM)
+        if item["studied_min"] and not confirm:
+            raise HTTPException(409, {"message": ITEM_CONFIRM, "reason": "confirm",
+                                      "studied_min": int(item["studied_min"])})
+        conn.execute("DELETE FROM progress WHERE item_id = %s AND roadmap_id = %s", (item_id, rid))
+        conn.execute("DELETE FROM items WHERE id = %s AND roadmap_id = %s", (item_id, rid))
+        return queue_out(conn, rid)
 
 
 # ---------------------------------------------------------------- importar roadmap (#47, PR D)

@@ -7,6 +7,7 @@ import {
 } from '../roadmapForm.js'
 import { newPreviewBody, newRoadmapBody } from '../roadmaps.js'
 import { MaterialsBlock, TracksBlock } from './ContentBlocks.jsx'
+import ContentScreen from './ContentScreen.jsx'
 import './RoadmapForm.css'
 
 const PREVIEW_DELAY_MS = 400
@@ -146,6 +147,9 @@ export default function RoadmapForm({ plan, mode = 'edit', initialContent = null
   const [contentVersion, setContentVersion] = useState(0)
   const contentChanged = useRef(false)
   const flashTimer = useRef(null)
+  // #51: a tela "Conteúdo e ordem" abre no lugar do formulário; o rascunho daqui fica guardado.
+  const [queueOpen, setQueueOpen] = useState(false)
+  const queueOpenRef = useRef(false)
 
   const types = useMemo(() => sortedTypes(plan.day_types), [plan.day_types])
   const errors = useMemo(
@@ -257,7 +261,7 @@ export default function RoadmapForm({ plan, mode = 'edit', initialContent = null
   const titleRef = useRef(null)
   useEffect(() => {
     titleRef.current?.focus()
-    const onKey = (e) => e.key === 'Escape' && close()
+    const onKey = (e) => e.key === 'Escape' && !queueOpenRef.current && close()
     window.addEventListener('keydown', onKey)
     // A tela de edição cobre a página: só ela rola enquanto está aberta.
     const overflow = document.body.style.overflow
@@ -330,6 +334,21 @@ export default function RoadmapForm({ plan, mode = 'edit', initialContent = null
   const onlyEnd = Object.keys(errors).length === 1 && errors.end_required
   let invalidKind = ''
   if (invalid) invalidKind = onlyEnd ? 'end' : 'fields'
+
+  const openQueue = () => {
+    queueOpenRef.current = true
+    setQueueOpen(true)
+  }
+  const closeQueue = (changed) => {
+    queueOpenRef.current = false
+    setQueueOpen(false)
+    if (changed) {
+      contentChanged.current = true
+      setContentVersion((v) => v + 1)
+      loadContent()
+    }
+  }
+  if (queueOpen) return <ContentScreen roadmapTitle={plan.title} onClose={closeQueue} />
 
   return (
     <section className="rf" aria-labelledby="rf-title">
@@ -454,7 +473,7 @@ export default function RoadmapForm({ plan, mode = 'edit', initialContent = null
             {contentLoad === 'ok' ? (
               <>
                 <TracksBlock content={content} creating={creating} busy={contentBusy} saved={savedId} failure={failure}
-                  actions={actions} />
+                  actions={actions} onOpenQueue={creating ? null : openQueue} />
                 <MaterialsBlock content={content} busy={contentBusy} actions={actions} />
               </>
             ) : (

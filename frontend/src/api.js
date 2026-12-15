@@ -68,6 +68,13 @@ export const api = {
     request('/nodes', { method: 'POST', body: JSON.stringify({ section_id: sectionId, title }) }),
   editNode: (id, payload) => request(`/nodes/${enc(id)}`, { method: 'PUT', body: JSON.stringify(payload) }),
   deleteNode: (id) => request(`/nodes/${enc(id)}`, { method: 'DELETE' }),
+  // Conteúdo e ordem (#51): a fila de estudo com os itens. Cada rota devolve a fila como ficou.
+  queue: () => request('/queue'),
+  addItem: (payload) => request('/items', { method: 'POST', body: JSON.stringify(payload) }),
+  editItem: (id, payload) => request(`/items/${enc(id)}`, { method: 'PUT', body: JSON.stringify(payload) }),
+  // `confirm`: item com tempo estudado só sai depois do diálogo (sem ele, o servidor responde 409).
+  deleteItem: (id, confirm = false) =>
+    request(`/items/${enc(id)}${confirm ? '?confirm=true' : ''}`, { method: 'DELETE' }),
   // Importar roadmap (#47). parse e preview só leem; o apply grava no roadmap ativo numa transação.
   importParse: (payload) => request('/import/parse', { method: 'POST', body: JSON.stringify(payload) }),
   importPreview: (payload) => request('/import/preview', { method: 'POST', body: JSON.stringify(payload) }),

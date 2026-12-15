@@ -1,0 +1,564 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { api } from '../api.js'
+import { NAME_MAX, linkError, linkText, serverTrim } from '../content.js'
+import { brDate } from '../roadmapForm.js'
+import * as q from '../queue.js'
+import { Chevron, Dot, ExternalIcon, useEscape } from './ContentBlocks.jsx'
+import './ContentScreen.css'
+
+// Tela "Conteúdo e ordem" (#51, PR 1), aberta pelo "Editar roadmap": a fila de estudo com os itens de
+// cada tópico. Criar, renomear, mudar horas e link e remover item; cada mudança é salva na hora. A ordem
+// com arrastar fica para o PR 2. No celular o formulário do item vira uma folha que sobe de baixo.
+
+const NAME_TYPING_MAX = NAME_MAX + 200 // deixa passar do limite para o erro "Tire N." aparecer
+const NEW_ITEM = { title: '', hours: q.hoursInput(q.NEW_ITEM_HOURS), url: '' }
+
+function LockIcon() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"
+      strokeLinejoin="round" aria-hidden="true">
+      <rect x="5" y="11" width="14" height="10" rx="2" />
+      <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+    </svg>
+  )
+}
+
+function Dialog({ view, onConfirm, onCancel }) {
+  const ref = useRef(null)
+  useEffect(() => ref.current?.focus(), [])
+  useEscape(onCancel)
+  return (
+    <div className="overlay center ad-overlay cq-dialog-wrap">
+      <dialog className="ad cq-dialog" open aria-modal="true" aria-labelledby="cq-dialog-title">
+        <h2 className="ad-title" id="cq-dialog-title">{view.title}</h2>
+        <p className="ad-text">{view.text}</p>
+        {view.note && <p className="ct-confirm-note">{view.note}</p>}
+        <div className="ad-actions">
+          <button type="button" className="btn btn-outline" ref={ref} onClick={onCancel}>{view.cancel}</button>
+          <button type="button" className={`btn ${view.danger ? 'ct-danger' : 'btn-primary'}`} onClick={onConfirm}>
+            {view.action}
+          </button>
+        </div>
+      </dialog>
+    </div>
+  )
+}
+
+function NameField({ id, label, value, error, inputRef, onChange }) {
+  const counter = q.nameCounter(value)
+  return (
+    <div className="rf-field">
+      <div className="cq-label-row">
+        <label className="rf-label" htmlFor={id}>{label}</label>
+        {counter && <span className={`caption ${counter.over ? 'cq-over' : 'muted'}`}>{counter.text}</span>}
+      </div>
+      <input id={id} ref={inputRef} className="input" value={value} maxLength={NAME_TYPING_MAX}
+        aria-invalid={Boolean(error)} aria-describedby={error ? `${id}-erro` : undefined}
+        onChange={(e) => onChange(e.target.value)} />
+      {error && <p className="rf-error" id={`${id}-erro`}>{error}</p>}
+    </div>
+  )
+}
+
+// Formulário do item, no lugar da linha (desktop) ou numa folha de baixo (celular). Enter salva, Esc
+// cancela. Erro de nome aparece ao digitar; o de horas, ao sair do campo.
+function ItemForm({ id, heading, initial, item = null, submit, keepOpen = false, onSubmit, onCancel, onRemove = null }) {
+  const [form, setForm] = useState(initial)
+  const [touched, setTouched] = useState({ title: false, hours: false })
+  const nameRef = useRef(null)
+  useEffect(() => nameRef.current?.focus(), [])
+  useEscape(onCancel)
+  const locked = Boolean(item?.locked)
+  const errors = q.formErrors(form, linkError)
+  if (locked) delete errors.hours
+  const invalid = Object.keys(errors).length > 0
+  const set = (key, value) => {
+    setForm((f) => ({ ...f, [key]: value }))
+    if (key === 'title') setTouched((t) => ({ ...t, title: true }))
+  }
+  const save = async () => {
+    setTouched({ title: true, hours: true })
+    if (invalid) return
+    const ok = await onSubmit(form)
+    if (ok && keepOpen) {
+      setForm(initial)
+      setTouched({ title: false, hours: false })
+      nameRef.current?.focus()
+    }
+  }
+  const onKey = (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault()
+      save()
+    }
+  }
+
+  return (
+    <div className="cq-sheet-wrap">
+      <button type="button" className="cq-sheet-bg" tabIndex={-1} aria-label="Fechar" onClick={onCancel} />
+      <fieldset className="cq-form" aria-labelledby={`${id}-titulo`} onKeyDown={onKey}>
+        <div className="cq-form-head">
+          <p className="cq-form-title" id={`${id}-titulo`}>{heading}</p>
+          <button type="button" className="btn-icon cq-close" aria-label="Fechar" onClick={onCancel}>×</button>
+        </div>
+        <NameField id={`${id}-nome`} label="Nome" value={form.title} inputRef={nameRef}
+          error={touched.title ? errors.title : ''} onChange={(v) => set('title', v)} />
+        <div className="rf-field">
+          <label className="rf-label" htmlFor={`${id}-horas`}>Horas estimadas</label>
+          <div className="cq-hours-row">
+            <button type="button" className="btn-icon cq-step" aria-label="Menos meia hora" disabled={locked}
+              onClick={() => set('hours', q.stepHours(form.hours, -1))}>−</button>
+            <span className="cq-suffix">
+              <input id={`${id}-horas`} className="input" inputMode="decimal" value={form.hours} disabled={locked}
+                aria-invalid={Boolean(touched.hours && errors.hours)}
+                aria-describedby={`${id}-horas-dica`}
+                onChange={(e) => set('hours', e.target.value)} onBlur={() => setTouched((t) => ({ ...t, hours: true }))} />
+              <span aria-hidden="true">h</span>
+            </span>
+            <button type="button" className="btn-icon cq-step" aria-label="Mais meia hora" disabled={locked}
+              onClick={() => set('hours', q.stepHours(form.hours, 1))}>+</button>
+          </div>
+          <p className="caption muted" id={`${id}-horas-dica`}>
+            {locked && 'Travado. '}
+            {item?.studied_min > 0 ? `${q.studiedText(item.studied_min)} já feitos. ` : ''}
+            De 0,5 a 99 h, de meia em meia hora.
+          </p>
+          {touched.hours && errors.hours && <p className="rf-error">{errors.hours}</p>}
+        </div>
+        <div className="rf-field">
+          <label className="rf-label" htmlFor={`${id}-link`}>Link, opcional</label>
+          <input id={`${id}-link`} className="input" type="url" inputMode="url" value={form.url} placeholder="https://"
+            aria-invalid={Boolean(errors.url)} onChange={(e) => set('url', e.target.value)} />
+          {errors.url && <p className="rf-error">{errors.url}</p>}
+        </div>
+        {locked && <p className="cq-locked-note" role="note">{q.LOCKED_SHEET_NOTE}</p>}
+        <div className="cq-form-actions">
+          {onRemove && (
+            <button type="button" className="btn-text cq-remove-text" disabled={locked} onClick={onRemove}>Remover item</button>
+          )}
+          <button type="button" className="btn btn-outline" onClick={onCancel}>Cancelar</button>
+          <button type="button" className="btn btn-primary" disabled={invalid} onClick={save}>{submit}</button>
+        </div>
+      </fieldset>
+    </div>
+  )
+}
+
+// Campo de horas direto na linha: salva ao sair do campo; com erro, mostra o motivo e o valor salvo
+// continua o anterior. Esc volta o valor.
+function HoursField({ item, disabled, onSave }) {
+  const [text, setText] = useState(q.hoursInput(item.hours))
+  const [error, setError] = useState('')
+  const reset = () => {
+    setText(q.hoursInput(item.hours))
+    setError('')
+  }
+  const commit = async () => {
+    if (q.parseHours(text) === item.hours) return reset()
+    const err = q.hoursError(text)
+    if (err) return setError(err)
+    setError('')
+    const ok = await onSave(q.parseHours(text))
+    if (!ok) reset()
+    return undefined
+  }
+  const onKey = (e) => {
+    if (e.key === 'Escape') {
+      e.stopPropagation()
+      reset()
+      e.currentTarget.blur()
+    } else if (e.key === 'Enter') {
+      e.currentTarget.blur()
+    }
+  }
+  return (
+    <div className="cq-hours">
+      <span className="cq-suffix small">
+        <input className="input" inputMode="decimal" value={text} disabled={disabled || item.locked}
+          aria-label={`Horas de ${item.title}`} aria-invalid={Boolean(error)}
+          onChange={(e) => setText(e.target.value)} onBlur={commit} onKeyDown={onKey} />
+        <span aria-hidden="true">h</span>
+      </span>
+      {error && <p className="rf-error" role="alert">{error}</p>}
+    </div>
+  )
+}
+
+function ItemMenu({ item, onEdit, onRemove, onClose }) {
+  useEscape(onClose)
+  return (
+    <div className="ct-menu" aria-label={`Ações de ${item.title}`}>
+      <button type="button" onClick={onEdit}>{item.locked ? 'Editar nome e link' : 'Editar'}</button>
+      <button type="button" className="danger" disabled={item.locked} onClick={onRemove}>Remover item</button>
+      {item.locked && <p className="caption muted cq-menu-note">{q.LOCKED_NOTE}</p>}
+    </div>
+  )
+}
+
+function ItemRow({ item, busy, menuOpen, onMenu, onEdit, onHours, onRemove }) {
+  return (
+    <li className={`cq-item${item.locked ? ' locked' : ''}`}>
+      <div className="cq-item-main">
+        <p className="cq-item-title">{item.title}</p>
+        {item.url ? (
+          <a className="ct-link caption" href={item.url} target="_blank" rel="noreferrer">
+            {linkText(item.url)} <ExternalIcon />
+          </a>
+        ) : <span className="caption muted">Sem link</span>}
+        <span className="caption cq-phone-only cq-phone-text">
+          {item.locked && <LockIcon />} {q.itemPhoneText(item)}
+        </span>
+      </div>
+      <span className={`caption cq-status cq-desk-only${item.locked ? ' locked' : ''}`}>
+        {item.locked && <LockIcon />} {q.itemStatusText(item)}
+      </span>
+      <div className="cq-desk-only">
+        <HoursField key={`${item.id}-${item.hours}`} item={item} disabled={busy} onSave={onHours} />
+      </div>
+      <div className="ct-menu-wrap cq-desk-only">
+        <button type="button" className={`btn-icon ct-icon${menuOpen ? ' on' : ''}`} aria-label={`Ações de ${item.title}`}
+          aria-expanded={menuOpen} disabled={busy} onClick={onMenu}>⋯</button>
+        {menuOpen && <ItemMenu item={item} onEdit={onEdit} onRemove={onRemove} onClose={onMenu} />}
+      </div>
+      <button type="button" className="btn-icon cq-open cq-phone-only" aria-label={`Editar ${item.title}`} disabled={busy}
+        onClick={onEdit}>›</button>
+    </li>
+  )
+}
+
+function NewTopic({ sections, sectionId, onAdd, onCancel }) {
+  const [title, setTitle] = useState('')
+  const [section, setSection] = useState(sectionId || sections[0]?.id || '')
+  const [touched, setTouched] = useState(false)
+  const ref = useRef(null)
+  useEffect(() => ref.current?.focus(), [])
+  useEscape(onCancel)
+  const error = q.itemNameError(title, 'o tópico')
+  const add = async () => {
+    setTouched(true)
+    if (error) return
+    if (await onAdd(section, serverTrim(title))) {
+      setTitle('')
+      setTouched(false)
+      ref.current?.focus()
+    }
+  }
+  return (
+    <fieldset className="cq-form cq-new-topic" aria-labelledby="cq-novo-topico"
+      onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); add() } }}>
+      <p className="cq-form-title" id="cq-novo-topico">Novo tópico, no fim da fila</p>
+      <NameField id="cq-topico-nome" label="Nome" value={title} inputRef={ref} error={touched ? error : ''}
+        onChange={(v) => { setTitle(v); setTouched(true) }} />
+      <div className="rf-field">
+        <label className="rf-label" htmlFor="cq-topico-trilha">Trilha</label>
+        <select id="cq-topico-trilha" className="input" value={section} onChange={(e) => setSection(e.target.value)}>
+          {sections.map((s) => <option key={s.id} value={s.id}>{s.title}</option>)}
+        </select>
+      </div>
+      <p className="caption muted">Tópico novo nasce com 1 item de 1 h, com o mesmo nome. Enter adiciona, Esc fecha.</p>
+      <div className="cq-form-actions">
+        <button type="button" className="btn btn-outline" onClick={onCancel}>Cancelar</button>
+        <button type="button" className="btn btn-primary" disabled={Boolean(error) || !section} onClick={add}>Adicionar</button>
+      </div>
+    </fieldset>
+  )
+}
+
+function Forecast({ summary, before }) {
+  if (!summary) return <p className="caption muted">Calculando…</p>
+  const now = q.finishText(summary.today, summary.projected_finish)
+  return (
+    <>
+      <p className="caption-upper cq-panel-label">Previsão de término</p>
+      <p className="rf-finish-date">{now}</p>
+      {before && before !== now && <p className="caption muted">antes, {before.toLowerCase()}</p>}
+      <p className="caption muted">
+        {summary.projected_finish && `${brDate(summary.projected_finish)} · `}{q.leftText(summary)}
+      </p>
+    </>
+  )
+}
+
+export default function ContentScreen({ roadmapTitle, onClose }) {
+  const [queue, setQueue] = useState(null)
+  const [load, setLoad] = useState('loading')
+  const [summary, setSummary] = useState(null)
+  const [before, setBefore] = useState('')
+  const [filter, setFilter] = useState(null)
+  const [open, setOpen] = useState(() => new Set())
+  const [edit, setEdit] = useState(null) // { itemId } ou { nodeId } (item novo)
+  const [menu, setMenu] = useState(null)
+  const [newTopic, setNewTopic] = useState(false)
+  const [dialog, setDialog] = useState(null)
+  const [status, setStatus] = useState({ kind: 'idle' })
+  const titleRef = useRef(null)
+  const changed = useRef(false)
+
+  const refreshSummary = useCallback(async (keepBefore) => {
+    try {
+      const s = await api.summary()
+      setSummary((old) => {
+        if (keepBefore && old) setBefore(q.finishText(old.today, old.projected_finish))
+        return s
+      })
+    } catch {
+      // a previsão é só informativa: sem ela a fila continua funcionando
+    }
+  }, [])
+
+  const reload = useCallback(async () => {
+    try {
+      const out = await api.queue()
+      setQueue(out)
+      setLoad('ok')
+      setOpen((o) => (o.size || !out.nodes.length ? o : new Set([out.nodes[0].id])))
+    } catch (e) {
+      setLoad(e?.status ? `Erro ${e.status}` : 'sem resposta do servidor')
+    }
+  }, [])
+
+  useEffect(() => {
+    reload()
+    refreshSummary(false)
+  }, [reload, refreshSummary])
+  useEffect(() => titleRef.current?.focus(), [])
+  // A sessão aberta pode acabar em outra aba ou aparelho: ao voltar para a tela, a fila destrava sozinha.
+  useEffect(() => {
+    window.addEventListener('focus', reload)
+    return () => window.removeEventListener('focus', reload)
+  }, [reload])
+
+  const close = useCallback(() => onClose(changed.current), [onClose])
+  // Esc fecha a tela (o que está por cima, como menu e formulário, fecha antes: useEscape).
+  useEffect(() => {
+    const onKey = (e) => e.key === 'Escape' && close()
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [close])
+
+  // Uma mudança: chama a rota e mostra a fila que o servidor devolveu. Devolve true se salvou. Um 409
+  // "confirm" (o item tem tempo estudado que a tela não sabia) devolve a visão para abrir o diálogo.
+  const run = async (call, { retry = true } = {}) => {
+    setStatus({ kind: 'saving' })
+    try {
+      const out = await call()
+      setQueue(out)
+      changed.current = true
+      setStatus({ kind: 'saved' })
+      refreshSummary(true)
+      return true
+    } catch (e) {
+      const view = q.failureView(e)
+      if (view.kind === 'confirm') {
+        setStatus({ kind: 'idle' })
+        return view
+      }
+      if (view.reload) reload()
+      const again = view.retry && retry ? () => run(call) : null
+      setStatus({ kind: 'error', message: view.message, retry: again })
+      return false
+    }
+  }
+
+  // Pergunta antes e devolve a escolha (true: salvou; false: cancelou ou falhou).
+  const ask = (view, call) => new Promise((resolve) => {
+    setDialog({
+      view,
+      onConfirm: async () => {
+        setDialog(null)
+        resolve((await run(call)) === true)
+      },
+      onCancel: () => {
+        setDialog(null)
+        resolve(false)
+      },
+    })
+  })
+
+  const saveHours = (item, hours) => {
+    const call = () => api.editItem(item.id, { hours })
+    if (q.finishesItem(item, hours)) return ask(q.hoursDialog(item, hours), call)
+    return run(call).then((r) => r === true)
+  }
+
+  const saveItem = async (item, form) => {
+    const body = q.editBody(item, form)
+    if (item.locked && body) delete body.hours
+    if (!body || !Object.keys(body).length) {
+      setEdit(null)
+      return true
+    }
+    const call = () => api.editItem(item.id, body)
+    const ok = body.hours !== undefined && q.finishesItem(item, body.hours)
+      ? await ask(q.hoursDialog(item, body.hours), call)
+      : (await run(call)) === true
+    if (ok) setEdit(null)
+    return ok
+  }
+
+  const removeItem = async (item) => {
+    setMenu(null)
+    setEdit(null)
+    const confirmed = () => api.deleteItem(item.id, true)
+    if (q.removeNeedsConfirm(item)) return ask(q.removeItemDialog(item), confirmed)
+    const out = await run(() => api.deleteItem(item.id))
+    if (out?.kind === 'confirm') return ask(q.removeItemDialog(item, out.studiedMin), confirmed)
+    return out === true
+  }
+
+  const addItem = (nodeId, form) => run(() => api.addItem({
+    node_id: nodeId, title: serverTrim(form.title), hours: q.parseHours(form.hours), url: form.url.trim(),
+  }), { retry: false }).then((r) => r === true)
+
+  // A rota de tópico devolve as trilhas; a fila vem logo depois. Sem "Tentar de novo": o tópico pode
+  // ter sido criado antes da falha.
+  const addTopic = (sectionId, title) => run(async () => {
+    await api.addNode(sectionId, title)
+    return api.queue()
+  }, { retry: false }).then((r) => r === true)
+
+  const toggle = (id) => setOpen((o) => {
+    const next = new Set(o)
+    if (next.has(id)) next.delete(id)
+    else next.add(id)
+    return next
+  })
+
+  const busy = status.kind === 'saving'
+  const nodes = queue ? q.visibleNodes(queue, filter) : []
+  const editing = edit?.itemId ? q.findItem(queue, edit.itemId) : null
+
+  return (
+    <section className="rf cq" aria-labelledby="cq-title">
+      <div className="container">
+        <div className="cq-top">
+          <div>
+            <p className="caption-upper muted cq-eyebrow">Editar roadmap · {roadmapTitle}</p>
+            <h1 className="display-xl rf-title" id="cq-title" ref={titleRef} tabIndex={-1}>Conteúdo e ordem</h1>
+            <p className="body-lead">
+              Os tópicos na ordem de estudo, com os itens de cada um. Mude nomes, horas e links: cada mudança é salva na hora.
+            </p>
+          </div>
+          <div className="cq-top-actions">
+            <span className="caption cq-saved" aria-live="polite">
+              {status.kind === 'saving' && 'Salvando…'}
+              {status.kind === 'saved' && '✓ Salvo'}
+            </span>
+            <button type="button" className="btn btn-outline" onClick={close}>Voltar para Editar roadmap</button>
+          </div>
+        </div>
+
+        {load !== 'ok' && (
+          load === 'loading' ? <p className="caption muted">Carregando a fila…</p> : (
+            <p className="rf-error" role="alert">
+              Não consegui carregar a fila: {load}{' '}
+              <button type="button" className="btn-text" onClick={reload}>Tentar de novo</button>
+            </p>
+          )
+        )}
+
+        {queue && (
+          <div className="rf-grid cq-grid">
+            <div className="rf-main">
+              <div className="cq-filters">
+                <div className="cq-chips">
+                  <button type="button" className={`ct-chip cq-chip${filter ? '' : ' on'}`} aria-pressed={!filter}
+                    onClick={() => setFilter(null)}>Todas</button>
+                  {queue.sections.map((s, i) => (
+                    <button type="button" key={s.id} className={`ct-chip cq-chip${filter === s.id ? ' on' : ''}`}
+                      aria-pressed={filter === s.id} onClick={() => setFilter(s.id)}>
+                      <Dot index={i} />{s.title}
+                    </button>
+                  ))}
+                </div>
+                <span className="caption muted">{q.totalsText(nodes)}</span>
+              </div>
+
+              {status.kind === 'error' && (
+                <div className="ct-failure" role="alert">
+                  <span>{status.message}</span>
+                  {status.retry && <button type="button" className="btn-text" onClick={status.retry}>Tentar de novo</button>}
+                </div>
+              )}
+
+              <ol className="rf-card cq-list" aria-label="Fila de estudo">
+                {nodes.map((n) => {
+                  const si = q.sectionIndex(queue, n.section_id)
+                  const expanded = open.has(n.id)
+                  return (
+                    <li key={n.id} className="cq-node">
+                      <button type="button" className="cq-node-head" aria-expanded={expanded} onClick={() => toggle(n.id)}>
+                        <span className="cq-place">{n.place}</span>
+                        <span className="cq-node-text">
+                          <span className="cq-node-title">{n.title}</span>
+                          <span className="caption muted cq-track"><Dot index={si} />{queue.sections[si]?.title}</span>
+                        </span>
+                        <span className="caption muted cq-size">{q.nodeSizeText(n)}</span>
+                        <Chevron up={expanded} />
+                      </button>
+                      {expanded && (
+                        <ul className="cq-items">
+                          {n.items.map((it) => (
+                            edit?.itemId === it.id && editing ? (
+                              <li key={it.id} className="cq-item editing">
+                                <ItemForm id={`cq-item-${it.id}`} heading={it.locked ? 'Editar nome e link' : 'Editar item'}
+                                  item={it} submit="Salvar"
+                                  initial={{ title: it.title, hours: q.hoursInput(it.hours), url: it.url || '' }}
+                                  onSubmit={(form) => saveItem(it, form)} onCancel={() => setEdit(null)}
+                                  onRemove={() => removeItem(it)} />
+                              </li>
+                            ) : (
+                              <ItemRow key={it.id} item={it} busy={busy} menuOpen={menu === it.id}
+                                onMenu={() => setMenu(menu === it.id ? null : it.id)}
+                                onEdit={() => { setMenu(null); setEdit({ itemId: it.id }) }}
+                                onHours={(h) => saveHours(it, h)} onRemove={() => removeItem(it)} />
+                            )
+                          ))}
+                          <li className="cq-item cq-add">
+                            {edit?.nodeId === n.id ? (
+                              <ItemForm id={`cq-novo-${n.id}`} heading={`Novo item, no fim do "${n.title}"`} initial={NEW_ITEM}
+                                submit="Adicionar" keepOpen onSubmit={(form) => addItem(n.id, form)} onCancel={() => setEdit(null)} />
+                            ) : (
+                              <button type="button" className="btn-text" disabled={busy}
+                                onClick={() => { setMenu(null); setEdit({ nodeId: n.id }) }}>
+                                + Adicionar item <span className="muted cq-phone-only">· entra no fim do tópico</span>
+                              </button>
+                            )}
+                          </li>
+                        </ul>
+                      )}
+                    </li>
+                  )
+                })}
+                <li className="cq-node cq-add-topic">
+                  {newTopic ? (
+                    <NewTopic sections={queue.sections} sectionId={filter} onAdd={addTopic} onCancel={() => setNewTopic(false)} />
+                  ) : (
+                    <button type="button" className="btn-text" disabled={busy || !queue.sections.length}
+                      onClick={() => setNewTopic(true)}>
+                      + Adicionar tópico <span className="muted">· entra no fim da fila</span>
+                    </button>
+                  )}
+                </li>
+              </ol>
+              <p className="caption muted">
+                Item novo nasce com 1 h e sem link. Horas de 0,5 a 99, de meia em meia hora. Item com sessão aberta no timer
+                fica com as horas travadas até a sessão acabar.
+              </p>
+            </div>
+
+            <aside className="card rf-preview cq-panel" aria-live="polite">
+              <div className="cq-panel-head">
+                <p className="caption-upper">Como vai ficar</p>
+                {status.kind === 'saved' && <span className="caption ct-saved">✓ Salvo</span>}
+              </div>
+              <Forecast summary={summary} before={before} />
+              <p className="caption muted cq-desk-only">No ritmo das metas diárias, com as horas de cada item.</p>
+            </aside>
+          </div>
+        )}
+      </div>
+      {dialog && <Dialog view={dialog.view} onConfirm={dialog.onConfirm} onCancel={dialog.onCancel} />}
+    </section>
+  )
+}
