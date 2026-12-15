@@ -88,12 +88,12 @@ function Dialog({ view, onConfirm, onCancel }) {
   )
 }
 
-// Horas digitadas que não dá para salvar seguram a saída da tela: `show` mostra o erro no campo.
+// Mudança digitada e não salva (`held`) segura a saída da tela: `show` leva a pessoa até ela.
 const DraftContext = createContext(() => {})
-function useDraft(error, show) {
+function useDraft(held, show) {
   const draft = useContext(DraftContext)
   const key = useId()
-  useEffect(() => draft(key, error ? show : null))
+  useEffect(() => draft(key, held ? show : null))
   useEffect(() => () => draft(key, null), [draft, key])
 }
 
@@ -125,6 +125,7 @@ function ItemForm({
   const form = { ...initial, ...edits }
   const [touched, setTouched] = useState({ title: false, hours: false })
   const [once] = useState(q.oneAtATime)
+  const [sending, setSending] = useState(false)
   const nameRef = useRef(null)
   const hoursRef = useRef(null)
   useEffect(() => nameRef.current?.focus(), [])
@@ -133,9 +134,12 @@ function ItemForm({
   const errors = q.formErrors(form, linkError, item)
   if (locked) delete errors.hours
   const invalid = Object.keys(errors).length > 0
-  useDraft(errors.hours, () => {
+  // Enquanto envia, quem segura a saída é o salvamento. Item travado não salva horas.
+  const dirty = q.formDirty(locked ? { ...form, hours: initial.hours } : form, item)
+  useDraft(dirty && !sending, () => {
     setTouched((t) => ({ ...t, hours: true }))
-    hoursRef.current?.focus()
+    const field = errors.hours ? hoursRef : nameRef
+    field.current?.focus()
   })
   const set = (key, value) => {
     setEdits((f) => ({ ...f, [key]: value }))
@@ -144,7 +148,14 @@ function ItemForm({
   const save = async () => {
     setTouched({ title: true, hours: true })
     if (invalid) return
-    const ok = await once(() => onSubmit(form))
+    const ok = await once(async () => {
+      setSending(true)
+      try {
+        return await onSubmit(form)
+      } finally {
+        setSending(false)
+      }
+    })
     if (ok && keepOpen) {
       setEdits({})
       setTouched({ title: false, hours: false })
@@ -511,7 +522,14 @@ function NewTopic({ sections, sectionId, onAdd, onCancel }) {
   )
 }
 
-function Forecast({ summary, before, dragging, order, phone }) {
+function Forecast({ summary, before, dragging, order, phone, failed, onRetry }) {
+  if (failed) {
+    return (
+      <p className="caption cq-forecast-failed">
+        Não deu para atualizar a previsão. <button type="button" className="btn-text" onClick={onRetry}>Tentar de novo</button>
+      </p>
+    )
+  }
   if (!summary) return <p className="caption muted">Calculando…</p>
   const now = q.finishText(summary.today, summary.projected_finish)
   if (dragging) return <p className="caption cq-drag-hint">{o.DRAG_HINT}</p>
@@ -571,10 +589,10 @@ function TrackChips({ queue, filter, drag, onFilter }) {
 const LEAVE_TEXT = {
   waiting: 'Salvando sua mudança antes de sair…',
   slow: 'Está demorando para salvar. Espere mais um pouco ou saia agora: a última mudança pode não ficar salva.',
-  draft: 'As horas digitadas não foram salvas. Corrija o campo ou saia sem salvar.',
+  draft: 'O que você digitou não foi salvo. Salve ou corrija antes de sair, ou saia sem salvar.',
 }
 
-// Aviso de quem está saindo com mudança pendente: salvando, demorando, não salvou ou horas inválidas.
+// Aviso de quem está saindo com mudança pendente: salvando, demorando, não salvou ou digitada e não salva.
 function LeaveNote({ leaving, status, onRetry, onForce, onDiscard }) {
   const failed = leaving === 'failed' && status.kind === 'error'
   if (!failed && !LEAVE_TEXT[leaving]) return null
@@ -663,7 +681,7 @@ function LoadNote({ load, onRetry }) {
   if (load === 'loading') return <p className="caption muted">Carregando a fila…</p>
   return (
     <p className="rf-error" role="alert">
-      Não consegui carregar a fila: {load}{' '}
+      {load}{' '}
       <button type="button" className="btn-text" onClick={onRetry}>Tentar de novo</button>
     </p>
   )
@@ -713,6 +731,7 @@ export default function ContentScreen({ roadmapTitle, onClose, onLateChange, lea
   const [summary, setSummary] = useState(null)
   const [before, setBefore] = useState('')
   const [orderView, setOrderView] = useState(null) // previsão de antes e a de agora, depois de mudar a ordem
+  const [forecastFailed, setForecastFailed] = useState(null) // { forOrder } do último pedido, se ele falhou
   const [filter, setFilter] = useState(null)
   const [open, setOpen] = useState(() => new Set())
   const [edit, setEdit] = useState(null) // { itemId } ou { nodeId } (item novo)
@@ -724,6 +743,7 @@ export default function ContentScreen({ roadmapTitle, onClose, onLateChange, lea
   const [page, setPage] = useState(null) // tópico aberto no celular
   const [status, setStatus] = useState({ kind: 'idle' })
   const [save] = useState(() => q.saveLine(setStatus))
+  const [stale] = useState(() => q.staleList(save)) // mudança salva que ainda não está na lista?
   const [drag, setDrag] = useState(null) // mouse: { kind, id, nodeId, over, at, track }
   const [kbd, setKbd] = useState(null) // teclado: { kind, id, nodeId, title, from, index }
   const [announce, setAnnounce] = useState('')
@@ -734,35 +754,37 @@ export default function ContentScreen({ roadmapTitle, onClose, onLateChange, lea
   const [leaving, setLeaving] = useState('')
   const [door] = useState(() => q.exitDoor(save, setLeaving))
 
-  const summaryRef = useRef(null)
   const handles = useRef(new Map())
   const hoverTimer = useRef(null)
   const dragRef = useRef(null)
   const saved = useRef(null) // a última fila que o servidor devolveu
 
+  // A previsão é só informativa: sem ela a fila continua funcionando. Se o último pedido falha, a previsão
+  // velha sai da tela e o painel diz que não atualizou; a última que chegou fica guardada para o "antes".
+  // `forOrder`: a ordem mudou, e o painel mostra a previsão de antes e a de agora.
+  const summaryRef = useRef(null)
+  const [askForecast] = useState(() => q.latestForecast((s, { keepBefore, forOrder }) => {
+    setForecastFailed(s ? null : { forOrder })
+    setSummary(s)
+    if (!s) return
+    const old = summaryRef.current
+    const was = old ? q.finishText(old.today, old.projected_finish) : ''
+    if (keepBefore && old) setBefore(was)
+    summaryRef.current = s
+    if (forOrder) setOrderView({ before: was, now: q.finishText(s.today, s.projected_finish) })
+  }))
+  const refreshSummary = useCallback((keepBefore, forOrder = false) => {
+    setForecastFailed(null)
+    return askForecast(() => q.limited(api.summary, q.READ_LIMIT_MS), { keepBefore, forOrder })
+  }, [askForecast])
+
+  // Chegou uma fila do servidor: ela é a que vale, e a lista não está mais atrasada.
   const receive = useCallback((out) => {
+    stale.clear()
     saved.current = out
     setQueue(out)
-  }, [])
-
-  const lastSummary = useRef(0) // só o resumo pedido por último aparece
-  // `forOrder`: a ordem mudou, e o painel mostra a previsão de antes e a de agora.
-  const refreshSummary = useCallback(async (keepBefore, forOrder = false) => {
-    lastSummary.current += 1
-    const mine = lastSummary.current
-    try {
-      const s = await q.limited(api.summary, q.READ_LIMIT_MS)
-      if (mine !== lastSummary.current) return
-      const old = summaryRef.current
-      const was = old ? q.finishText(old.today, old.projected_finish) : ''
-      if (keepBefore && old) setBefore(was)
-      summaryRef.current = s
-      setSummary(s)
-      if (forOrder) setOrderView({ before: was, now: q.finishText(s.today, s.projected_finish) })
-    } catch {
-      // a previsão é só informativa: sem ela a fila continua funcionando
-    }
-  }, [])
+    setLoad('ok')
+  }, [stale])
 
   // Busca a fila e devolve true se conseguiu. `read` descarta a resposta que chega depois de um salvamento;
   // dentro de um salvamento (falha) a busca vale sempre, porque os próximos da fila ainda não saíram.
@@ -771,15 +793,19 @@ export default function ContentScreen({ roadmapTitle, onClose, onLateChange, lea
       const out = await fetchQueue()
       if (!out) return false
       receive(out)
-      setLoad('ok')
       setOpen((s) => (s.size || !out.nodes.length ? s : new Set([out.nodes[0].id])))
       return true
     } catch (e) {
-      setLoad(e?.status ? `Erro ${e.status}` : 'sem resposta do servidor')
+      const what = stale.pending() ? q.LIST_STALE : q.LIST_FAILED
+      const why = e?.status ? `Erro ${e.status}` : 'sem resposta do servidor'
+      setLoad(`${what} ${why}.`)
       return false
     }
-  }, [receive])
-  const reload = useCallback(() => readQueue(() => save.read(api.queue)), [readQueue, save])
+  }, [receive, stale])
+  // Com a lista atrasada a busca tem tempo limite: sem resposta, a tela avisa.
+  const reload = useCallback(() => readQueue(() => save.read(
+    stale.pending() ? () => q.limited(api.queue, q.READ_LIMIT_MS) : api.queue,
+  )), [readQueue, save, stale])
   const reloadNow = useCallback(() => readQueue(() => q.limited(api.queue, q.READ_LIMIT_MS)), [readQueue])
 
   useEffect(() => {
@@ -810,8 +836,8 @@ export default function ContentScreen({ roadmapTitle, onClose, onLateChange, lea
   }, [kbd])
 
   // Todo jeito de sair passa por aqui e espera o que falta salvar. Pelo teclado ou pelo botão voltar o campo
-  // de horas ainda está em foco: sair dele manda o valor digitado. Com uma pergunta aberta ou horas
-  // inválidas, a tela fica.
+  // de horas ainda está em foco: sair dele manda o valor digitado. Com uma pergunta aberta ou algo digitado
+  // e não salvo, a tela fica.
   const leave = useCallback((go, stay) => {
     if (document.activeElement?.closest('.cq-hours')) document.activeElement.blur()
     if (asking.current) stay?.()
@@ -857,12 +883,15 @@ export default function ContentScreen({ roadmapTitle, onClose, onLateChange, lea
   // "confirm" (o item tem tempo estudado que a tela não sabia) devolve a visão para abrir o diálogo.
   // `field`: campo de horas da linha, que não desliga o resto da tela. `apply`: mudança de ordem, que a
   // tela já mostra antes da resposta. Se havia horas sendo salvas, ela entra em cima da fila que voltou
-  // desse salvamento; se falhar, a tela volta para a última fila do servidor.
-  const run = (call, { retry = true, again = null, apply = null, field = false } = {}) => save(async () => {
+  // desse salvamento; se falhar, a tela volta para a última fila do servidor. `readAfter`: mudança de
+  // tópico, em que a rota não devolve a fila. A mudança está salva quando ela responde: a função refaz a
+  // mudança na fila da tela, e a fila do servidor é lida depois.
+  const run = (call, { retry = true, again = null, apply = null, field = false, readAfter = null } = {}) => save(async () => {
     if (apply) setQueue(apply(saved.current))
     try {
       const out = await q.limited(call, q.SAVE_LIMIT_MS)
-      receive(out)
+      receive(readAfter ? readAfter(saved.current) : out)
+      if (readAfter) stale.mark()
       changed.current = true
       setOrderView(null)
       return q.savedNow(() => refreshSummary(true, Boolean(apply)))
@@ -873,10 +902,13 @@ export default function ContentScreen({ roadmapTitle, onClose, onLateChange, lea
       // Sem resposta ou com a fila mudada por outra aba, o que está no servidor pode ser diferente da tela.
       if (view.reload) changed.current = true
       const known = !view.reload || await reloadNow()
-      const redo = view.retry && retry ? (again || (() => run(call, { field }))) : null
+      const redo = view.retry && retry ? (again || (() => run(call, { field, readAfter }))) : null
       return { status: { kind: 'error', message: known || e?.status ? view.message : q.SAVE_UNKNOWN, retry: redo }, result: false }
     }
-  }, field)
+  }, field).then((result) => {
+    stale.catchUp(reload)
+    return result
+  })
 
   // Pergunta antes e devolve a escolha (true: salvou; false: cancelou ou falhou).
   const ask = (view, call, options) => new Promise((resolve) => {
@@ -931,19 +963,18 @@ export default function ContentScreen({ roadmapTitle, onClose, onLateChange, lea
     node_id: nodeId, title: serverTrim(form.title), hours: q.parseHours(form.hours), url: form.url.trim(),
   }, signal), { retry: false }).then((r) => r === true)
 
-  // A rota de tópico devolve as trilhas; a fila vem logo depois. Sem "Tentar de novo": o tópico pode
-  // ter sido criado antes da falha.
-  const addTopic = (sectionId, title) => run(async (signal) => {
-    await api.addNode(sectionId, title, signal)
-    return api.queue(signal)
-  }, { retry: false }).then((r) => r === true)
+  // A rota de tópico devolve as trilhas; a fila vem depois. Sem "Tentar de novo": o tópico pode ter sido
+  // criado antes da falha.
+  const addTopic = (sectionId, title) => run((signal) => api.addNode(sectionId, title, signal), {
+    retry: false, readAfter: (list) => list, // o tópico novo só aparece quando a fila chega
+  }).then((r) => r === true)
 
   // ---------------------------------------------------------------- ordem (PR 2)
 
   // `apply` recebe uma fila e devolve a fila na ordem nova.
-  const saveOrder = (apply, call) => {
+  const saveOrder = (apply, call, readAfter = null) => {
     setQueue(apply)
-    return run(call, { apply, again: () => saveOrder(apply, call) })
+    return run(call, { apply, readAfter, again: () => saveOrder(apply, call, readAfter) })
   }
 
   // Depois de mover pelo menu, a linha remonta (ou troca de tópico) e o foco se perderia: volta para a alça.
@@ -969,27 +1000,23 @@ export default function ContentScreen({ roadmapTitle, onClose, onLateChange, lea
   const moveTrack = (nodeId, sectionId) => {
     setMenu(null)
     setSheet(null)
-    return saveOrder((list) => o.moveTrackLocal(list, nodeId, sectionId), async (signal) => {
-      await api.editNode(nodeId, { section_id: sectionId }, signal)
-      return api.queue(signal)
-    })
+    const apply = (list) => o.moveTrackLocal(list, nodeId, sectionId)
+    return saveOrder(apply, (signal) => api.editNode(nodeId, { section_id: sectionId }, signal), apply)
   }
 
   const renameTopic = (node, title) => {
     setRenaming(null)
     if (title === node.title) return Promise.resolve(true)
-    return run(async (signal) => {
-      await api.editNode(node.id, { title }, signal)
-      return api.queue(signal)
+    return run((signal) => api.editNode(node.id, { title }, signal), {
+      readAfter: (list) => o.renameTopicLocal(list, node.id, title),
     })
   }
 
   const removeTopic = (node) => {
     setMenu(null)
     const view = { ...removeDialog({ node: o.topicRemoveShape(node) }), danger: true }
-    return ask(view, async (signal) => {
-      await api.deleteNode(node.id, signal)
-      return api.queue(signal)
+    return ask(view, (signal) => api.deleteNode(node.id, signal), {
+      readAfter: (list) => o.removeTopicLocal(list, node.id),
     }).then((ok) => {
       if (ok && page === node.id) setPage(null)
       return ok
@@ -1265,7 +1292,8 @@ export default function ContentScreen({ roadmapTitle, onClose, onLateChange, lea
                 {status.kind === 'saved' && !orderView && <span className="caption ct-saved">✓ Salvo</span>}
               </div>
               <Forecast summary={summary} before={before} dragging={dragging} phone={phone}
-                order={status.kind === 'saved' ? orderView : null} />
+                order={status.kind === 'saved' ? orderView : null} failed={forecastFailed}
+                onRetry={() => refreshSummary(true, forecastFailed.forOrder)} />
               <p className="caption muted cq-desk-only">No ritmo das metas diárias, com as horas de cada item.</p>
             </aside>
           </div>

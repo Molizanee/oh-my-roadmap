@@ -131,7 +131,7 @@
   .cq-top { flex-direction: column; gap: 16px; }
   .cq-top-actions { padding-top: 0; }
   .cq-top-actions .btn { height: 44px; }
-  .cq-leave .btn-text { min-height: 44px; }
+  .cq-leave .btn-text, .cq-forecast-failed .btn-text { min-height: 44px; }
   .cq-desk-only { display: none; }
   .cq-phone-only { display: inline-flex; }
   .cq-phone-text { align-items: center; gap: 4px; }

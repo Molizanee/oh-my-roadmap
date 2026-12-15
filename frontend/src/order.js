@@ -108,6 +108,14 @@ export function moveTrackLocal(queue, nodeId, sectionId) {
   return { ...queue, nodes: queue.nodes.map((n) => (n.id === nodeId ? { ...n, section_id: sectionId } : n)) }
 }
 
+export function renameTopicLocal(queue, nodeId, title) {
+  return { ...queue, nodes: queue.nodes.map((n) => (n.id === nodeId ? { ...n, title } : n)) }
+}
+
+export function removeTopicLocal(queue, nodeId) {
+  return { ...queue, nodes: queue.nodes.filter((n) => n.id !== nodeId) }
+}
+
 // O que a tela mostra durante a mudança. Teclado (kbd): a fila já aparece na ordem que vai ficar.
 // Mouse (drag): as linhas não andam debaixo do ponteiro; só os números (places) mostram a ordem nova.
 export function preview(queue, kbd, drag) {

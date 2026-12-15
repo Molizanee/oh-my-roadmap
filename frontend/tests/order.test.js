@@ -3,11 +3,11 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { api } from '../src/api.js'
-import { exitDoor, saveLine, savedNow } from '../src/queue.js'
+import { exitDoor, latestForecast, saveLine, savedNow, staleList } from '../src/queue.js'
 import {
   ITEM_LOCKED_MOVE, cancelText, dropIndex, dropTarget, dropText, isPicked, itemDrop, itemMoveBlock, itemTargets, keyTarget,
   moveInList, moveItemLocal, moveNodeLocal, moveTrackLocal, nodeDrop, nodeLocked, orderSavedView, outsideHandle, overText,
-  pickText, placeText, preview, topicRemoveShape,
+  pickText, placeText, preview, removeTopicLocal, renameTopicLocal, topicRemoveShape,
 } from '../src/order.js'
 
 function item(over = {}) {
@@ -278,7 +278,7 @@ test('mudar a ordem com as horas ainda salvando não traz as horas antigas de vo
 
 test('sair logo depois de mudar a ordem ou mover um item espera o salvamento, com tempo limite', () => {
   // Tudo passa pela mesma fila de salvamentos que a saída espera (exitDoor, em queue.test.js).
-  assert.match(SCREEN, /return run\(call, \{ apply, again: \(\) => saveOrder\(apply, call\) \}\)/)
+  assert.match(SCREEN, /return run\(call, \{ apply, readAfter, again: \(\) => saveOrder\(apply, call, readAfter\) \}\)/)
   assert.match(SCREEN, /\(signal\) => api\.moveNode\(nodeId, index, signal\)/)
   assert.match(SCREEN, /\(signal\) => api\.moveItem\(itemId, nodeId, index, signal\)/)
   assert.match(SCREEN, /api\.editNode\(nodeId, \{ section_id: sectionId \}, signal\)/)
@@ -300,5 +300,50 @@ test('ordem salva com a previsão travada: a fila termina e a saída não espera
   assert.deepEqual([save.busy(), statuses.at(-1)], [false, { kind: 'saved' }])
   // A tela usa este fim em todo salvamento e não espera a previsão em nenhum ponto.
   assert.match(SCREEN, /return q\.savedNow\(\(\) => refreshSummary\(true, Boolean\(apply\)\)\)/)
-  assert.doesNotMatch(SCREEN, /await (refreshSummary|forecast)/)
+  assert.doesNotMatch(SCREEN, /await (refreshSummary|askForecast)/)
+})
+
+test('previsão que falha depois de mudar a ordem: "Tentar de novo" ainda mostra o antes e o agora', async () => {
+  const shown = []
+  const ask = latestForecast((s, detail) => shown.push([s, detail]))
+  const detail = { keepBefore: true, forOrder: true }
+  await ask(async () => { throw new Error('500') }, detail)
+  await ask(async () => 'nova', detail)
+  assert.deepEqual(shown, [[null, detail], ['nova', detail]])
+  assert.match(SCREEN, /setForecastFailed\(s \? null : \{ forOrder \}\)\n\s+setSummary\(s\)/)
+  assert.match(SCREEN, /onRetry=\{\(\) => refreshSummary\(true, forecastFailed\.forOrder\)\}/)
+})
+
+test('mover, renomear e remover tópico com a leitura da fila travada: a saída não espera nem avisa', async () => {
+  const moved = (list) => moveTrackLocal(list, 'n1', 's2')
+  const renamed = (list) => renameTopicLocal(list, 'n1', 'Nome novo')
+  const removed = (list) => removeTopicLocal(list, 'n1')
+  for (const change of [moved, renamed, removed]) {
+    const views = []
+    const out = []
+    let shown = QUEUE
+    let reads = 0
+    const save = saveLine(() => {})
+    const stale = staleList(save)
+    const door = exitDoor(save, (v) => views.push(v), 5)
+    const reload = () => { reads += 1; return save.read(() => new Promise(() => {})) } // /api/queue sem resposta
+    void save(async () => {
+      shown = change(shown)
+      stale.mark()
+      return savedNow(() => {})
+    }).then(() => stale.catchUp(reload))
+    await door.leave(() => out.push('editar'))
+    assert.deepEqual([out, views, reads], [['editar'], ['waiting', ''], 1])
+    assert.deepEqual(shown, change(QUEUE)) // a lista já mostra a mudança, sem esperar a leitura
+  }
+  assert.equal(moved(QUEUE).nodes[0].section_id, 's2')
+  assert.deepEqual(renamed(QUEUE).nodes.map((n) => n.title), ['Nome novo', ...QUEUE.nodes.slice(1).map((n) => n.title)])
+  assert.deepEqual(ids(removed(QUEUE).nodes), ids(QUEUE.nodes).slice(1))
+
+  // Na tela, a rota do tópico é o salvamento inteiro, e a mudança entra na última fila do servidor.
+  assert.match(SCREEN, /saveOrder\(apply, \(signal\) => api\.editNode\(nodeId, \{ section_id: sectionId \}, signal\), apply\)/)
+  assert.match(SCREEN, /run\(\(signal\) => api\.editNode\(node\.id, \{ title \}, signal\), \{\n\s+readAfter: /)
+  assert.match(SCREEN, /ask\(view, \(signal\) => api\.deleteNode\(node\.id, signal\), \{\n\s+readAfter: /)
+  assert.match(SCREEN, /receive\(readAfter \? readAfter\(saved\.current\) : out\)\n\s+if \(readAfter\) stale\.mark\(\)/)
+  assert.doesNotMatch(SCREEN, /return api\.queue\(/)
 })
