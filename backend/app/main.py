@@ -207,7 +207,8 @@ def today(tz: str) -> date:
     return clock().astimezone(ZoneInfo(tz)).date()
 
 
-ROADMAP_COLS = "id, title, objective, start_date, end_date, timezone, default_day_type_id, created_at, active"
+ROADMAP_COLS = ("id, title, objective, start_date, end_date, timezone, default_day_type_id, created_at, active, "
+                "session_min")
 # Colunas de cada tabela nas respostas da API, sem o roadmap_id (MOL-92): o formato não muda.
 SECTION_COLS = "id, title, subtitle, position"
 NODE_COLS = "id, section_id, title, description, materials, position"
@@ -474,6 +475,23 @@ def _roadmap_sh_link(value: str) -> str:
     return value
 
 
+SESSION_RULE = "Use um valor de 5 a 180 min."
+
+
+def _session_min(value: object) -> int:
+    """Duração padrão da sessão do timer (#50): minutos inteiros de 5 a 180. Texto, fração ou
+    booleano dão 422 com a regra em português, sem ecoar o valor recebido."""
+    if isinstance(value, bool) or not isinstance(value, int) or not 5 <= value <= 180:
+        raise PydanticCustomError("invalid_session_min", SESSION_RULE)
+    return value
+
+
+SessionMin = Annotated[int, BeforeValidator(_session_min)]
+# Opcional no "Salvar" de "Editar roadmap": null não muda a duração. Um validador só, para o 422
+# trazer uma mensagem só (a união com None somaria um erro em inglês).
+OptionalSessionMin = Annotated[int | None, BeforeValidator(lambda v: v if v is None else _session_min(v))]
+
+
 # Nome de trilha ou tópico: 1 a 120 caracteres depois de tirar os espaços das pontas.
 Name = Annotated[str, AfterValidator(_title(120, NAME_RULE))]
 OptionalName = Annotated[str | None, AfterValidator(_title(120, NAME_RULE))]
@@ -563,6 +581,7 @@ class PlanEditIn(PreviewIn):
     schedules: dict[str, Annotated[str, Field(max_length=60)]] = Field(default_factory=dict, max_length=10)
     base_ids: list[Annotated[str, Field(max_length=100)]] = Field(max_length=PREVIEW_MAX_PERIODS)
     base_version: str = Field(max_length=64)
+    session_min: OptionalSessionMin = None  # duração padrão da sessão (#50); None = não muda
 
 
 # ---------------------------------------------------------------- routes
@@ -734,6 +753,7 @@ def get_plan():
         "day_types": [day_type_out(plan, dt, t) for dt in plan.day_types.values()],
         "periods": [period_out(p) for p in plan.periods],
         "periods_version": periods_version(plan.periods),
+        "session_min": roadmap["session_min"],
         "totals": engine.totals(plan),
         "projected_finish": finish,
         "pace": engine.pace(finish, plan.end),
@@ -1033,6 +1053,8 @@ def save_plan_edit(body: PlanEditIn):
                    end_date = COALESCE(%s, GREATEST(end_date, %s)) WHERE id = %s""",
             (title, body.objective.strip(), body.start_date, body.end_date, body.start_date, roadmap["id"]),
         )
+        if body.session_min is not None:
+            conn.execute("UPDATE roadmaps SET session_min = %s WHERE id = %s", (body.session_min, roadmap["id"]))
         valid_from = max(t, body.start_date)
         for tid, goals in body.goals.items():
             write_goals(conn, tid, body.start_date, valid_from, goals)
@@ -1125,14 +1147,14 @@ def get_agenda(
     count = (end - start).days + 1
     if count > MAX_DAYS:
         raise HTTPException(422, f"No máximo {MAX_DAYS} dias por chamada")
-    ag = agenda.build(plan, nodes, t, per_item, studied.get(t.isoformat(), 0))
+    ag = agenda.build(plan, nodes, t, per_item, studied.get(t.isoformat(), 0), roadmap["session_min"])
     by_id = {n.id: n for n in nodes}
     dates = [start + timedelta(days=i) for i in range(count)]
     return {
         "today": t.isoformat(),
         "from": start.isoformat(),
         "to": end.isoformat(),
-        "session_min": agenda.SESSION_MIN,
+        "session_min": ag.session,
         "left_min": sum(ag.left.values()),
         "finish_date": ag.finish.isoformat() if ag.finish else None,
         "unscheduled_items": ag.unscheduled_items,
@@ -1422,6 +1444,7 @@ class NewDraftIn(BaseModel):
 class NewRoadmapIn(NewDraftIn):
     title: str = Field(max_length=120)
     objective: str = Field(default="", max_length=500)
+    session_min: SessionMin = agenda.SESSION_MIN  # duração padrão da sessão do timer (#50)
 
 
 def new_plan(rid: str, body: NewDraftIn) -> engine.Plan:
@@ -1502,9 +1525,11 @@ def create_roadmap(body: NewRoadmapIn):
             raise HTTPException(422, f"No máximo {MAX_ROADMAPS} roadmaps")
         tz = next((r["timezone"] for r in rows if r["active"]), EXAMPLE_TZ)
         conn.execute(
-            """INSERT INTO roadmaps (id, title, objective, start_date, end_date, timezone, default_day_type_id)
-               VALUES (%s, %s, %s, %s, %s, %s, %s)""",
-            (rid, title, body.objective.strip(), plan.start, plan.end, tz, plan.default_day_type_id),
+            """INSERT INTO roadmaps (id, title, objective, start_date, end_date, timezone, default_day_type_id,
+                                   session_min)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
+            (rid, title, body.objective.strip(), plan.start, plan.end, tz, plan.default_day_type_id,
+             body.session_min),
         )
         for dt in plan.day_types.values():
             conn.execute(

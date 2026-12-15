@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import {
-  MAX_PAGE_DOTS, PHONE_QUERY, isPhone, menuValues, pageDots, sessionsHint, swipeStep, timelineFooter, topicsCaption,
+  MAX_PAGE_DOTS, PHONE_QUERY, isPhone, menuValues, pageDots, swipeStep, timelineFooter, topicsCaption,
   topicsProgress,
 } from '../src/mobile.js'
 import { clampWeek, initialWeek, windowDates, windowLabel, windowWeeks } from '../src/timeline.js'
@@ -28,12 +28,6 @@ test('arrasto troca de semana só para o lado e acima de 48 px', () => {
   assert.equal(swipeStep(-60, 50), 0) // diagonal: é rolagem da página
   assert.equal(swipeStep(-60, 39), 1)
   assert.equal(swipeStep(0, 0), 0)
-})
-
-test('frase abaixo de "Começar sessão"', () => {
-  assert.equal(sessionsHint(45), 'Sessões de 45 min, alarme no fim')
-  assert.equal(sessionsHint(30), 'Sessões de 30 min, alarme no fim')
-  assert.equal(sessionsHint(undefined), 'Sessões de 0 min, alarme no fim')
 })
 
 test('valores do menu do topo', () => {
@@ -129,7 +123,8 @@ test('estado vazio da agenda: Editar roadmap ativo; Importar só fora do celular
   assert.match(card, /onClick=\{onEdit\}/)
   assert.doesNotMatch(card, /Em breve/)
   assert.match(card, /\{!phone && <button type="button" className="btn-text today-link" onClick=\{onImport\}>Importar roadmap/)
-  assert.match(card, /sessionsHint\(action\.minutes\)/)
+  assert.match(card, /<DurationPicker /)
+  assert.doesNotMatch(card, /TimerIcon|sessionHint|sessionsHint/)
 })
 
 test('sessão no celular: aviso do alarme próprio', () => {

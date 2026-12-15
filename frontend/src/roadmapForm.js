@@ -2,6 +2,7 @@
 // Funções puras, testadas em tests/roadmapForm.test.js.
 
 import { fmtHours } from './api.js'
+import { chosenDefault, defaultChoice } from './sessionChoice.js'
 
 export const CLASSES = [
   ['weekday', 'Seg a sex'],
@@ -61,6 +62,7 @@ function newKey() {
 }
 
 export function draftFromPlan(plan) {
+  const session = defaultChoice(plan.session_min)
   const goals = {}
   const schedules = {}
   for (const t of plan.day_types) {
@@ -74,6 +76,8 @@ export function draftFromPlan(plan) {
     end_date: plan.end_date,
     goals,
     schedules,
+    session_choice: session.choice,
+    session_other: session.other,
     periods: plan.periods.map((p) => ({
       key: p.id, id: p.id, day_type_id: p.day_type_id, start_date: p.start_date, end_date: p.end_date, label: p.label || '',
     })),
@@ -128,6 +132,16 @@ export function validateDraft(draft, dayTypes, { requireEnd = false } = {}) {
   return errors
 }
 
+// "Duração da sessão" (#50): "Outro" fora de 5 a 180 min trava o Salvar, mas não a prévia (a duração não
+// muda a timeline). Devolve '' quando está tudo certo.
+export function sessionError(draft) {
+  return chosenDefault({ choice: draft.session_choice, other: draft.session_other }).error || ''
+}
+
+function sessionBody(draft) {
+  return { session_min: chosenDefault({ choice: draft.session_choice, other: draft.session_other }).minutes }
+}
+
 // Corpo do POST /api/plan/preview: só as metas alteradas, como no salvar.
 export function previewBody(plan, draft) {
   return {
@@ -152,6 +166,7 @@ export function saveBody(plan, draft) {
     schedules: Object.fromEntries(changedSchedules(plan, draft).map((id) => [id, draft.schedules[id].trim()])),
     base_ids: plan.periods.map((p) => p.id),
     base_version: plan.periods_version,
+    ...sessionBody(draft),
   }
 }
 
@@ -162,12 +177,15 @@ export async function openWithFreshPlan(loadPlan, open) {
   open()
 }
 
-// O api.js joga o `detail` do backend em JSON: texto vira texto, lista do pydantic vira genérico.
+// O api.js joga o `detail` do backend em JSON: texto vira texto, lista do pydantic vira genérico. O 422 da
+// duração da sessão já vem em português ("Use um valor de 5 a 180 min."), então mostra a própria mensagem.
 export function errorText(e) {
   const raw = e?.message || ''
   try {
     const parsed = JSON.parse(raw)
-    return typeof parsed === 'string' ? parsed : 'Algum campo tem um valor inválido'
+    if (typeof parsed === 'string') return parsed
+    const own = Array.isArray(parsed) && parsed.length === 1 && parsed[0]?.type === 'invalid_session_min'
+    return own ? parsed[0].msg : 'Algum campo tem um valor inválido'
   } catch {
     return raw || 'Erro ao salvar'
   }

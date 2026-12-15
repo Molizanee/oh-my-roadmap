@@ -15,6 +15,7 @@ import PhoneMenu, { MenuButton } from './components/PhoneMenu.jsx'
 import usePhone from './usePhone.js'
 import { menuValues } from './mobile.js'
 import { newRoadmapPlan } from './roadmaps.js'
+import { clearChoice } from './sessionChoice.js'
 import { errorText, openWithFreshPlan } from './roadmapForm.js'
 import { unlockAudio } from './alarm.js'
 import { AGENDA_DAYS, addDays, localIso } from './today.js'
@@ -205,6 +206,7 @@ export default function App() {
     const day = sessionDay()
     const section = roadmap?.sections.find((s) => s.id === item.section_id)?.title || ''
     changeTimer(createTimer({ item, minutes, day, section, position: positionInToday(agenda, item.id) }, Date.now()))
+    clearChoice(localStorage) // a escolha "Sessão de N min" vale só para esta sessão (#50)
     window.scrollTo(0, 0)
     if (notify === 'default' && !askedBefore()) {
       markAsked()

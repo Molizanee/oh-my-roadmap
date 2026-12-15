@@ -21,11 +21,6 @@ export function swipeStep(dx, dy, min = SWIPE_MIN_PX) {
   return dx < 0 ? 1 : -1
 }
 
-/** Dica embaixo de "Começar sessão": "Sessões de 45 min, alarme no fim". */
-export function sessionsHint(minutes) {
-  return `Sessões de ${Math.round(minutes || 0)} min, alarme no fim`
-}
-
 function plural(n, one, many) {
   return `${n} ${n === 1 ? one : many}`
 }

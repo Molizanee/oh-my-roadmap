@@ -3,25 +3,18 @@ import {
   actionFor, capitalize, firstDayLabel, goalMetSummary, isClosed, itemLink, itemLinkLabel, itemMeta, longDate, needsMarkDone,
   nextDaySummary, notStartedSummary, notStartedTitle, studySummary, studyTitle, todayView,
 } from '../today.js'
-import { sessionsHint } from '../mobile.js'
 import usePhone from '../usePhone.js'
+import { effectiveMinutes } from '../sessionChoice.js'
+import DurationPicker, { useSessionChoice } from './DurationPicker.jsx'
 
 // Card "Estudo de hoje" (MOL-86, Paper "Estudo de hoje: estados"): resumo do dia, itens da agenda e ação.
 // O card só escolhe o item e os minutos e chama onStart; o timer da sessão (MOL-87) fica no SessionTimer.
+// "Sessão de N min" (#50) muda só a próxima sessão; o padrão é o do roadmap (agenda.session_min).
 
 function CheckIcon() {
   return (
     <svg width="12" height="12" viewBox="0 0 14 14" aria-hidden="true">
       <path d="M3 7.5l2.5 2.5L11 4.5" fill="none" stroke="#fff" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  )
-}
-
-function TimerIcon() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
-      <circle cx="7" cy="7.6" r="5" fill="none" stroke="currentColor" strokeWidth="1.3" />
-      <path d="M7 5v2.8l1.8 1.1M5.5 1.4h3" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
     </svg>
   )
 }
@@ -96,44 +89,51 @@ function ItemLink({ item }) {
   )
 }
 
-/** Botão da sessão ou "Marcar como feito" (left_min 0: não abre o timer). */
-function ActionButton({ action, label, outline, onStart, onMarkDone }) {
+/**
+ * Botão da sessão com a escolha "Sessão de N min" embaixo, ou "Marcar como feito" (left_min 0: não abre o
+ * timer). A escolha vale só para esta sessão e fica salva até a sessão começar.
+ */
+function SessionAction({ item, label, outline = false, defaultMin, onStart, onMarkDone, children = null }) {
+  const action = actionFor(item)
+  const [chosen, choose] = useSessionChoice(item.id)
   const cls = `btn ${outline ? 'btn-outline' : 'btn-primary'}`
   if (action.kind === 'mark_done') {
-    return <button type="button" className={cls} onClick={() => onMarkDone(action.item)}>Marcar como feito</button>
+    return (
+      <>
+        <button type="button" className={cls} onClick={() => onMarkDone(action.item)}>Marcar como feito</button>
+        <span className="today-hint">{item.title}: o tempo estimado já foi registrado.</span>
+      </>
+    )
   }
-  return <button type="button" className={cls} onClick={() => onStart(action.item, action.minutes)}>{label}</button>
+  const minutes = effectiveMinutes(chosen, defaultMin, item.left_min)
+  return (
+    <>
+      <button type="button" className={cls} onClick={() => onStart(action.item, minutes)}>{label}</button>
+      <DurationPicker item={item} defaultMin={defaultMin} value={chosen} onChange={choose} />
+      {children}
+    </>
+  )
 }
 
-// #49: no celular a dica embaixo de "Começar sessão" é "Sessões de 45 min, alarme no fim".
-function sessionHint(action, next, phone) {
-  if (phone) return <span className="today-hint">{sessionsHint(action.minutes)}</span>
-  return <span className="today-hint with-icon"><TimerIcon />Sessão de {fmtMin(action.minutes)} em {next.title}</span>
-}
-
-function StudyActions({ next, phone, onStart, onMarkDone }) {
-  const action = actionFor(next)
-  if (!action) return null
-  const hint = action.kind === 'session'
-    ? sessionHint(action, next, phone)
-    : <span className="today-hint">{next.title}: o tempo estimado já foi registrado.</span>
+function StudyActions({ next, defaultMin, onStart, onMarkDone }) {
+  if (!actionFor(next)) return null
   return (
     <div className="today-cta">
-      <ActionButton action={action} label="Começar sessão" onStart={onStart} onMarkDone={onMarkDone} />
-      {hint}
+      <SessionAction item={next} label="Começar sessão" defaultMin={defaultMin} onStart={onStart} onMarkDone={onMarkDone} />
     </div>
   )
 }
 
-function AheadActions({ ahead, onStart, onMarkDone }) {
-  const action = actionFor(ahead)
-  if (!action) {
+function AheadActions({ ahead, defaultMin, onStart, onMarkDone }) {
+  if (!actionFor(ahead)) {
     return <div className="today-cta"><span className="today-hint">Nada mais para adiantar.</span></div>
   }
   return (
     <div className="today-cta">
-      <ActionButton action={action} label="Adiantar um item" outline onStart={onStart} onMarkDone={onMarkDone} />
-      <span className="today-hint">Próximo: {ahead.title}. Soma minutos, a meta de hoje já está fechada.</span>
+      <SessionAction item={ahead} label="Adiantar um item" outline defaultMin={defaultMin} onStart={onStart}
+        onMarkDone={onMarkDone}>
+        <span className="today-hint">Próximo: {ahead.title}. Soma minutos, a meta de hoje já está fechada.</span>
+      </SessionAction>
     </div>
   )
 }
@@ -237,7 +237,7 @@ function TodayContent({ agenda, phone, onStart, onMarkDone, onToggle, onEdit, on
           title="Meta batida"
           text={goalMetSummary(today)}
           middle={list}
-          actions={<AheadActions ahead={view.ahead} onStart={onStart} onMarkDone={onMarkDone} />}
+          actions={<AheadActions ahead={view.ahead} defaultMin={agenda.session_min} onStart={onStart} onMarkDone={onMarkDone} />}
         />
       )
     case 'finished':
@@ -272,7 +272,7 @@ function TodayContent({ agenda, phone, onStart, onMarkDone, onToggle, onEdit, on
           title={studyTitle(today, view.next)}
           text={studySummary(today)}
           middle={list}
-          actions={<StudyActions next={view.next} phone={phone} onStart={onStart} onMarkDone={onMarkDone} />}
+          actions={<StudyActions next={view.next} defaultMin={agenda.session_min} onStart={onStart} onMarkDone={onMarkDone} />}
         />
       )
   }

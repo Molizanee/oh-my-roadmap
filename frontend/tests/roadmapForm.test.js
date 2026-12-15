@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   changedGoals, changedSchedules, distribution, draftFromPlan, errorText, forecast, hoursPerDay, hoursText,
-  newPeriod, openWithFreshPlan, periodError, previewBody, saveBody, summaryLine, validateDraft,
+  newPeriod, openWithFreshPlan, periodError, previewBody, saveBody, sessionError, summaryLine, validateDraft,
 } from '../src/roadmapForm.js'
 
 // Dados de exemplo, com datas fictícias.
@@ -27,6 +27,7 @@ function plan(over = {}) {
       { id: 'p2', day_type_id: 'vac', start_date: '2030-04-01', end_date: '2030-04-14', label: '' },
     ],
     periods_version: 'v1',
+    session_min: 60,
     ...over,
   }
 }
@@ -54,7 +55,32 @@ test('rascunho inicial é igual ao salvo: o salvar manda o plano sem mudanças',
     ],
     base_ids: ['p1', 'p2'],
     base_version: 'v1',
+    session_min: 60,
   })
+})
+
+test('duração da sessão (#50): o padrão salvo abre marcado e o salvar manda a escolha', () => {
+  const d = draftFromPlan(plan())
+  assert.deepEqual([d.session_choice, d.session_other], ['60', ''])
+  assert.equal(sessionError(d), '')
+  assert.equal(saveBody(plan(), { ...d, session_choice: '25' }).session_min, 25)
+  assert.equal(saveBody(plan(), { ...d, session_choice: 'other', session_other: '120' }).session_min, 120)
+  // Valor livre salvo abre em "Outro" com o número.
+  const free = draftFromPlan(plan({ session_min: 50 }))
+  assert.deepEqual([free.session_choice, free.session_other], ['other', '50'])
+  assert.equal(saveBody(plan({ session_min: 50 }), free).session_min, 50)
+  // Plano sem o campo (servidor antigo): 45.
+  assert.equal(draftFromPlan(plan({ session_min: undefined })).session_choice, '45')
+})
+
+test('duração da sessão (#50): "Outro" fora de 5 a 180 min dá erro em português e não vai no corpo', () => {
+  const d = draftFromPlan(plan())
+  for (const other of ['', '4', '181', '45,5', '45.5', 'abc', '-10']) {
+    const bad = { ...d, session_choice: 'other', session_other: other }
+    assert.equal(sessionError(bad), 'Use um valor de 5 a 180 min.', other)
+    assert.equal('session_min' in JSON.parse(JSON.stringify(saveBody(plan(), bad))), false, other)
+    assert.deepEqual(validateDraft(bad, TYPES), {}) // a prévia não trava
+  }
 })
 
 test('o salvar manda tudo de uma vez: a lista final de períodos e só as metas e horários alterados', () => {
@@ -111,7 +137,7 @@ test('salvar e prévia mandam o mesmo rascunho de datas, metas e períodos', () 
     { ...d.periods[0], start_date: '2030-03-18', end_date: '2030-03-31' },
     { ...d.periods[1], day_type_id: 'off', start_date: '2030-04-01', end_date: '2030-04-14' },
   ]
-  const { title, objective, schedules, base_ids: _base, base_version: _version, ...rest } = saveBody(p, d)
+  const { title, objective, schedules, base_ids: _base, base_version: _version, session_min: _session, ...rest } = saveBody(p, d)
   assert.deepEqual(rest, previewBody(p, d))
   assert.deepEqual([title, objective, schedules], ['Roadmap de exemplo', 'Objetivo de exemplo', {}])
 })
@@ -209,6 +235,8 @@ test('textos da prévia: horas, resumo, distribuição e horas por dia', () => {
 test('errorText: texto do backend, lista do pydantic e erro de rede', () => {
   assert.equal(errorText(new Error('"O plano pode ter no máximo 3 anos"')), 'O plano pode ter no máximo 3 anos')
   assert.equal(errorText(new Error('[{"loc":["body"]}]')), 'Algum campo tem um valor inválido')
+  const session = '[{"type":"invalid_session_min","loc":["body","session_min"],"msg":"Use um valor de 5 a 180 min."}]'
+  assert.equal(errorText(new Error(session)), 'Use um valor de 5 a 180 min.')
   assert.equal(errorText(new Error('Erro 503')), 'Erro 503')
   assert.equal(errorText(null), 'Erro ao salvar')
 })
