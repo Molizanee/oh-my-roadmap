@@ -86,17 +86,16 @@ function ItemForm({ id, heading, initial, item = null, submit, keepOpen = false,
       nameRef.current?.focus()
     }
   }
-  const onKey = (e) => {
-    if (e.key === 'Enter') {
-      e.preventDefault()
-      save()
-    }
+  // Enter num campo envia o formulário (botão de envio); o navegador não valida, quem valida é a tela.
+  const onSubmitForm = (e) => {
+    e.preventDefault()
+    void save()
   }
 
   return (
     <div className="cq-sheet-wrap">
       <button type="button" className="cq-sheet-bg" tabIndex={-1} aria-label="Fechar" onClick={onCancel} />
-      <fieldset className="cq-form" aria-labelledby={`${id}-titulo`} onKeyDown={onKey}>
+      <form className="cq-form" aria-labelledby={`${id}-titulo`} noValidate onSubmit={onSubmitForm}>
         <div className="cq-form-head">
           <p className="cq-form-title" id={`${id}-titulo`}>{heading}</p>
           <button type="button" className="btn-icon cq-close" aria-label="Fechar" onClick={onCancel}>×</button>
@@ -137,9 +136,9 @@ function ItemForm({ id, heading, initial, item = null, submit, keepOpen = false,
             <button type="button" className="btn-text cq-remove-text" disabled={locked} onClick={onRemove}>Remover item</button>
           )}
           <button type="button" className="btn btn-outline" onClick={onCancel}>Cancelar</button>
-          <button type="button" className="btn btn-primary" disabled={invalid} onClick={save}>{submit}</button>
+          <button type="submit" className="btn btn-primary" disabled={invalid}>{submit}</button>
         </div>
-      </fieldset>
+      </form>
     </div>
   )
 }
@@ -244,8 +243,8 @@ function NewTopic({ sections, sectionId, onAdd, onCancel }) {
     }
   }
   return (
-    <fieldset className="cq-form cq-new-topic" aria-labelledby="cq-novo-topico"
-      onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); add() } }}>
+    <form className="cq-form cq-new-topic" aria-labelledby="cq-novo-topico" noValidate
+      onSubmit={(e) => { e.preventDefault(); void add() }}>
       <p className="cq-form-title" id="cq-novo-topico">Novo tópico, no fim da fila</p>
       <NameField id="cq-topico-nome" label="Nome" value={title} inputRef={ref} error={touched ? error : ''}
         onChange={(v) => { setTitle(v); setTouched(true) }} />
@@ -258,9 +257,9 @@ function NewTopic({ sections, sectionId, onAdd, onCancel }) {
       <p className="caption muted">Tópico novo nasce com 1 item de 1 h, com o mesmo nome. Enter adiciona, Esc fecha.</p>
       <div className="cq-form-actions">
         <button type="button" className="btn btn-outline" onClick={onCancel}>Cancelar</button>
-        <button type="button" className="btn btn-primary" disabled={Boolean(error) || !section} onClick={add}>Adicionar</button>
+        <button type="submit" className="btn btn-primary" disabled={Boolean(error) || !section}>Adicionar</button>
       </div>
-    </fieldset>
+    </form>
   )
 }
 

@@ -165,6 +165,8 @@ def test_invalid_links_are_422(client, url):
     (-1, "O mínimo é 0,5 h."),
     (99.5, "O máximo é 99 h."),
     (1000, "O máximo é 99 h."),
+    (10**400, "O máximo é 99 h."),
+    (-(10**400), "O mínimo é 0,5 h."),
     (1.25, "Use horas de meia em meia: 1 ou 1,5."),
     (2.7, "Use horas de meia em meia: 1 ou 1,5."),
     ("2", main.HOURS_RULE),
@@ -255,7 +257,8 @@ def test_remove_item_with_study_asks_and_then_keeps_the_sessions(client):
     r = client.delete(f"/api/items/{item['id']}")
     assert r.status_code == 409
     assert r.json()["detail"] == {"message": main.ITEM_CONFIRM, "reason": "confirm", "studied_min": 90}
-    assert history() == before and counts() == rows
+    assert history() == before
+    assert counts() == rows
 
     ok(client.delete(f"/api/items/{item['id']}?confirm=true"))
     assert item_row(item["id"]) is None
@@ -296,7 +299,8 @@ def test_open_session_locks_hours_and_removal_but_not_name_and_link(client, paus
         assert item["id"] not in r.text
     row = item_row(item["id"])
     assert (row["title"], row["hours"]) == (item["title"], item["hours"])
-    assert history() == before and counts() == rows
+    assert history() == before
+    assert counts() == rows
     assert seed_sync() is True  # a edição voltou inteira
 
     ok(client.put(f"/api/items/{item['id']}", json={"title": "Nome novo", "url": LINK}))

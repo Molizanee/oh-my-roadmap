@@ -1,5 +1,6 @@
 import hashlib
 import json
+import math
 import os
 import secrets
 from collections.abc import Callable
@@ -1932,9 +1933,14 @@ def _hours_number(value):
     """Horas só como número (nada de texto, booleano ou infinito): o erro sai em português."""
     if value is None:
         return None
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or value != value or abs(value) == float("inf"):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise PydanticCustomError("invalid_hours", HOURS_RULE)
-    return float(value)
+    if isinstance(value, int):
+        # Inteiro enorme não cabe num float: fora de 0,5 a 99 a regra de mínimo e máximo responde.
+        return float(max(-1000, min(value, 1000)))
+    if not math.isfinite(value):
+        raise PydanticCustomError("invalid_hours", HOURS_RULE)
+    return value
 
 
 def _item_hours(value: float | None) -> float | None:
