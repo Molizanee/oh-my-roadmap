@@ -53,7 +53,7 @@ function Swatch({ kind }) {
   return <span className={`rf-swatch rf-${kind}`} aria-hidden="true" />
 }
 
-function Preview({ preview, error, invalid, draft, dayTypes, creating, note }) {
+function Preview({ preview, error, invalid, draft, dayTypes, creating, imported, note }) {
   const topics = creating ? preview?.topics_total : 0
   if (invalid === 'end') return <p className="caption muted">Escolha a data de fim para ver a prévia.</p>
   if (invalid) return <p className="caption muted">Corrija os campos marcados para ver a prévia.</p>
@@ -110,7 +110,9 @@ function Preview({ preview, error, invalid, draft, dayTypes, creating, note }) {
           </div>
           <p className="rf-finish-date">{end.date || end.note}</p>
           {end.date && end.note && <p className={`caption ${preview.days_late ? 'rf-late' : 'muted'}`}>{end.note}</p>}
-          <p className="caption muted">No ritmo das metas diárias, com 1 h por tópico.</p>
+          <p className="caption muted">
+            {imported ? 'No ritmo das metas diárias, com as horas de cada item.' : 'No ritmo das metas diárias, com 1 h por tópico.'}
+          </p>
         </div>
       )}
       {!creating && (
@@ -124,7 +126,7 @@ function Preview({ preview, error, invalid, draft, dayTypes, creating, note }) {
   )
 }
 
-export default function RoadmapForm({ plan, mode = 'edit', onClose, onSaved, onCreated }) {
+export default function RoadmapForm({ plan, mode = 'edit', initialContent = null, onClose, onSaved, onCreated }) {
   const creating = mode === 'create'
   const text = MODES[mode]
   const [draft, setDraft] = useState(() => draftFromPlan(plan))
@@ -135,7 +137,8 @@ export default function RoadmapForm({ plan, mode = 'edit', onClose, onSaved, onC
   const [touched, setTouched] = useState(false)
   // Trilhas, tópicos e materiais (MOL-92 PR C). No Novo roadmap ficam só na tela até "Gerar timeline";
   // no Editar roadmap cada mudança é salva na hora (ver `change`).
-  const [content, setContent] = useState(ops.emptyContent)
+  // `initialContent`: o Novo roadmap aberto pela importação (MOL-93) já vem com trilhas e tópicos.
+  const [content, setContent] = useState(() => initialContent || ops.emptyContent())
   const [contentLoad, setContentLoad] = useState(creating ? 'ok' : 'loading')
   const [contentBusy, setContentBusy] = useState(false)
   const [failure, setFailure] = useState(null)
@@ -477,7 +480,7 @@ export default function RoadmapForm({ plan, mode = 'edit', onClose, onSaved, onC
           <aside className="card rf-preview" aria-live="polite">
             <p className="caption-upper">Como vai ficar</p>
             <Preview preview={preview} error={previewError} invalid={invalidKind} draft={draft} dayTypes={plan.day_types}
-              creating={creating} note={text.previewNote} />
+              creating={creating} imported={Boolean(initialContent)} note={text.previewNote} />
           </aside>
         </form>
       </div>

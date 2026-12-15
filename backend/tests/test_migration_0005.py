@@ -272,6 +272,13 @@ def test_m5_previous_app_sql_runs_on_0005_and_trigger_fills_roadmap_id():
         assert conn.execute("SELECT count(*) AS n FROM sessions").fetchone()["n"] == 3
 
 
+def at_0005_with_link_column(conn) -> None:
+    """Banco na 0005, mais a coluna da 0007 (#47) que o código de agora lê: só para medir as
+    respostas da versão nova antes do rollback. A coluna sai antes de a imagem de antes gravar."""
+    mig.migrate(conn, target=5)
+    conn.execute("ALTER TABLE items ADD COLUMN source_url text")
+
+
 def test_m5_restart_with_previous_app_sql_keeps_api_answers(monkeypatch):
     """Rollback só de imagem: a versão anterior regrava o seed e grava sem roadmap_id; a versão nova
     continua respondendo igual sobre o mesmo banco, e no start aplica a 0006 por cima."""
@@ -280,10 +287,11 @@ def test_m5_restart_with_previous_app_sql_keeps_api_answers(monkeypatch):
         mig.migrate(conn, target=5)
     paths = ["/api/summary", "/api/streak?days=30", "/api/agenda?to=2027-02-28", "/api/plan", "/api/roadmap"]
     with monkeypatch.context() as m:
-        m.setattr(db, "migrate", lambda conn: mig.migrate(conn, target=5))  # o banco fica na 0005
+        m.setattr(db, "migrate", at_0005_with_link_column)  # o banco fica na 0005
         with TestClient(main.app) as client:
             before = {p: client.get(p).json() for p in paths}
     with connect_direct() as conn:
+        conn.execute("ALTER TABLE items DROP COLUMN source_url")  # a imagem de antes roda na 0005 pura
         old_app_start_and_writes(conn)
         conn.execute("DELETE FROM sessions WHERE minutes IN (15, 30)")
         conn.execute("DELETE FROM progress WHERE item_id = %s", (seed.NODES[2]["items"][0]["id"],))

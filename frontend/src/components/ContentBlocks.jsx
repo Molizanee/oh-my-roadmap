@@ -10,7 +10,7 @@ import './RoadmapList.css'
 // "Editar roadmap". As mudanças passam por `actions` (RoadmapForm): no Novo roadmap ficam na tela;
 // no Editar roadmap são salvas na hora.
 
-function Chevron({ up }) {
+export function Chevron({ up }) {
   return (
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"
       strokeLinejoin="round" aria-hidden="true">
@@ -54,12 +54,12 @@ function useEscape(fn) {
   }, [])
 }
 
-function Dot({ index }) {
+export function Dot({ index }) {
   return <span className={`ct-dot ${DOTS[index % DOTS.length]}`} aria-hidden="true" />
 }
 
 // Campo de nome no lugar (trilha, tópico): Enter salva, Esc cancela, contador "N / 120".
-function NameInput({ initial = '', placeholder, label, onSave, onCancel, className = '' }) {
+export function NameInput({ initial = '', placeholder, label, onSave, onCancel, className = '' }) {
   const [value, setValue] = useState(initial)
   const [error, setError] = useState('')
   const ref = useRef(null)
