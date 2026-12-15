@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../api.js'
 import * as ops from '../content.js'
+import ContentScreen from './ContentScreen.jsx'
 import {
   CLASSES, LABEL_MAX, OBJECTIVE_MAX, SCHEDULE_MAX, TITLE_MAX, distribution, draftFromPlan, forecast, goalText,
   errorText, hoursPerDay, hoursText, newPeriod, previewBody, saveBody, sortedTypes, summaryLine, validateDraft,
 } from '../roadmapForm.js'
 import { newPreviewBody, newRoadmapBody } from '../roadmaps.js'
 import { MaterialsBlock, TracksBlock } from './ContentBlocks.jsx'
-import ContentScreen from './ContentScreen.jsx'
 import './RoadmapForm.css'
 
 const PREVIEW_DELAY_MS = 400
