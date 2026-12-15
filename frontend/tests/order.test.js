@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { api } from '../src/api.js'
+import { exitDoor, saveLine, savedNow } from '../src/queue.js'
 import {
   ITEM_LOCKED_MOVE, cancelText, dropIndex, dropTarget, dropText, isPicked, itemDrop, itemMoveBlock, itemTargets, keyTarget,
   moveInList, moveItemLocal, moveNodeLocal, moveTrackLocal, nodeDrop, nodeLocked, orderSavedView, outsideHandle, overText,
@@ -281,6 +282,23 @@ test('sair logo depois de mudar a ordem ou mover um item espera o salvamento, co
   assert.match(SCREEN, /\(signal\) => api\.moveNode\(nodeId, index, signal\)/)
   assert.match(SCREEN, /\(signal\) => api\.moveItem\(itemId, nodeId, index, signal\)/)
   assert.match(SCREEN, /api\.editNode\(nodeId, \{ section_id: sectionId \}, signal\)/)
-  // O salvamento da ordem espera a previsão nova: ela também tem limite e não prende a fila.
   assert.match(SCREEN, /q\.limited\(api\.summary, q\.READ_LIMIT_MS\)/)
+})
+
+test('ordem salva com a previsão travada: a fila termina e a saída não espera nem avisa', async () => {
+  const statuses = []
+  const views = []
+  const out = []
+  const save = saveLine((s) => statuses.push(s))
+  const door = exitDoor(save, (v) => views.push(v), 5)
+  let asked = 0
+  const stuck = () => { asked += 1; return new Promise(() => {}) } // /api/summary sem resposta
+  void save(async () => savedNow(stuck))
+  void door.leave(() => out.push('editar'))
+  await new Promise((done) => { setTimeout(done, 30) })
+  assert.deepEqual([asked, out, views], [1, ['editar'], ['waiting', '']])
+  assert.deepEqual([save.busy(), statuses.at(-1)], [false, { kind: 'saved' }])
+  // A tela usa este fim em todo salvamento e não espera a previsão em nenhum ponto.
+  assert.match(SCREEN, /return q\.savedNow\(\(\) => refreshSummary\(true, Boolean\(apply\)\)\)/)
+  assert.doesNotMatch(SCREEN, /await (refreshSummary|forecast)/)
 })
