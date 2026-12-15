@@ -129,6 +129,8 @@ app.add_middleware(BodyLimit, max_body=MAX_BODY)
 
 BAD_TEXT = {"detail": "Dado inválido: texto com caractere não permitido"}
 ITEM_NOT_FOUND = "Item não encontrado"
+# Confere se o tópico existe no roadmap da rota (parâmetros: id do tópico e id do roadmap).
+NODE_IN_ROADMAP = "SELECT 1 FROM nodes WHERE id = %s AND roadmap_id = %s"
 
 
 @app.exception_handler(StarletteHTTPException)
@@ -1171,7 +1173,7 @@ def add_session(body: SessionIn, response: Response):
                 raise HTTPException(404, ITEM_NOT_FOUND)
             node_id = node_id or item["node_id"]
         if node_id and not conn.execute(
-            "SELECT 1 FROM nodes WHERE id = %s AND roadmap_id = %s", (node_id, rid)
+            NODE_IN_ROADMAP, (node_id, rid)
         ).fetchone():
             raise HTTPException(404, "Tópico não encontrado")
         row = conn.execute(
@@ -2068,7 +2070,7 @@ def add_item(body: NewItemIn):
     """Item novo no fim do tópico."""
     with get_conn() as conn:
         rid = edit_roadmap(conn)
-        if not conn.execute("SELECT 1 FROM nodes WHERE id = %s AND roadmap_id = %s", (body.node_id, rid)).fetchone():
+        if not conn.execute(NODE_IN_ROADMAP, (body.node_id, rid)).fetchone():
             raise HTTPException(422, NO_NODE)
         check_limits(conn, rid, items=1)
         last = conn.execute(
@@ -2217,8 +2219,7 @@ def move_item(item_id: str, body: ItemPositionIn):
         rid = edit_roadmap(conn)
         item = edit_item_row(conn, rid, item_id)
         check_item_open_session(conn, rid, item_id, ITEM_LOCKED_MOVE)
-        if not conn.execute("SELECT 1 FROM nodes WHERE id = %s AND roadmap_id = %s",
-                            (body.node_id, rid)).fetchone():
+        if not conn.execute(NODE_IN_ROADMAP, (body.node_id, rid)).fetchone():
             raise HTTPException(422, NO_NODE)
         source = item["node_id"]
         target = [r["id"] for r in conn.execute(

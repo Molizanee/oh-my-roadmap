@@ -98,6 +98,34 @@ export function moveItemLocal(queue, itemId, nodeId, index = null) {
   }
 }
 
+// O que a tela mostra durante a mudança. Teclado (kbd): a fila já aparece na ordem que vai ficar.
+// Mouse (drag): as linhas não andam debaixo do ponteiro; só os números (places) mostram a ordem nova.
+export function preview(queue, kbd, drag) {
+  if (!queue) return { view: queue, places: null }
+  let view = queue
+  if (kbd?.kind === 'node') view = moveNodeLocal(queue, kbd.id, kbd.index)
+  if (kbd?.kind === 'item') view = moveItemLocal(queue, kbd.id, kbd.nodeId, kbd.index)
+  if (drag?.kind !== 'node' || !drag.over) return { view, places: null }
+  const to = dropIndex(nodeIndex(queue, drag.id), nodeIndex(queue, drag.over), drag.at === 'after')
+  return { view, places: new Map(moveNodeLocal(queue, drag.id, to).nodes.map((n, i) => [n.id, i + 1])) }
+}
+
+// A linha está pega pelo teclado ou pelo mouse?
+export function isPicked(kbd, drag, kind, id) {
+  return (kbd?.kind === kind && kbd.id === id) || (drag?.kind === kind && drag.id === id)
+}
+
+// Marca de soltar na linha do tópico: antes ou depois (tópico arrastado) ou dentro (item arrastado).
+export function nodeDrop(drag, id) {
+  if (!drag || drag.track || drag.over !== id) return null
+  return drag.kind === 'node' || drag.at === 'into' ? drag.at : null
+}
+
+// Marca de soltar na linha do item: antes ou depois de outro item.
+export function itemDrop(drag, id) {
+  return drag?.kind === 'item' && drag.at !== 'into' && drag.over === id ? drag.at : null
+}
+
 // O tópico tem algum item com sessão aberta? (Não sai; a posição e a trilha mudam normalmente.)
 export function nodeLocked(node) {
   return node.items.some((i) => i.locked)

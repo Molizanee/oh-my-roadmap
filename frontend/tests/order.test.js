@@ -4,8 +4,9 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { api } from '../src/api.js'
 import {
-  ITEM_LOCKED_MOVE, cancelText, dropIndex, dropTarget, dropText, itemMoveBlock, itemTargets, keyTarget, moveInList, moveItemLocal,
-  moveNodeLocal, nodeLocked, orderSavedView, overText, pickText, placeText, topicRemoveShape,
+  ITEM_LOCKED_MOVE, cancelText, dropIndex, dropTarget, dropText, isPicked, itemDrop, itemMoveBlock, itemTargets, keyTarget,
+  moveInList, moveItemLocal, moveNodeLocal, nodeDrop, nodeLocked, orderSavedView, overText, pickText, placeText, preview,
+  topicRemoveShape,
 } from '../src/order.js'
 
 function item(over = {}) {
@@ -100,6 +101,32 @@ test('tópico na fila: a ordem nova aparece antes da resposta do servidor', () =
   assert.deepEqual(ids(moveNodeLocal(QUEUE, 'n3', 0).nodes), ['n3', 'n1', 'n2'])
   assert.deepEqual(ids(moveNodeLocal(QUEUE, 'n1', 2).nodes), ['n2', 'n3', 'n1'])
   assert.deepEqual(ids(QUEUE.nodes), ['n1', 'n2', 'n3'])
+})
+
+test('durante a mudança: teclado mostra a ordem nova; mouse só renumera', () => {
+  assert.deepEqual(preview(null, null, null), { view: null, places: null })
+  assert.deepEqual(preview(QUEUE, null, null), { view: QUEUE, places: null })
+  assert.deepEqual(ids(preview(QUEUE, { kind: 'node', id: 'n3', index: 0 }, null).view.nodes), ['n3', 'n1', 'n2'])
+  const kbdItem = preview(QUEUE, { kind: 'item', id: 'i2', nodeId: 'n1', index: 0 }, null).view
+  assert.deepEqual(ids(kbdItem.nodes[0].items), ['i2', 'i1'])
+  const mouse = preview(QUEUE, null, { kind: 'node', id: 'n3', over: 'n1', at: 'before' })
+  assert.equal(mouse.view, QUEUE)
+  assert.deepEqual([...mouse.places], [['n3', 1], ['n1', 2], ['n2', 3]])
+  assert.equal(preview(QUEUE, null, { kind: 'item', id: 'i1', over: 'i2', at: 'after' }).places, null)
+})
+
+test('marcas da linha: pega, soltar antes, depois ou dentro', () => {
+  assert.equal(isPicked({ kind: 'node', id: 'n1' }, null, 'node', 'n1'), true)
+  assert.equal(isPicked(null, { kind: 'item', id: 'i1' }, 'item', 'i1'), true)
+  assert.equal(isPicked({ kind: 'item', id: 'n1' }, null, 'node', 'n1'), false)
+  assert.equal(nodeDrop({ kind: 'node', over: 'n1', at: 'after' }, 'n1'), 'after')
+  assert.equal(nodeDrop({ kind: 'item', over: 'n1', at: 'into' }, 'n1'), 'into')
+  assert.equal(nodeDrop({ kind: 'item', over: 'n1', at: 'before' }, 'n1'), null)
+  assert.equal(nodeDrop({ kind: 'node', track: 's2' }, 'n1'), null)
+  assert.equal(nodeDrop(null, 'n1'), null)
+  assert.equal(itemDrop({ kind: 'item', over: 'i2', at: 'before' }, 'i2'), 'before')
+  assert.equal(itemDrop({ kind: 'item', over: 'n1', at: 'into' }, 'n1'), null)
+  assert.equal(itemDrop({ kind: 'node', over: 'i2', at: 'before' }, 'i2'), null)
 })
 
 test('item no mesmo tópico e em outro, no fim ou numa posição', () => {

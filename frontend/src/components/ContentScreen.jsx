@@ -507,6 +507,152 @@ function Forecast({ summary, before, dragging, order, phone }) {
   )
 }
 
+// Chave do menu ⋯ de um tópico (o menu de item usa o id do item).
+const topicKey = (id) => `t:${id}`
+
+function TopicChevron({ phone, up }) {
+  if (phone) return <span className="cq-chev" aria-hidden="true">›</span>
+  return <Chevron up={up} />
+}
+
+// Filtros de trilha. Com um tópico arrastado, as outras trilhas viram alvo (soltar muda a trilha).
+function TrackChips({ queue, filter, drag, onFilter }) {
+  const draggingNode = drag?.kind === 'node'
+  const from = draggingNode ? queue.nodes.find((n) => n.id === drag.id)?.section_id : null
+  const all = ['ct-chip cq-chip', !filter && 'on', draggingNode && 'dim'].filter(Boolean).join(' ')
+  return (
+    <div className="cq-chips">
+      <button type="button" className={all} aria-pressed={!filter} onClick={() => onFilter(null)}>Todas</button>
+      {queue.sections.map((s, i) => {
+        const over = drag?.track === s.id
+        const pill = ['ct-chip cq-chip', filter === s.id && 'on', draggingNode && from !== s.id && 'target',
+          draggingNode && from === s.id && 'dim', over && 'over'].filter(Boolean).join(' ')
+        return (
+          <button type="button" key={s.id} aria-pressed={filter === s.id} onClick={() => onFilter(s.id)}
+            className={pill} data-track={s.id}>
+            <Dot index={i} />{over ? `Soltar na ${s.title}` : s.title}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+function TopicRow({
+  node, section, sectionIndex, place, size, expanded, drop, picked, phone, canDrag, busy, renaming, menuOpen,
+  handleRef, pointer, onHandleKey, onRename, onCancelRename, onOpen, onStep, onMenu, renderMenu, renderItems,
+}) {
+  const index = node.place - 1
+  const classes = ['cq-node', drop && `drop-${drop}`, picked && 'picked'].filter(Boolean).join(' ')
+  return (
+    <li className={classes} data-node={node.id}>
+      <div className="cq-node-row">
+        {canDrag && !phone && (
+          <Handle label={`Mover ${node.title}`} picked={picked} disabled={busy} handleRef={handleRef} pointer={pointer}
+            onKeyDown={onHandleKey} />
+        )}
+        {renaming && !phone ? (
+          <RenameTopic node={node} onSave={onRename} onCancel={onCancelRename} />
+        ) : (
+          <button type="button" className="cq-node-head" aria-expanded={phone ? undefined : expanded} onClick={onOpen}>
+            <span className="cq-place">{place}</span>
+            <span className="cq-node-text">
+              <span className="cq-node-title">{node.title}</span>
+              <span className="caption muted cq-track"><Dot index={sectionIndex} />{section?.title}</span>
+            </span>
+            <span className="caption muted cq-size">{q.nodeSizeText(node)}</span>
+            <TopicChevron phone={phone} up={expanded} />
+          </button>
+        )}
+        {phone && canDrag && (
+          <UpDown title={node.title} first={index === 0} last={index === size - 1} disabled={busy} onMove={onStep} />
+        )}
+        {!phone && (
+          <div className="ct-menu-wrap">
+            <button type="button" className={menuOpen ? 'btn-icon ct-icon on' : 'btn-icon ct-icon'}
+              aria-label={`Ações do tópico ${node.title}`} aria-expanded={menuOpen} disabled={busy} onClick={onMenu}>⋯</button>
+            {menuOpen && renderMenu()}
+          </div>
+        )}
+      </div>
+      {expanded && !phone && renderItems()}
+    </li>
+  )
+}
+
+// Página do tópico no celular: nome, lugar na fila, menu ⋯ e a lista de itens.
+function TopicPage({ node, view, busy, renaming, menuOpen, onBack, onRename, onCancelRename, onMenu, renderMenu, renderItems }) {
+  return (
+    <div className="cq-page">
+      <button type="button" className="btn-text cq-back" onClick={onBack}>‹ Fila de estudo</button>
+      <div className="cq-page-head">
+        {renaming ? (
+          <RenameTopic node={node} onSave={onRename} onCancel={onCancelRename} />
+        ) : (
+          <div>
+            <h2 className="cq-page-title">{node.title}</h2>
+            <p className="caption muted">{o.placeText(view, node)}</p>
+          </div>
+        )}
+        <div className="ct-menu-wrap">
+          <button type="button" className="btn-icon cq-arrow" aria-label={`Ações do tópico ${node.title}`}
+            aria-expanded={menuOpen} disabled={busy} onClick={onMenu}>⋯</button>
+          {menuOpen && renderMenu()}
+        </div>
+      </div>
+      <div className="rf-card">{renderItems()}</div>
+    </div>
+  )
+}
+
+const SAVE_TEXT = { saving: 'Salvando…', saved: '✓ Salvo' }
+
+function LoadNote({ load, onRetry }) {
+  if (load === 'ok') return null
+  if (load === 'loading') return <p className="caption muted">Carregando a fila…</p>
+  return (
+    <p className="rf-error" role="alert">
+      Não consegui carregar a fila: {load}{' '}
+      <button type="button" className="btn-text" onClick={onRetry}>Tentar de novo</button>
+    </p>
+  )
+}
+
+function Failure({ status }) {
+  if (status.kind !== 'error') return null
+  return (
+    <div className="ct-failure" role="alert">
+      <span>{status.message}</span>
+      {status.retry && <button type="button" className="btn-text" onClick={status.retry}>Tentar de novo</button>}
+    </div>
+  )
+}
+
+// Listas de escolha do celular: o tópico de destino de um item ou a trilha de um tópico.
+function MoveSheet({ queue, sheet, onItem, onTrack, onCancel }) {
+  if (!queue || !sheet) return null
+  if (sheet.kind === 'item') {
+    const found = q.findItem(queue, sheet.id)
+    if (!found) return null
+    return (
+      <ChoiceSheet id="cq-mover-item" title={`Mover "${found.item.title}"`}
+        text="Escolha o tópico. O item entra no fim dele e leva o progresso junto."
+        options={o.itemTargets(queue, found.item.id).map((t) => ({
+          id: t.id, title: `${t.place}. ${t.title}`, current: t.current, dot: q.sectionIndex(queue, t.section_id),
+        }))}
+        onPick={(nodeId) => onItem(found.item.id, nodeId)} onCancel={onCancel} />
+    )
+  }
+  const node = queue.nodes.find((n) => n.id === sheet.id)
+  if (!node) return null
+  return (
+    <ChoiceSheet id="cq-mover-topico" title={`Mover "${node.title}"`}
+      text="Escolha a trilha. A posição do tópico na fila não muda."
+      options={queue.sections.map((s, i) => ({ id: s.id, title: s.title, current: s.id === node.section_id, dot: i }))}
+      onPick={(sid) => onTrack(node.id, sid)} onCancel={onCancel} />
+  )
+}
+
 export default function ContentScreen({ roadmapTitle, onClose }) {
   const [queue, setQueue] = useState(null)
   const [load, setLoad] = useState('loading')
@@ -757,12 +903,12 @@ export default function ContentScreen({ roadmapTitle, onClose }) {
         if (into) hoverTimer.current = setTimeout(() => setOpen((s) => new Set(s).add(into)), OPEN_ON_HOVER_MS)
       }
       d.target = target
-      setDrag({ ...d.what, ...(target || {}) })
+      setDrag({ ...d.what, ...target })
     },
     onPointerUp: () => {
       const d = dragRef.current
       endDrag()
-      if (d?.active && d.target) drop(d.what, d.target)
+      if (d?.active && d.target) void drop(d.what, d.target)
     },
     onPointerCancel: endDrag,
     onLostPointerCapture: () => {
@@ -830,8 +976,8 @@ export default function ContentScreen({ roadmapTitle, onClose }) {
       setKbd(null)
       setAnnounce(o.dropText(what.title, k.index + 1, size))
       if (k.index === k.from) return
-      if (k.kind === 'node') moveNode(k.id, k.index)
-      else moveItem(k.id, k.nodeId, k.index)
+      if (k.kind === 'node') void moveNode(k.id, k.index)
+      else void moveItem(k.id, k.nodeId, k.index)
       return
     }
     const to = o.keyTarget(kbd.index, e.key, size)
@@ -850,25 +996,17 @@ export default function ContentScreen({ roadmapTitle, onClose }) {
     return next
   })
 
+  const toggleMenu = (key) => setMenu(menu === key ? null : key)
   const busy = status.kind === 'saving'
   const canDrag = !filter
   const dragging = Boolean(drag || kbd)
 
   // Teclado: a fila mostra a ordem que vai ficar. Mouse: a linha escura marca o lugar e os números
   // mostram a ordem nova; as linhas não andam debaixo do ponteiro.
-  let view = queue
-  if (queue && kbd?.kind === 'node') view = o.moveNodeLocal(queue, kbd.id, kbd.index)
-  if (queue && kbd?.kind === 'item') view = o.moveItemLocal(queue, kbd.id, kbd.nodeId, kbd.index)
-  let places = null
-  if (queue && drag?.kind === 'node' && drag.over) {
-    const to = o.dropIndex(o.nodeIndex(queue, drag.id), o.nodeIndex(queue, drag.over), drag.at === 'after')
-    places = new Map(o.moveNodeLocal(queue, drag.id, to).nodes.map((n, i) => [n.id, i + 1]))
-  }
+  const { view, places } = o.preview(queue, kbd, drag)
   const nodes = view ? q.visibleNodes(view, filter) : []
   const editing = edit?.itemId ? q.findItem(queue, edit.itemId) : null
   const pageNode = phone && page ? view?.nodes.find((n) => n.id === page) : null
-  const sheetItem = sheet?.kind === 'item' ? q.findItem(queue, sheet.id) : null
-  const sheetNode = sheet?.kind === 'node' ? queue?.nodes.find((n) => n.id === sheet.id) : null
 
   const topicMenu = (n) => (
     <TopicMenu node={n} sections={queue.sections} phone={phone} canOrder={canDrag}
@@ -897,11 +1035,10 @@ export default function ContentScreen({ roadmapTitle, onClose }) {
         ) : (
           <ItemRow key={it.id} item={it} nodeId={n.id} index={index} size={n.items.length} busy={busy} phone={phone}
             canDrag={canDrag} menuOpen={menu === it.id}
-            drop={drag?.kind === 'item' && drag.at !== 'into' && drag.over === it.id ? drag.at : null}
-            picked={(kbd?.kind === 'item' && kbd.id === it.id) || (drag?.kind === 'item' && drag.id === it.id)}
+            drop={o.itemDrop(drag, it.id)} picked={o.isPicked(kbd, drag, 'item', it.id)}
             targets={menu === it.id ? o.itemTargets(queue, it.id) : []} moveBlock={o.itemMoveBlock(queue, it.id)}
             handleRef={(el) => (el ? handles.current.set(it.id, el) : handles.current.delete(it.id))}
-            onMenu={() => setMenu(menu === it.id ? null : it.id)}
+            onMenu={() => toggleMenu(it.id)}
             onEdit={() => { setMenu(null); setEdit({ itemId: it.id }) }}
             onHours={(h) => saveHours(it, h)} onRemove={() => removeItem(it)}
             onMoveTo={(nodeId) => moveItem(it.id, nodeId)}
@@ -937,10 +1074,7 @@ export default function ContentScreen({ roadmapTitle, onClose }) {
             </p>
           </div>
           <div className="cq-top-actions">
-            <span className="caption cq-saved" aria-live="polite">
-              {status.kind === 'saving' && 'Salvando…'}
-              {status.kind === 'saved' && '✓ Salvo'}
-            </span>
+            <span className="caption cq-saved" aria-live="polite">{SAVE_TEXT[status.kind]}</span>
             <button type="button" className="btn btn-outline" onClick={close}>Voltar para Editar roadmap</button>
           </div>
         </div>
@@ -948,118 +1082,43 @@ export default function ContentScreen({ roadmapTitle, onClose }) {
         <p className="cq-sr" id="cq-key-hint">{o.KEY_HINT}</p>
         <p className="cq-sr" aria-live="assertive">{announce}</p>
 
-        {load !== 'ok' && (
-          load === 'loading' ? <p className="caption muted">Carregando a fila…</p> : (
-            <p className="rf-error" role="alert">
-              Não consegui carregar a fila: {load}{' '}
-              <button type="button" className="btn-text" onClick={reload}>Tentar de novo</button>
-            </p>
-          )
-        )}
+        <LoadNote load={load} onRetry={reload} />
 
         {queue && (
           <div className="rf-grid cq-grid">
             <div className="rf-main">
-              {status.kind === 'error' && (
-                <div className="ct-failure" role="alert">
-                  <span>{status.message}</span>
-                  {status.retry && <button type="button" className="btn-text" onClick={status.retry}>Tentar de novo</button>}
-                </div>
-              )}
+              <Failure status={status} />
 
               {pageNode ? (
-                <div className="cq-page">
-                  <button type="button" className="btn-text cq-back" onClick={() => setPage(null)}>‹ Fila de estudo</button>
-                  <div className="cq-page-head">
-                    {renaming === pageNode.id ? (
-                      <RenameTopic node={pageNode} onSave={(t) => renameTopic(pageNode, t)} onCancel={() => setRenaming(null)} />
-                    ) : (
-                      <div>
-                        <h2 className="cq-page-title">{pageNode.title}</h2>
-                        <p className="caption muted">{o.placeText(view, pageNode)}</p>
-                      </div>
-                    )}
-                    <div className="ct-menu-wrap">
-                      <button type="button" className="btn-icon cq-arrow" aria-label={`Ações do tópico ${pageNode.title}`}
-                        aria-expanded={menu === `t:${pageNode.id}`} disabled={busy}
-                        onClick={() => setMenu(menu === `t:${pageNode.id}` ? null : `t:${pageNode.id}`)}>⋯</button>
-                      {menu === `t:${pageNode.id}` && topicMenu(pageNode)}
-                    </div>
-                  </div>
-                  <div className="rf-card">{itemList(pageNode)}</div>
-                </div>
+                <TopicPage node={pageNode} view={view} busy={busy} renaming={renaming === pageNode.id}
+                  menuOpen={menu === topicKey(pageNode.id)} onBack={() => setPage(null)}
+                  onRename={(t) => renameTopic(pageNode, t)} onCancelRename={() => setRenaming(null)}
+                  onMenu={() => toggleMenu(topicKey(pageNode.id))} renderMenu={() => topicMenu(pageNode)}
+                  renderItems={() => itemList(pageNode)} />
               ) : (
                 <>
                   <div className="cq-filters">
-                    <div className="cq-chips">
-                      <button type="button" className={`ct-chip cq-chip${filter ? '' : ' on'}${drag?.kind === 'node' ? ' dim' : ''}`}
-                        aria-pressed={!filter} onClick={() => setFilter(null)}>Todas</button>
-                      {queue.sections.map((s, i) => {
-                        const target = drag?.kind === 'node' && queue.nodes.find((n) => n.id === drag.id)?.section_id !== s.id
-                        const current = drag?.kind === 'node' && !target
-                        const pill = ['ct-chip cq-chip', filter === s.id && 'on', target && 'target', current && 'dim',
-                          drag?.track === s.id && 'over'].filter(Boolean).join(' ')
-                        return (
-                          <button type="button" key={s.id} aria-pressed={filter === s.id} onClick={() => setFilter(s.id)}
-                            className={pill} data-track={s.id}>
-                            <Dot index={i} />{drag?.track === s.id ? `Soltar na ${s.title}` : s.title}
-                          </button>
-                        )
-                      })}
-                    </div>
+                    <TrackChips queue={queue} filter={filter} drag={drag} onFilter={setFilter} />
                     <span className="caption muted">{q.totalsText(nodes)}</span>
                   </div>
                   {filter && <p className="caption muted cq-filter-note">Com uma trilha escolhida, a ordem não muda por aqui. Volte para Todas para mudar a ordem.</p>}
 
                   <ol className="rf-card cq-list" aria-label="Fila de estudo">
-                    {nodes.map((n) => {
-                      const si = q.sectionIndex(queue, n.section_id)
-                      const expanded = open.has(n.id)
-                      const index = n.place - 1
-                      const drop = drag && !drag.track && drag.over === n.id && (drag.kind === 'node' || drag.at === 'into')
-                        ? drag.at : null
-                      const picked = (kbd?.kind === 'node' && kbd.id === n.id) || (drag?.kind === 'node' && drag.id === n.id)
-                      return (
-                        <li key={n.id} className={`cq-node${drop ? ` drop-${drop}` : ''}${picked ? ' picked' : ''}`}
-                          data-node={n.id}>
-                          <div className="cq-node-row">
-                            {canDrag && !phone && (
-                              <Handle label={`Mover ${n.title}`} picked={picked} disabled={busy}
-                                handleRef={(el) => (el ? handles.current.set(n.id, el) : handles.current.delete(n.id))}
-                                pointer={pointer({ kind: 'node', id: n.id, title: n.title })}
-                                onKeyDown={(e) => keyDrag(e, { kind: 'node', id: n.id, title: n.title }, queue.nodes)} />
-                            )}
-                            {renaming === n.id && !phone ? (
-                              <RenameTopic node={n} onSave={(t) => renameTopic(n, t)} onCancel={() => setRenaming(null)} />
-                            ) : (
-                              <button type="button" className="cq-node-head" aria-expanded={phone ? undefined : expanded}
-                                onClick={() => (phone ? setPage(n.id) : toggle(n.id))}>
-                                <span className="cq-place">{places?.get(n.id) ?? n.place}</span>
-                                <span className="cq-node-text">
-                                  <span className="cq-node-title">{n.title}</span>
-                                  <span className="caption muted cq-track"><Dot index={si} />{queue.sections[si]?.title}</span>
-                                </span>
-                                <span className="caption muted cq-size">{q.nodeSizeText(n)}</span>
-                                {phone ? <span className="cq-chev" aria-hidden="true">›</span> : <Chevron up={expanded} />}
-                              </button>
-                            )}
-                            {phone && canDrag && (
-                              <UpDown title={n.title} first={index === 0} last={index === queue.nodes.length - 1}
-                                disabled={busy} onMove={(dir) => moveNode(n.id, index + dir)} />
-                            )}
-                            {!phone && (
-                              <div className="ct-menu-wrap">
-                                <button type="button" className={`btn-icon ct-icon${menu === `t:${n.id}` ? ' on' : ''}`}
-                                  aria-label={`Ações do tópico ${n.title}`} aria-expanded={menu === `t:${n.id}`} disabled={busy}
-                                  onClick={() => setMenu(menu === `t:${n.id}` ? null : `t:${n.id}`)}>⋯</button>
-                                {menu === `t:${n.id}` && topicMenu(n)}
-                              </div>
-                            )}
-                          </div>
-                          {expanded && !phone && itemList(n)}
-                        </li>
-                      )
-                    })}
+                    {nodes.map((n) => (
+                      <TopicRow key={n.id} node={n} section={queue.sections[q.sectionIndex(queue, n.section_id)]}
+                        sectionIndex={q.sectionIndex(queue, n.section_id)} place={places?.get(n.id) ?? n.place}
+                        size={queue.nodes.length} expanded={open.has(n.id)} drop={o.nodeDrop(drag, n.id)}
+                        picked={o.isPicked(kbd, drag, 'node', n.id)} phone={phone} canDrag={canDrag} busy={busy}
+                        renaming={renaming === n.id} menuOpen={menu === topicKey(n.id)}
+                        handleRef={(el) => (el ? handles.current.set(n.id, el) : handles.current.delete(n.id))}
+                        pointer={pointer({ kind: 'node', id: n.id, title: n.title })}
+                        onHandleKey={(e) => keyDrag(e, { kind: 'node', id: n.id, title: n.title }, queue.nodes)}
+                        onRename={(t) => renameTopic(n, t)} onCancelRename={() => setRenaming(null)}
+                        onOpen={() => (phone ? setPage(n.id) : toggle(n.id))}
+                        onStep={(dir) => moveNode(n.id, n.place - 1 + dir)}
+                        onMenu={() => toggleMenu(topicKey(n.id))} renderMenu={() => topicMenu(n)}
+                        renderItems={() => itemList(n)} />
+                    ))}
                     <li className="cq-node cq-add-topic">
                       {newTopic ? (
                         <NewTopic sections={queue.sections} sectionId={filter} onAdd={addTopic} onCancel={() => setNewTopic(false)} />
@@ -1091,20 +1150,7 @@ export default function ContentScreen({ roadmapTitle, onClose }) {
           </div>
         )}
       </div>
-      {sheetItem && (
-        <ChoiceSheet id="cq-mover-item" title={`Mover "${sheetItem.item.title}"`}
-          text="Escolha o tópico. O item entra no fim dele e leva o progresso junto."
-          options={o.itemTargets(queue, sheetItem.item.id).map((t) => ({
-            id: t.id, title: `${t.place}. ${t.title}`, current: t.current, dot: q.sectionIndex(queue, t.section_id),
-          }))}
-          onPick={(nodeId) => moveItem(sheetItem.item.id, nodeId)} onCancel={() => setSheet(null)} />
-      )}
-      {sheetNode && (
-        <ChoiceSheet id="cq-mover-topico" title={`Mover "${sheetNode.title}"`}
-          text="Escolha a trilha. A posição do tópico na fila não muda."
-          options={queue.sections.map((s, i) => ({ id: s.id, title: s.title, current: s.id === sheetNode.section_id, dot: i }))}
-          onPick={(sid) => moveTrack(sheetNode.id, sid)} onCancel={() => setSheet(null)} />
-      )}
+      <MoveSheet queue={queue} sheet={sheet} onItem={moveItem} onTrack={moveTrack} onCancel={() => setSheet(null)} />
       {dialog && <Dialog view={dialog.view} onConfirm={dialog.onConfirm} onCancel={dialog.onCancel} />}
     </section>
   )
