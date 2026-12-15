@@ -16,7 +16,7 @@ async function request(path, options = {}) {
 
 export const api = {
   roadmap: () => request('/roadmap'),
-  summary: () => request('/summary'),
+  summary: (signal) => request('/summary', { signal }),
   streak: (days = 7) => request(`/streak?days=${days}`),
   days: (from, to) => request(`/days?${new URLSearchParams({ from, to })}`),
   sessions: (day) => request(`/sessions?day=${day}`),
@@ -64,23 +64,27 @@ export const api = {
     request(`/sections/${enc(sectionId)}/materials`, { method: 'PUT', body: JSON.stringify({ materials, expected }) }),
   // Troca a trilha de um material numa transação só (sai da origem e entra no destino juntos).
   moveMaterial: (payload) => request('/materials/move', { method: 'PUT', body: JSON.stringify(payload) }),
-  addNode: (sectionId, title) =>
-    request('/nodes', { method: 'POST', body: JSON.stringify({ section_id: sectionId, title }) }),
-  editNode: (id, payload) => request(`/nodes/${enc(id)}`, { method: 'PUT', body: JSON.stringify(payload) }),
-  deleteNode: (id) => request(`/nodes/${enc(id)}`, { method: 'DELETE' }),
+  addNode: (sectionId, title, signal) =>
+    request('/nodes', { method: 'POST', body: JSON.stringify({ section_id: sectionId, title }), signal }),
+  editNode: (id, payload, signal) =>
+    request(`/nodes/${enc(id)}`, { method: 'PUT', body: JSON.stringify(payload), signal }),
+  deleteNode: (id, signal) => request(`/nodes/${enc(id)}`, { method: 'DELETE', signal }),
   // Conteúdo e ordem (#51): a fila de estudo com os itens. Cada rota devolve a fila como ficou.
-  queue: () => request('/queue'),
-  addItem: (payload) => request('/items', { method: 'POST', body: JSON.stringify(payload) }),
-  editItem: (id, payload) => request(`/items/${enc(id)}`, { method: 'PUT', body: JSON.stringify(payload) }),
+  // `signal`: a tela desiste do pedido depois de um tempo (queue.limited).
+  queue: (signal) => request('/queue', { signal }),
+  addItem: (payload, signal) => request('/items', { method: 'POST', body: JSON.stringify(payload), signal }),
+  editItem: (id, payload, signal) =>
+    request(`/items/${enc(id)}`, { method: 'PUT', body: JSON.stringify(payload), signal }),
   // `confirm`: item com tempo estudado só sai depois do diálogo (sem ele, o servidor responde 409).
-  deleteItem: (id, confirm = false) =>
-    request(`/items/${enc(id)}${confirm ? '?confirm=true' : ''}`, { method: 'DELETE' }),
+  deleteItem: (id, confirm = false, signal = undefined) =>
+    request(`/items/${enc(id)}${confirm ? '?confirm=true' : ''}`, { method: 'DELETE', signal }),
   // Ordem (#51, PR 2): o tópico vai para a posição `index` da fila; o item, para a posição `index` do
   // tópico `node_id` (sem índice: fim do tópico). Item com sessão aberta não se move (409).
-  moveNode: (id, index) => request(`/nodes/${enc(id)}/position`, { method: 'PUT', body: JSON.stringify({ index }) }),
-  moveItem: (id, nodeId, index = null) =>
+  moveNode: (id, index, signal) =>
+    request(`/nodes/${enc(id)}/position`, { method: 'PUT', body: JSON.stringify({ index }), signal }),
+  moveItem: (id, nodeId, index = null, signal = undefined) =>
     request(`/items/${enc(id)}/position`, {
-      method: 'PUT', body: JSON.stringify(index === null ? { node_id: nodeId } : { node_id: nodeId, index }),
+      method: 'PUT', body: JSON.stringify(index === null ? { node_id: nodeId } : { node_id: nodeId, index }), signal,
     }),
   // Importar roadmap (#47). parse e preview só leem; o apply grava no roadmap ativo numa transação.
   importParse: (payload) => request('/import/parse', { method: 'POST', body: JSON.stringify(payload) }),

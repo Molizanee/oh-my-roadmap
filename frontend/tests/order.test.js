@@ -274,3 +274,13 @@ test('mudar a ordem com as horas ainda salvando não traz as horas antigas de vo
   assert.match(SCREEN, /if \(apply\) setQueue\(apply\(saved\.current\)\)/)
   assert.match(SCREEN, /catch \(e\) \{[\s\S]*?if \(apply\) setQueue\(saved\.current\)/)
 })
+
+test('sair logo depois de mudar a ordem ou mover um item espera o salvamento, com tempo limite', () => {
+  // Tudo passa pela mesma fila de salvamentos que a saída espera (exitDoor, em queue.test.js).
+  assert.match(SCREEN, /return run\(call, \{ apply, again: \(\) => saveOrder\(apply, call\) \}\)/)
+  assert.match(SCREEN, /\(signal\) => api\.moveNode\(nodeId, index, signal\)/)
+  assert.match(SCREEN, /\(signal\) => api\.moveItem\(itemId, nodeId, index, signal\)/)
+  assert.match(SCREEN, /api\.editNode\(nodeId, \{ section_id: sectionId \}, signal\)/)
+  // O salvamento da ordem espera a previsão nova: ela também tem limite e não prende a fila.
+  assert.match(SCREEN, /q\.limited\(api\.summary, q\.READ_LIMIT_MS\)/)
+})

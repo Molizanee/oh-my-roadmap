@@ -361,6 +361,17 @@ def test_apply_validates_items(client, bad):
     assert client.post("/api/import/apply", json=b).status_code == 422
 
 
+@pytest.mark.parametrize("url", ["https://[abc", "https://[abc]/aula"])
+def test_apply_explains_a_broken_link_in_portuguese(client, url):
+    before = counts()
+    b = body()
+    b["sections"][0]["items"][0]["url"] = url
+    r = client.post("/api/import/apply", json=b)
+    assert r.status_code == 422
+    assert [e["msg"] for e in r.json()["detail"]] == [main.LINK_RULE]
+    assert counts() == before
+
+
 def test_link_column_accepts_only_https(client):  # o client cria as tabelas e o seed
     with connect_direct() as conn:
         with pytest.raises(psycopg.errors.CheckViolation):
