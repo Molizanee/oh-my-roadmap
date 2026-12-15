@@ -96,7 +96,7 @@ def test_normal_edits_keep_working(client):
 
 HOLD_ITEM = "UPDATE items SET title = title WHERE id = %(item)s"
 HOLD_SESSION = """INSERT INTO sessions (day, minutes, started_at, roadmap_id)
-                  VALUES ('2027-01-21', 5, %(started_at)s, 'ai-engineer')"""
+                  VALUES ('2027-06-16', 5, %(started_at)s, 'ai-engineer')"""
 
 
 def saved_sessions() -> list[dict]:
