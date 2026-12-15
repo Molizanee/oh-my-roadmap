@@ -43,7 +43,9 @@ function todayText(s) {
   return `Hoje: ${s.today_studied_min} de ${s.today_goal_min} min`
 }
 
-export default function StreakCard({ streak: s, totalStudiedMin }) {
+// #49, celular: embaixo do número fica "Hoje: X de Y min"; a regra do shield, o texto das regras e a
+// legenda ficam fora (o CSS esconde .streak-rules e .streak-legend).
+export default function StreakCard({ streak: s, totalStudiedMin, phone = false }) {
   const week = s.days.slice(-7)
   const every = s.shield_every || 3
   return (
@@ -54,12 +56,12 @@ export default function StreakCard({ streak: s, totalStudiedMin }) {
           <span className="streak-value">{s.current}</span>
           <span className="streak-unit">{s.current === 1 ? 'dia seguido' : 'dias seguidos'}</span>
         </p>
-        <p className="streak-studied">{totalStudiedMin.toLocaleString('pt-BR')} min estudados</p>
+        <p className="streak-studied">{phone ? todayText(s) : `${totalStudiedMin.toLocaleString('pt-BR')} min estudados`}</p>
         <p className={`streak-shields${s.shields ? '' : ' none'}`}>
           <Shield fill={s.shields ? 'var(--color-orb-peach)' : 'none'} stroke={s.shields ? 'var(--color-ink)' : 'var(--color-muted)'} />
           {shieldText(s.shields)}
         </p>
-        <div className="streak-next" title="Cada 3 metas batidas, seguidas ou não, dão 1 shield">
+        <div className="streak-next" title={phone ? undefined : 'Cada 3 metas batidas, seguidas ou não, dão 1 shield'}>
           <span className="streak-next-bars" aria-hidden="true">
             {Array.from({ length: every }, (_, i) => <span key={i} className={i < s.progress_to_next ? 'on' : ''} />)}
           </span>

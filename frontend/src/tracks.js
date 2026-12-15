@@ -193,9 +193,9 @@ export function pillContent(pill, node, colPx = DEFAULT_COL_PX) {
 }
 
 /** Largura de um dia na tela, a partir da largura da área das trilhas. */
-export function colWidth(gridPx, cols) {
-  if (!gridPx || gridPx <= LABEL_PX) return DEFAULT_COL_PX
-  return (gridPx - LABEL_PX) / cols
+export function colWidth(gridPx, cols, labelPx = LABEL_PX) {
+  if (!gridPx || gridPx <= labelPx) return DEFAULT_COL_PX
+  return (gridPx - labelPx) / cols
 }
 
 /** Segunda linha da "Meta do dia": "2 tópicos". Só em dias do plano com meta. */

@@ -3,6 +3,8 @@ import {
   actionFor, capitalize, firstDayLabel, goalMetSummary, isClosed, itemLink, itemLinkLabel, itemMeta, longDate, needsMarkDone,
   nextDaySummary, notStartedSummary, notStartedTitle, studySummary, studyTitle, todayView,
 } from '../today.js'
+import { sessionsHint } from '../mobile.js'
+import usePhone from '../usePhone.js'
 
 // Card "Estudo de hoje" (MOL-86, Paper "Estudo de hoje: estados"): resumo do dia, itens da agenda e ação.
 // O card só escolhe o item e os minutos e chama onStart; o timer da sessão (MOL-87) fica no SessionTimer.
@@ -103,11 +105,17 @@ function ActionButton({ action, label, outline, onStart, onMarkDone }) {
   return <button type="button" className={cls} onClick={() => onStart(action.item, action.minutes)}>{label}</button>
 }
 
-function StudyActions({ next, onStart, onMarkDone }) {
+// #49: no celular a dica embaixo de "Começar sessão" é "Sessões de 45 min, alarme no fim".
+function sessionHint(action, next, phone) {
+  if (phone) return <span className="today-hint">{sessionsHint(action.minutes)}</span>
+  return <span className="today-hint with-icon"><TimerIcon />Sessão de {fmtMin(action.minutes)} em {next.title}</span>
+}
+
+function StudyActions({ next, phone, onStart, onMarkDone }) {
   const action = actionFor(next)
   if (!action) return null
   const hint = action.kind === 'session'
-    ? <span className="today-hint with-icon"><TimerIcon />Sessão de {fmtMin(action.minutes)} em {next.title}</span>
+    ? sessionHint(action, next, phone)
     : <span className="today-hint">{next.title}: o tempo estimado já foi registrado.</span>
   return (
     <div className="today-cta">
@@ -169,7 +177,7 @@ function ErrorCard({ onRetry }) {
   )
 }
 
-function TodayContent({ agenda, onStart, onMarkDone, onToggle, onImport }) {
+function TodayContent({ agenda, phone, onStart, onMarkDone, onToggle, onEdit, onImport }) {
   const view = todayView(agenda)
   const { today } = view
   const eyebrow = <Eyebrow date={today.date} />
@@ -250,9 +258,9 @@ function TodayContent({ agenda, onStart, onMarkDone, onToggle, onImport }) {
           actionsAtEnd
           actions={(
             <div className="today-cta">
-              {/* Editar (MOL-78) ainda não tem fluxo aqui: fica visível, sem ação. */}
-              <button type="button" className="btn btn-outline" aria-disabled="true" title="Em breve">Editar roadmap</button>
-              <button type="button" className="btn-text today-link" onClick={onImport}>Importar roadmap</button>
+              {/* #49: "Editar roadmap" abre a edição, como a engrenagem do topo. No celular fica só ele. */}
+              <button type="button" className="btn btn-outline" onClick={onEdit}>Editar roadmap</button>
+              {!phone && <button type="button" className="btn-text today-link" onClick={onImport}>Importar roadmap</button>}
             </div>
           )}
         />
@@ -264,16 +272,20 @@ function TodayContent({ agenda, onStart, onMarkDone, onToggle, onImport }) {
           title={studyTitle(today, view.next)}
           text={studySummary(today)}
           middle={list}
-          actions={<StudyActions next={view.next} onStart={onStart} onMarkDone={onMarkDone} />}
+          actions={<StudyActions next={view.next} phone={phone} onStart={onStart} onMarkDone={onMarkDone} />}
         />
       )
   }
 }
 
-export default function TodayCard({ agenda, error, onRetry, onStart, onMarkDone, onToggle, onImport }) {
+export default function TodayCard({ agenda, error, onRetry, onStart, onMarkDone, onToggle, onEdit, onImport }) {
+  const phone = usePhone()
   let body
   if (error) body = <ErrorCard onRetry={onRetry} />
-  else if (agenda) body = <TodayContent agenda={agenda} onStart={onStart} onMarkDone={onMarkDone} onToggle={onToggle} onImport={onImport} />
+  else if (agenda) body = (
+    <TodayContent agenda={agenda} phone={phone} onStart={onStart} onMarkDone={onMarkDone} onToggle={onToggle}
+      onEdit={onEdit} onImport={onImport} />
+  )
   else body = <Skeleton />
   return (
     <section id="hoje" className="today-section" aria-label="Estudo de hoje">

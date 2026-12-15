@@ -18,15 +18,15 @@ export const MAX_ITEMS = 3000
 export const MAX_MATERIALS = 50
 export const NAME_RULE = 'Dê um nome de 1 a 120 caracteres.'
 export const LINK_RULE = 'Use um link que comece com https://'
-export const SAVE_FAILED = 'Não deu para salvar esta mudança. A lista abaixo mostra o que está salvo agora.'
+export const SAVE_FAILED = 'Não deu para salvar esta mudança. A lista mostra o que está salvo agora.'
 export const SAVE_UNKNOWN =
   'Não deu para salvar esta mudança nem conferir o que ficou salvo. Feche e abra "Editar roadmap" de novo.'
 export const MATERIALS_CONFLICT = 'Os materiais mudaram em outra aba. A lista foi atualizada: confira e faça a mudança de novo.'
-export const SAVED_NO_REPLY = 'A mudança foi salva, mas a resposta do servidor não chegou. A lista abaixo mostra o que está salvo agora.'
+export const SAVED_NO_REPLY = 'A mudança foi salva, mas a resposta do servidor não chegou. A lista mostra o que está salvo agora.'
 // #57: o servidor recusa remover tópico (ou trilha) com sessão de estudo aberta; o texto dele vem no 409.
 export const OPEN_SESSION_BLOCK = 'Este tópico tem uma sessão de estudo aberta. Termine a sessão para remover.'
 export const CHANGED_ELSEWHERE =
-  'A lista mudou em outra aba ou aparelho e não deu para confirmar esta mudança. A lista abaixo mostra o que está salvo agora: confira e, se precisar, faça a mudança de novo.'
+  'A lista mudou em outra aba ou aparelho e não deu para confirmar esta mudança. A lista mostra o que está salvo agora: confira e, se precisar, faça a mudança de novo.'
 export const KINDS = [
   ['course', 'Curso'],
   ['book', 'Livro'],
