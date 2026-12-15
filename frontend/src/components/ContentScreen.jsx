@@ -61,27 +61,30 @@ function NameField({ id, label, value, error, inputRef, onChange }) {
 }
 
 // Formulário do item, no lugar da linha (desktop) ou numa folha de baixo (celular). Enter salva, Esc
-// cancela. Erro de nome aparece ao digitar; o de horas, ao sair do campo.
+// cancela. Erro de nome aparece ao digitar; o de horas, ao sair do campo. O estado guarda só o que a
+// pessoa mudou: se as horas do item ainda estão sendo salvas, o resto do formulário acompanha o salvo.
 function ItemForm({ id, heading, initial, item = null, submit, keepOpen = false, onSubmit, onCancel, onRemove = null }) {
-  const [form, setForm] = useState(initial)
+  const [edits, setEdits] = useState({})
+  const form = { ...initial, ...edits }
   const [touched, setTouched] = useState({ title: false, hours: false })
+  const [once] = useState(q.oneAtATime)
   const nameRef = useRef(null)
   useEffect(() => nameRef.current?.focus(), [])
   useEscape(onCancel)
   const locked = Boolean(item?.locked)
-  const errors = q.formErrors(form, linkError)
+  const errors = q.formErrors(form, linkError, item)
   if (locked) delete errors.hours
   const invalid = Object.keys(errors).length > 0
   const set = (key, value) => {
-    setForm((f) => ({ ...f, [key]: value }))
+    setEdits((f) => ({ ...f, [key]: value }))
     if (key === 'title') setTouched((t) => ({ ...t, title: true }))
   }
   const save = async () => {
     setTouched({ title: true, hours: true })
     if (invalid) return
-    const ok = await onSubmit(form)
+    const ok = await once(() => onSubmit(form))
     if (ok && keepOpen) {
-      setForm(initial)
+      setEdits({})
       setTouched({ title: false, hours: false })
       nameRef.current?.focus()
     }
@@ -144,27 +147,33 @@ function ItemForm({ id, heading, initial, item = null, submit, keepOpen = false,
 }
 
 // Campo de horas direto na linha: salva ao sair do campo; com erro, mostra o motivo e o valor salvo
-// continua o anterior. Esc volta o valor.
+// continua o anterior. Esc volta o valor. Enquanto salva, só este campo fica desligado.
 function HoursField({ item, disabled, onSave }) {
   const [text, setText] = useState(q.hoursInput(item.hours))
   const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
+  const cancelled = useRef(false) // Esc: a saída do campo logo em seguida não salva
   const reset = () => {
     setText(q.hoursInput(item.hours))
     setError('')
   }
   const commit = async () => {
-    if (q.parseHours(text) === item.hours) return reset()
+    const undo = cancelled.current
+    cancelled.current = false
+    if (undo || !q.hoursChanged(item, text)) return reset()
     const err = q.hoursError(text)
     if (err) return setError(err)
     setError('')
+    setSaving(true)
     const ok = await onSave(q.parseHours(text))
+    setSaving(false)
     if (!ok) reset()
     return undefined
   }
   const onKey = (e) => {
     if (e.key === 'Escape') {
       e.stopPropagation()
-      reset()
+      cancelled.current = true
       e.currentTarget.blur()
     } else if (e.key === 'Enter') {
       e.currentTarget.blur()
@@ -173,7 +182,7 @@ function HoursField({ item, disabled, onSave }) {
   return (
     <div className="cq-hours">
       <span className="cq-suffix small">
-        <input className="input" inputMode="decimal" value={text} disabled={disabled || item.locked}
+        <input className="input" inputMode="decimal" value={text} disabled={disabled || saving || item.locked}
           aria-label={`Horas de ${item.title}`} aria-invalid={Boolean(error)}
           onChange={(e) => setText(e.target.value)} onBlur={commit} onKeyDown={onKey} />
         <span aria-hidden="true">h</span>
@@ -229,6 +238,7 @@ function NewTopic({ sections, sectionId, onAdd, onCancel }) {
   const [title, setTitle] = useState('')
   const [section, setSection] = useState(sectionId || sections[0]?.id || '')
   const [touched, setTouched] = useState(false)
+  const [once] = useState(q.oneAtATime)
   const ref = useRef(null)
   useEffect(() => ref.current?.focus(), [])
   useEscape(onCancel)
@@ -236,7 +246,7 @@ function NewTopic({ sections, sectionId, onAdd, onCancel }) {
   const add = async () => {
     setTouched(true)
     if (error) return
-    if (await onAdd(section, serverTrim(title))) {
+    if (await once(() => onAdd(section, serverTrim(title)))) {
       setTitle('')
       setTouched(false)
       ref.current?.focus()
@@ -290,6 +300,7 @@ export default function ContentScreen({ roadmapTitle, onClose }) {
   const [newTopic, setNewTopic] = useState(false)
   const [dialog, setDialog] = useState(null)
   const [status, setStatus] = useState({ kind: 'idle' })
+  const [save] = useState(() => q.saveLine(setStatus))
   const titleRef = useRef(null)
   const changed = useRef(false)
 
@@ -337,35 +348,30 @@ export default function ContentScreen({ roadmapTitle, onClose }) {
 
   // Uma mudança: chama a rota e mostra a fila que o servidor devolveu. Devolve true se salvou. Um 409
   // "confirm" (o item tem tempo estudado que a tela não sabia) devolve a visão para abrir o diálogo.
-  const run = async (call, { retry = true } = {}) => {
-    setStatus({ kind: 'saving' })
+  // `field`: campo de horas da linha, que não desliga o resto da tela.
+  const run = (call, { retry = true, field = false } = {}) => save(async () => {
     try {
       const out = await call()
       setQueue(out)
       changed.current = true
-      setStatus({ kind: 'saved' })
       refreshSummary(true)
-      return true
+      return { status: { kind: 'saved' }, result: true }
     } catch (e) {
       const view = q.failureView(e)
-      if (view.kind === 'confirm') {
-        setStatus({ kind: 'idle' })
-        return view
-      }
-      if (view.reload) reload()
-      const again = view.retry && retry ? () => run(call) : null
-      setStatus({ kind: 'error', message: view.message, retry: again })
-      return false
+      if (view.kind === 'confirm') return { status: { kind: 'idle' }, result: view }
+      if (view.reload) await reload()
+      const again = view.retry && retry ? () => run(call, { field }) : null
+      return { status: { kind: 'error', message: view.message, retry: again }, result: false }
     }
-  }
+  }, field)
 
   // Pergunta antes e devolve a escolha (true: salvou; false: cancelou ou falhou).
-  const ask = (view, call) => new Promise((resolve) => {
+  const ask = (view, call, options) => new Promise((resolve) => {
     setDialog({
       view,
       onConfirm: async () => {
         setDialog(null)
-        resolve((await run(call)) === true)
+        resolve((await run(call, options)) === true)
       },
       onCancel: () => {
         setDialog(null)
@@ -376,8 +382,8 @@ export default function ContentScreen({ roadmapTitle, onClose }) {
 
   const saveHours = (item, hours) => {
     const call = () => api.editItem(item.id, { hours })
-    if (q.finishesItem(item, hours)) return ask(q.hoursDialog(item, hours), call)
-    return run(call).then((r) => r === true)
+    if (q.finishesItem(item, hours)) return ask(q.hoursDialog(item, hours), call, { field: true })
+    return run(call, { field: true }).then((r) => r === true)
   }
 
   const saveItem = async (item, form) => {
@@ -423,7 +429,7 @@ export default function ContentScreen({ roadmapTitle, onClose }) {
     return next
   })
 
-  const busy = status.kind === 'saving'
+  const busy = status.kind === 'saving' && !status.field
   const nodes = queue ? q.visibleNodes(queue, filter) : []
   const editing = edit?.itemId ? q.findItem(queue, edit.itemId) : null
 
