@@ -154,7 +154,38 @@ def test_invalid_links_are_422(client, url):
     # A regra cita "https://", então a checagem de eco olha o campo input e a mensagem inteira.
     errors = r.json()["detail"]
     assert all("input" not in e for e in errors)
-    assert [e["msg"] for e in errors] == [f"Value error, {main.LINK_RULE}"]
+    assert [e["msg"] for e in errors] == [main.LINK_RULE]
+
+
+def long_link(size: int) -> str:
+    return "https://exemplo.invalid/".ljust(size, "a")
+
+
+def test_links_over_2000_characters_are_422_in_portuguese_without_echo(client):
+    node, item = pending_item(client)
+    sid = sections(client)["sections"][0]["id"]
+    before, row = counts(), item_row(item["id"])
+    link = long_link(2001)
+    material = {"kind": "course", "title": "Curso de exemplo", "url": link}
+    apply = {"roadmap_id": "ai-engineer", "sections": [
+        {"title": "Seção A", "target": {"type": "new_section"}, "items": [{"title": "Item", "url": link}]}]}
+    for method, path, body in (
+        ("POST", "/api/items", {"node_id": node, "title": "Item", "url": link}),
+        ("PUT", f"/api/items/{item['id']}", {"url": link}),
+        ("PUT", f"/api/sections/{sid}/materials", {"materials": [material], "expected": []}),
+        ("POST", "/api/import/apply", apply),
+    ):
+        r = client.request(method, path, json=body)
+        assert r.status_code == 422, (path, r.text)
+        [error] = r.json()["detail"]
+        assert set(error) == {"type", "loc", "msg"}
+        assert error["loc"][-1] == "url"
+        assert error["msg"] == "O link pode ter até 2.000 caracteres."
+        assert "exemplo.invalid" not in r.text
+    assert (counts(), item_row(item["id"])) == (before, row)
+
+    ok(client.put(f"/api/items/{item['id']}", json={"url": long_link(2000)}))
+    assert item_row(item["id"])["source_url"] == long_link(2000)
 
 
 @pytest.mark.parametrize("field, value", [
@@ -291,6 +322,18 @@ def test_remove_item_with_study_asks_and_then_keeps_the_sessions(client):
     now = client.get("/api/summary").json()
     assert (now["total_studied_min"], now["today_studied_min"], now["streak_days"]) == (
         summary["total_studied_min"], summary["today_studied_min"], summary["streak_days"])
+
+
+@pytest.mark.parametrize("confirm", ["talvez", "", "2"])
+def test_invalid_confirm_is_422_in_portuguese_without_echo(client, confirm):
+    node, item = pending_item(client)
+    add_session(node, item["id"], 30)
+    r = client.delete(f"/api/items/{item['id']}", params={"confirm": confirm})
+    assert r.status_code == 422
+    assert r.json() == {"detail": [
+        {"type": "invalid_confirm", "loc": ["query", "confirm"], "msg": "O confirm aceita só true ou false."}]}
+    assert item_row(item["id"]) is not None
+    assert client.delete(f"/api/items/{item['id']}?confirm=false").status_code == 409
 
 
 def test_last_item_of_a_topic_stays(client):

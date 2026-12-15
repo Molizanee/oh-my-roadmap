@@ -98,6 +98,11 @@ export function moveItemLocal(queue, itemId, nodeId, index = null) {
   }
 }
 
+// O tópico muda de trilha; a posição na fila não muda.
+export function moveTrackLocal(queue, nodeId, sectionId) {
+  return { ...queue, nodes: queue.nodes.map((n) => (n.id === nodeId ? { ...n, section_id: sectionId } : n)) }
+}
+
 // O que a tela mostra durante a mudança. Teclado (kbd): a fila já aparece na ordem que vai ficar.
 // Mouse (drag): as linhas não andam debaixo do ponteiro; só os números (places) mostram a ordem nova.
 export function preview(queue, kbd, drag) {

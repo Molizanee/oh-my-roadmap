@@ -19,7 +19,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from psycopg.types.json import Jsonb
-from pydantic import AfterValidator, AwareDatetime, BaseModel, BeforeValidator, Field
+from pydantic import AfterValidator, AwareDatetime, BaseModel, BeforeValidator, Field, ValidationError, WrapValidator
 from pydantic_core import PydanticCustomError
 from starlette.datastructures import Headers
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -411,6 +411,8 @@ NEW_TOPIC_HOURS = 1  # tópico criado pela tela: 1 item de 1 h, com o mesmo nome
 NAME_RULE = "Dê um nome de 1 a 120 caracteres."
 ITEMS_LIMIT = "Limite de 3.000 itens por roadmap."
 LINK_RULE = "Use um link que comece com https://"
+LINK_MAX = 2000
+LINK_TOO_LONG = "O link pode ter até 2.000 caracteres."
 
 
 def _no_nul(value: str) -> str:
@@ -420,16 +422,22 @@ def _no_nul(value: str) -> str:
     return value
 
 
+def _link_size(value: str) -> str:
+    if len(value) > LINK_MAX:
+        raise PydanticCustomError("link_too_long", LINK_TOO_LONG)
+    return value
+
+
 def _https_link(value: str) -> str:
     """Link de material ou item: vazio (sem link) ou https com site. Nada de javascript:, data: nem
     http, nem NUL ou surrogate sozinho."""
-    value = _no_nul(value).strip()
+    value = _link_size(_no_nul(value)).strip()
     if not value:
         return ""
     parts = urlsplit(value)
     if (not value.startswith("https://") or not parts.hostname
             or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in value)):
-        raise ValueError(LINK_RULE)
+        raise PydanticCustomError("invalid_link", LINK_RULE)
     return value
 
 
@@ -456,13 +464,16 @@ ROADMAP_SH_PREFIX = "https://roadmap.sh/"
 def _roadmap_sh_link(value: str) -> str:
     """Link do roadmap.sh da importação: vazio ou https://roadmap.sh/..., sem espaço nem caractere
     de controle. O app só guarda o link; nunca acessa o site."""
-    if not value:
+    if not _link_size(value):
         return ""
     if (not value.startswith(ROADMAP_SH_PREFIX) or urlsplit(value).hostname != "roadmap.sh"
             or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in value)):
-        raise ValueError(ROADMAP_SH_RULE)
+        raise PydanticCustomError("invalid_link", ROADMAP_SH_RULE)
     return value
 
+
+# O limite dos links é conferido nas funções acima, com a mensagem em português; aqui ele só aparece no /docs.
+LINK_SCHEMA = Field(json_schema_extra={"maxLength": LINK_MAX})
 
 # Nome de trilha ou tópico: 1 a 120 caracteres depois de tirar os espaços das pontas.
 Name = Annotated[str, AfterValidator(_title(120, NAME_RULE))]
@@ -473,7 +484,7 @@ class MaterialIn(BaseModel):
     kind: Literal["course", "book", "other"]
     title: Annotated[str, AfterValidator(_title(200, MATERIAL_TITLE_RULE))]
     # Sem link, a API devolve null: a lista que a tela recebeu volta igual (ex.: em `expected`).
-    url: Annotated[str, BeforeValidator(lambda v: "" if v is None else v), Field(max_length=2000),
+    url: Annotated[str, BeforeValidator(lambda v: "" if v is None else v), LINK_SCHEMA,
                    AfterValidator(_https_link)] = ""
 
 
@@ -1377,7 +1388,7 @@ class ItemIn(BaseModel):
     link opcional (só https)."""
     title: Name
     hours: float = Field(default=NEW_TOPIC_HOURS, ge=0.25, le=100, allow_inf_nan=False)
-    url: Annotated[str, Field(max_length=2000), AfterValidator(_https_link)] = ""
+    url: Annotated[str, LINK_SCHEMA, AfterValidator(_https_link)] = ""
 
 
 class TopicIn(BaseModel):
@@ -1960,7 +1971,7 @@ def _item_hours(value: float | None) -> float | None:
 
 
 ItemHours = Annotated[float | None, BeforeValidator(_hours_number), AfterValidator(_item_hours)]
-ItemLink = Annotated[str, BeforeValidator(lambda v: "" if v is None else v), Field(max_length=2000),
+ItemLink = Annotated[str, BeforeValidator(lambda v: "" if v is None else v), LINK_SCHEMA,
                      AfterValidator(_https_link)]
 
 
@@ -2107,8 +2118,18 @@ def edit_item(item_id: str, body: ItemEditIn):
         return queue_out(conn, rid)
 
 
+CONFIRM_RULE = "O confirm aceita só true ou false."
+
+
+def _confirm(value: object, parse: Callable[[object], bool]) -> bool:
+    try:
+        return parse(value)
+    except ValidationError:
+        raise PydanticCustomError("invalid_confirm", CONFIRM_RULE) from None
+
+
 @app.delete("/api/items/{item_id}", responses=errors(404, 409, 422, 503))
-def delete_item(item_id: str, confirm: bool = False):
+def delete_item(item_id: str, confirm: Annotated[bool, WrapValidator(_confirm)] = False):
     """Remove o item e o progresso dele. As sessões ficam: os minutos dos dias passados continuam
     contando para a meta do dia, a sequência e os shields. Item com tempo estudado só sai com
     `confirm=true` (a tela pergunta antes)."""
@@ -2260,7 +2281,7 @@ class ImportParseIn(BaseModel):
     filename: str = Field(default="", max_length=255)
     content: str
     # Aba "Link do roadmap.sh": o link só é guardado nos tópicos sem link próprio.
-    source_url: Annotated[str, Field(max_length=2000), AfterValidator(_roadmap_sh_link)] = ""
+    source_url: Annotated[str, LINK_SCHEMA, AfterValidator(_roadmap_sh_link)] = ""
 
 
 class ImportTargetIn(BaseModel):

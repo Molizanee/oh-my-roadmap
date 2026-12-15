@@ -5,8 +5,8 @@ import { readFileSync } from 'node:fs'
 import { api } from '../src/api.js'
 import {
   ITEM_LOCKED_MOVE, cancelText, dropIndex, dropTarget, dropText, isPicked, itemDrop, itemMoveBlock, itemTargets, keyTarget,
-  moveInList, moveItemLocal, moveNodeLocal, nodeDrop, nodeLocked, orderSavedView, overText, pickText, placeText, preview,
-  topicRemoveShape,
+  moveInList, moveItemLocal, moveNodeLocal, moveTrackLocal, nodeDrop, nodeLocked, orderSavedView, overText,
+  pickText, placeText, preview, topicRemoveShape,
 } from '../src/order.js'
 
 function item(over = {}) {
@@ -241,4 +241,22 @@ test('desktop: subir e descer com um clique nos menus do tópico e do item (alte
   assert.match(SCREEN, /\{canOrder && !item\.locked && <StepButtons/)
   assert.match(SCREEN, /\{canOrder && !phone && <StepButtons/)
   assert.match(SCREEN, /handles\.current\.get\(id\)\?\.focus\(\)/)
+})
+
+test('mudar a trilha não muda a posição na fila', () => {
+  const out = moveTrackLocal(QUEUE, 'n1', 's2')
+  assert.deepEqual(ids(out.nodes), ids(QUEUE.nodes))
+  assert.equal(out.nodes[0].section_id, 's2')
+  assert.equal(QUEUE.nodes[0].section_id, 's1')
+})
+
+test('mudar a ordem com as horas ainda salvando não traz as horas antigas de volta', () => {
+  // A fila que voltou do salvamento das horas, na ordem antiga, recebe a ordem nova.
+  const served = {
+    ...QUEUE, nodes: QUEUE.nodes.map((n) => ({ ...n, items: n.items.map((i) => (i.id === 'i1' ? { ...i, hours: 3 } : i)) })),
+  }
+  const out = moveItemLocal(served, 'i1', 'n1', 1)
+  assert.deepEqual(out.nodes[0].items.map((i) => [i.id, i.hours]), [['i2', 1.5], ['i1', 3]])
+  assert.match(SCREEN, /if \(apply\) setQueue\(apply\(saved\.current\)\)/)
+  assert.match(SCREEN, /catch \(e\) \{[\s\S]*?if \(apply\) setQueue\(saved\.current\)/)
 })

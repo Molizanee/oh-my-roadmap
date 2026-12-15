@@ -64,6 +64,12 @@ export function hoursInput(hours) {
   return String(hours).replace('.', ',')
 }
 
+// O campo mudou em relação ao que está salvo? Item antigo pode ter horas fora da regra (0,25, 0,75 ou
+// 100 h): enquanto elas não mudam, a tela não valida nem manda de novo.
+export function hoursChanged(item, text) {
+  return String(text ?? '').trim() !== hoursInput(item.hours) && parseHours(text) !== item.hours
+}
+
 // Botões − e + do celular: meia hora por toque, dentro de 0,5 a 99.
 export function stepHours(text, dir) {
   const h = parseHours(text)
@@ -133,26 +139,30 @@ export function findItem(queue, itemId) {
 
 // ---------------------------------------------------------------- mudanças
 
+function linkChanged(item, url) {
+  return (url || '').trim() !== (item.url || '').trim()
+}
+
 // O corpo do PUT /api/items/{id}: só o que mudou. Sem mudança, null (a tela não chama o servidor).
 export function editBody(item, form) {
   const body = {}
   const title = serverTrim(form.title)
   if (title !== item.title) body.title = title
   const hours = parseHours(form.hours)
-  if (!Number.isNaN(hours) && hours !== item.hours) body.hours = hours
-  const url = (form.url || '').trim()
-  if (url !== (item.url || '')) body.url = url
+  if (!Number.isNaN(hours) && hoursChanged(item, form.hours)) body.hours = hours
+  if (linkChanged(item, form.url)) body.url = (form.url || '').trim()
   return Object.keys(body).length ? body : null
 }
 
 // Erros do formulário de item, por campo. Com sessão aberta as horas não mudam (o campo fica travado).
-export function formErrors(form, linkError) {
+// Na edição (`item`), horas e link iguais aos salvos não são validados: só o que muda segue a regra nova.
+export function formErrors(form, linkError, item = null) {
   const out = {}
   const name = itemNameError(form.title)
   if (name) out.title = name
-  const hours = hoursError(form.hours)
+  const hours = !item || hoursChanged(item, form.hours) ? hoursError(form.hours) : ''
   if (hours) out.hours = hours
-  const link = linkError(form.url)
+  const link = !item || linkChanged(item, form.url) ? linkError(form.url) : ''
   if (link) out.url = link
   return out
 }
@@ -189,6 +199,47 @@ export function removeItemDialog(item, studiedMin = item.studied_min) {
     action: 'Remover item',
     cancel: 'Cancelar',
     danger: true,
+  }
+}
+
+// ---------------------------------------------------------------- salvar
+
+// Um salvamento de cada vez, na ordem dos cliques: a resposta de um pedido antigo nunca cobre a de um
+// novo. `job` devolve { status, result }. `show` recebe o estado da tela; `field: true` diz que só há
+// campo de horas salvando, e aí os outros botões continuam ligados. Se um salvamento falha com outro na
+// fila, o aviso da falha aparece no fim, mesmo que o outro dê certo.
+export function saveLine(show) {
+  const waiting = []
+  let tail = Promise.resolve()
+  let failure = null
+  const saving = () => show({ kind: 'saving', field: waiting.every(Boolean) })
+  return (job, field = false) => {
+    if (!waiting.length) failure = null
+    waiting.push(field)
+    saving()
+    const turn = tail.then(job).then(({ status, result }) => {
+      waiting.shift()
+      if (status.kind === 'error') failure = status
+      if (waiting.length) saving()
+      else show(failure || status)
+      return result
+    })
+    tail = turn.catch(() => {})
+    return turn
+  }
+}
+
+// Um envio por vez no formulário: clique duplo ou Enter repetido não manda de novo.
+export function oneAtATime() {
+  let sending = false
+  return async (send) => {
+    if (sending) return false
+    sending = true
+    try {
+      return await send()
+    } finally {
+      sending = false
+    }
   }
 }
 

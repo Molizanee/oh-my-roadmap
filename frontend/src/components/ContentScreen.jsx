@@ -105,31 +105,34 @@ function NameField({ id, label, value, error, inputRef, onChange }) {
 }
 
 // Formulário do item, no lugar da linha (desktop) ou numa folha de baixo (celular). Enter salva, Esc
-// cancela. Erro de nome aparece ao digitar; o de horas, ao sair do campo. No celular, a folha de um
-// item que já existe tem a linha "Mover para outro tópico".
+// cancela. Erro de nome aparece ao digitar; o de horas, ao sair do campo. O estado guarda só o que a
+// pessoa mudou: se as horas do item ainda estão sendo salvas, o resto do formulário acompanha o salvo.
+// No celular, a folha de um item que já existe tem a linha "Mover para outro tópico".
 function ItemForm({
   id, heading, initial, item = null, submit, keepOpen = false, onSubmit, onCancel, onRemove = null, onMove = null,
   moveBlock = '',
 }) {
-  const [form, setForm] = useState(initial)
+  const [edits, setEdits] = useState({})
+  const form = { ...initial, ...edits }
   const [touched, setTouched] = useState({ title: false, hours: false })
+  const [once] = useState(q.oneAtATime)
   const nameRef = useRef(null)
   useEffect(() => nameRef.current?.focus(), [])
   useEscape(onCancel)
   const locked = Boolean(item?.locked)
-  const errors = q.formErrors(form, linkError)
+  const errors = q.formErrors(form, linkError, item)
   if (locked) delete errors.hours
   const invalid = Object.keys(errors).length > 0
   const set = (key, value) => {
-    setForm((f) => ({ ...f, [key]: value }))
+    setEdits((f) => ({ ...f, [key]: value }))
     if (key === 'title') setTouched((t) => ({ ...t, title: true }))
   }
   const save = async () => {
     setTouched({ title: true, hours: true })
     if (invalid) return
-    const ok = await onSubmit(form)
+    const ok = await once(() => onSubmit(form))
     if (ok && keepOpen) {
-      setForm(initial)
+      setEdits({})
       setTouched({ title: false, hours: false })
       nameRef.current?.focus()
     }
@@ -242,27 +245,33 @@ function ChoiceSheet({ id, title, text, options, onPick, onCancel }) {
 }
 
 // Campo de horas direto na linha: salva ao sair do campo; com erro, mostra o motivo e o valor salvo
-// continua o anterior. Esc volta o valor.
+// continua o anterior. Esc volta o valor. Enquanto salva, só este campo fica desligado.
 function HoursField({ item, disabled, onSave }) {
   const [text, setText] = useState(q.hoursInput(item.hours))
   const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
+  const cancelled = useRef(false) // Esc: a saída do campo logo em seguida não salva
   const reset = () => {
     setText(q.hoursInput(item.hours))
     setError('')
   }
   const commit = async () => {
-    if (q.parseHours(text) === item.hours) return reset()
+    const undo = cancelled.current
+    cancelled.current = false
+    if (undo || !q.hoursChanged(item, text)) return reset()
     const err = q.hoursError(text)
     if (err) return setError(err)
     setError('')
+    setSaving(true)
     const ok = await onSave(q.parseHours(text))
+    setSaving(false)
     if (!ok) reset()
     return undefined
   }
   const onKey = (e) => {
     if (e.key === 'Escape') {
       e.stopPropagation()
-      reset()
+      cancelled.current = true
       e.currentTarget.blur()
     } else if (e.key === 'Enter') {
       e.currentTarget.blur()
@@ -271,7 +280,7 @@ function HoursField({ item, disabled, onSave }) {
   return (
     <div className="cq-hours">
       <span className="cq-suffix small">
-        <input className="input" inputMode="decimal" value={text} disabled={disabled || item.locked}
+        <input className="input" inputMode="decimal" value={text} disabled={disabled || saving || item.locked}
           aria-label={`Horas de ${item.title}`} aria-invalid={Boolean(error)}
           onChange={(e) => setText(e.target.value)} onBlur={commit} onKeyDown={onKey} />
         <span aria-hidden="true">h</span>
@@ -447,6 +456,7 @@ function NewTopic({ sections, sectionId, onAdd, onCancel }) {
   const [title, setTitle] = useState('')
   const [section, setSection] = useState(sectionId || sections[0]?.id || '')
   const [touched, setTouched] = useState(false)
+  const [once] = useState(q.oneAtATime)
   const ref = useRef(null)
   useEffect(() => ref.current?.focus(), [])
   useEscape(onCancel)
@@ -454,7 +464,7 @@ function NewTopic({ sections, sectionId, onAdd, onCancel }) {
   const add = async () => {
     setTouched(true)
     if (error) return
-    if (await onAdd(section, serverTrim(title))) {
+    if (await once(() => onAdd(section, serverTrim(title)))) {
       setTitle('')
       setTouched(false)
       ref.current?.focus()
@@ -668,8 +678,9 @@ export default function ContentScreen({ roadmapTitle, onClose }) {
   const [sheet, setSheet] = useState(null) // { kind: 'item' | 'node', id } (celular)
   const [page, setPage] = useState(null) // tópico aberto no celular
   const [status, setStatus] = useState({ kind: 'idle' })
+  const [save] = useState(() => q.saveLine(setStatus))
   const [drag, setDrag] = useState(null) // mouse: { kind, id, nodeId, over, at, track }
-  const [kbd, setKbd] = useState(null) // teclado: { kind, id, nodeId, from, index }
+  const [kbd, setKbd] = useState(null) // teclado: { kind, id, nodeId, title, from, index }
   const [announce, setAnnounce] = useState('')
   const phone = usePhone()
   const titleRef = useRef(null)
@@ -678,6 +689,12 @@ export default function ContentScreen({ roadmapTitle, onClose }) {
   const handles = useRef(new Map())
   const hoverTimer = useRef(null)
   const dragRef = useRef(null)
+  const saved = useRef(null) // a última fila que o servidor devolveu
+
+  const receive = useCallback((out) => {
+    saved.current = out
+    setQueue(out)
+  }, [])
 
   // Devolve a previsão de antes e a de agora (o painel mostra as duas depois de mudar a ordem).
   const refreshSummary = useCallback(async (keepBefore) => {
@@ -698,13 +715,13 @@ export default function ContentScreen({ roadmapTitle, onClose }) {
   const reload = useCallback(async () => {
     try {
       const out = await api.queue()
-      setQueue(out)
+      receive(out)
       setLoad('ok')
       setOpen((s) => (s.size || !out.nodes.length ? s : new Set([out.nodes[0].id])))
     } catch (e) {
       setLoad(e?.status ? `Erro ${e.status}` : 'sem resposta do servidor')
     }
-  }, [])
+  }, [receive])
 
   useEffect(() => {
     reload()
@@ -732,42 +749,34 @@ export default function ContentScreen({ roadmapTitle, onClose }) {
 
   // Uma mudança: chama a rota e mostra a fila que o servidor devolveu. Devolve true se salvou. Um 409
   // "confirm" (o item tem tempo estudado que a tela não sabia) devolve a visão para abrir o diálogo.
-  // Mudança de ordem (`order`): a tela já mostra a ordem nova; se falhar, volta para `rollback`.
-  const run = async (call, { retry = true, again = null, rollback = null, order = false } = {}) => {
-    setStatus({ kind: 'saving' })
+  // `field`: campo de horas da linha, que não desliga o resto da tela. `apply`: mudança de ordem, que a
+  // tela já mostra antes da resposta. Se havia horas sendo salvas, ela entra em cima da fila que voltou
+  // desse salvamento; se falhar, a tela volta para a última fila do servidor.
+  const run = (call, { retry = true, again = null, apply = null, field = false } = {}) => save(async () => {
+    if (apply) setQueue(apply(saved.current))
     try {
       const out = await call()
-      setQueue(out)
+      receive(out)
       changed.current = true
-      if (order) {
-        const forecast = await refreshSummary(true)
-        setStatus({ kind: 'saved', order: forecast })
-      } else {
-        setStatus({ kind: 'saved' })
-        refreshSummary(true)
-      }
-      return true
+      const forecast = refreshSummary(true)
+      return { status: apply ? { kind: 'saved', order: await forecast } : { kind: 'saved' }, result: true }
     } catch (e) {
       const view = q.failureView(e)
-      if (view.kind === 'confirm') {
-        setStatus({ kind: 'idle' })
-        return view
-      }
-      if (rollback) setQueue(rollback)
-      if (view.reload) reload()
-      const redo = view.retry && retry ? (again || (() => run(call))) : null
-      setStatus({ kind: 'error', message: view.message, retry: redo })
-      return false
+      if (view.kind === 'confirm') return { status: { kind: 'idle' }, result: view }
+      if (apply) setQueue(saved.current)
+      if (view.reload) await reload()
+      const redo = view.retry && retry ? (again || (() => run(call, { field }))) : null
+      return { status: { kind: 'error', message: view.message, retry: redo }, result: false }
     }
-  }
+  }, field)
 
   // Pergunta antes e devolve a escolha (true: salvou; false: cancelou ou falhou).
-  const ask = (view, call) => new Promise((resolve) => {
+  const ask = (view, call, options) => new Promise((resolve) => {
     setDialog({
       view,
       onConfirm: async () => {
         setDialog(null)
-        resolve((await run(call)) === true)
+        resolve((await run(call, options)) === true)
       },
       onCancel: () => {
         setDialog(null)
@@ -778,8 +787,8 @@ export default function ContentScreen({ roadmapTitle, onClose }) {
 
   const saveHours = (item, hours) => {
     const call = () => api.editItem(item.id, { hours })
-    if (q.finishesItem(item, hours)) return ask(q.hoursDialog(item, hours), call)
-    return run(call).then((r) => r === true)
+    if (q.finishesItem(item, hours)) return ask(q.hoursDialog(item, hours), call, { field: true })
+    return run(call, { field: true }).then((r) => r === true)
   }
 
   const saveItem = async (item, form) => {
@@ -820,10 +829,10 @@ export default function ContentScreen({ roadmapTitle, onClose }) {
 
   // ---------------------------------------------------------------- ordem (PR 2)
 
-  const saveOrder = (local, call) => {
-    const prev = queue
-    setQueue(local)
-    return run(call, { order: true, rollback: prev, again: () => saveOrder(local, call) })
+  // `apply` recebe uma fila e devolve a fila na ordem nova.
+  const saveOrder = (apply, call) => {
+    setQueue(apply)
+    return run(call, { apply, again: () => saveOrder(apply, call) })
   }
 
   // Depois de mover pelo menu, a linha remonta (ou troca de tópico) e o foco se perderia: volta para a alça.
@@ -833,24 +842,23 @@ export default function ContentScreen({ roadmapTitle, onClose }) {
     setMenu(null)
     if (o.nodeIndex(queue, nodeId) === index) return Promise.resolve(true)
     focusHandle(nodeId)
-    return saveOrder(o.moveNodeLocal(queue, nodeId, index), () => api.moveNode(nodeId, index))
+    return saveOrder((list) => o.moveNodeLocal(list, nodeId, index), () => api.moveNode(nodeId, index))
   }
 
   const moveItem = (itemId, nodeId, index = null) => {
     setMenu(null)
     setSheet(null)
-    const local = o.moveItemLocal(queue, itemId, nodeId, index)
-    if (local === queue) return Promise.resolve(false)
+    const apply = (list) => o.moveItemLocal(list, itemId, nodeId, index)
+    if (apply(queue) === queue) return Promise.resolve(false)
     if (index === null) setOpen((s) => new Set(s).add(nodeId))
     focusHandle(itemId)
-    return saveOrder(local, () => api.moveItem(itemId, nodeId, index))
+    return saveOrder(apply, () => api.moveItem(itemId, nodeId, index))
   }
 
   const moveTrack = (nodeId, sectionId) => {
     setMenu(null)
     setSheet(null)
-    const local = { ...queue, nodes: queue.nodes.map((n) => (n.id === nodeId ? { ...n, section_id: sectionId } : n)) }
-    return saveOrder(local, async () => {
+    return saveOrder((list) => o.moveTrackLocal(list, nodeId, sectionId), async () => {
       await api.editNode(nodeId, { section_id: sectionId })
       return api.queue()
     })
@@ -997,7 +1005,7 @@ export default function ContentScreen({ roadmapTitle, onClose }) {
   })
 
   const toggleMenu = (key) => setMenu(menu === key ? null : key)
-  const busy = status.kind === 'saving'
+  const busy = status.kind === 'saving' && !status.field
   const canDrag = !filter
   const dragging = Boolean(drag || kbd)
 

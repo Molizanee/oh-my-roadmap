@@ -6,8 +6,9 @@ import { api } from '../src/api.js'
 import { linkError } from '../src/content.js'
 import {
   HOURS_RULE, LOCKED_SHEET_NOTE, SAVE_FAILED_NOTHING, SAVE_LOST, editBody, failureView, findItem, finishText, finishesItem,
-  formErrors, hoursDialog, hoursError, hoursInput, itemNameError, itemPhoneText, itemStatusText, leftText, nameCounter,
-  nodeSizeText, parseHours, removeItemDialog, removeNeedsConfirm, stepHours, studiedText, totalsText, visibleNodes,
+  formErrors, hoursChanged, hoursDialog, hoursError, hoursInput, itemNameError, itemPhoneText, itemStatusText, leftText, nameCounter,
+  nodeSizeText, oneAtATime, parseHours, removeItemDialog, removeNeedsConfirm, saveLine, stepHours, studiedText, totalsText,
+  visibleNodes,
 } from '../src/queue.js'
 
 function item(over = {}) {
@@ -102,6 +103,94 @@ test('erros do formulário por campo', () => {
   })
 })
 
+test('item com horas antigas fora da regra: dá para mudar só o nome ou só o link', () => {
+  for (const hours of [0.25, 0.75, 100, 1 / 3]) {
+    const it = item({ hours })
+    const form = { title: it.title, hours: hoursInput(hours), url: '' }
+    assert.deepEqual(formErrors({ ...form, title: 'Nome novo' }, linkError, it), {}, `${hours} h, nome`)
+    assert.deepEqual(editBody(it, { ...form, title: 'Nome novo' }), { title: 'Nome novo' })
+    assert.deepEqual(formErrors({ ...form, url: 'https://exemplo.invalid/a' }, linkError, it), {}, `${hours} h, link`)
+    assert.deepEqual(editBody(it, { ...form, url: 'https://exemplo.invalid/a' }), { url: 'https://exemplo.invalid/a' })
+    assert.equal(hoursChanged(it, ` ${hoursInput(hours)} `), false)
+  }
+  assert.equal(hoursChanged(item({ hours: 0.25 }), '0.25'), false)
+})
+
+test('item com horas antigas fora da regra: quando as horas mudam, vale a regra nova', () => {
+  const errors = (hours, text) => formErrors({ title: 'Item 1', hours: text, url: '' }, linkError, item({ hours }))
+  assert.deepEqual(errors(0.25, '0,3'), { hours: 'O mínimo é 0,5 h.' })
+  assert.deepEqual(errors(0.75, '1,25'), { hours: 'Use horas de meia em meia: 1 ou 1,5.' })
+  assert.deepEqual(errors(100, '99,5'), { hours: 'O máximo é 99 h.' })
+  assert.deepEqual(errors(100, ''), { hours: HOURS_RULE })
+  assert.deepEqual(errors(0.25, '0,5'), {})
+  assert.deepEqual(editBody(item({ hours: 0.25 }), { title: 'Item 1', hours: '0,5', url: '' }), { hours: 0.5 })
+})
+
+test('link antigo fora da regra só é validado quando muda', () => {
+  const it = item({ url: 'http://exemplo.invalid/antigo' })
+  const form = { title: 'Nome novo', hours: '2', url: it.url }
+  assert.deepEqual(formErrors(form, linkError, it), {})
+  assert.deepEqual(editBody(it, form), { title: 'Nome novo' })
+  assert.deepEqual(formErrors({ ...form, url: 'http://exemplo.invalid/novo' }, linkError, it), {
+    url: 'Use um link que comece com https://',
+  })
+})
+
+// Um pedido que o teste responde quando quer.
+function deferred() {
+  const d = {}
+  d.promise = new Promise((resolve) => { d.resolve = resolve })
+  return d
+}
+const tick = () => new Promise((resolve) => setImmediate(resolve))
+const SAVED = { status: { kind: 'saved' }, result: true }
+const FAILED = { status: { kind: 'error', message: 'Falhou.' }, result: false }
+
+test('salvar as horas não desliga os outros botões, e os pedidos vão um de cada vez', async () => {
+  const shown = []
+  const started = []
+  const save = saveLine((s) => shown.push(s))
+  const hours = deferred()
+  const remove = deferred()
+  const first = save(() => { started.push('horas'); return hours.promise }, true)
+  assert.deepEqual(shown.at(-1), { kind: 'saving', field: true })
+  const second = save(() => { started.push('remover'); return remove.promise })
+  assert.deepEqual(shown.at(-1), { kind: 'saving', field: false })
+  await tick()
+  assert.deepEqual(started, ['horas'])
+  hours.resolve(SAVED)
+  assert.equal(await first, true)
+  await tick()
+  assert.deepEqual(started, ['horas', 'remover'])
+  assert.deepEqual(shown.at(-1), { kind: 'saving', field: false })
+  remove.resolve(SAVED)
+  assert.equal(await second, true)
+  assert.deepEqual(shown.at(-1), { kind: 'saved' })
+})
+
+test('falha de um salvamento continua na tela quando o seguinte da fila dá certo', async () => {
+  const shown = []
+  const save = saveLine((s) => shown.push(s))
+  const [a, b] = await Promise.all([save(async () => FAILED, true), save(async () => SAVED)])
+  assert.deepEqual([a, b], [false, true])
+  assert.deepEqual(shown.at(-1), FAILED.status)
+  assert.equal(await save(async () => SAVED), true)
+  assert.deepEqual(shown.at(-1), { kind: 'saved' })
+})
+
+test('clique duplo em Salvar ou Adicionar manda um pedido só', async () => {
+  const once = oneAtATime()
+  const answer = deferred()
+  let sent = 0
+  const send = () => { sent += 1; return answer.promise }
+  const first = once(send)
+  assert.equal(await once(send), false)
+  assert.equal(sent, 1)
+  answer.resolve(true)
+  assert.equal(await first, true)
+  assert.equal(await once(async () => true), true)
+})
+
 test('abaixar as horas até o estudado pergunta antes de concluir', () => {
   const it = item({ studied_min: 90 })
   assert.equal(finishesItem(it, 1), true)
@@ -186,10 +275,21 @@ test('a tela abre só no Editar roadmap, pelo botão do bloco de trilhas', () =>
 })
 
 test('a tela trava as horas e a remoção do item com sessão aberta', () => {
-  assert.match(SCREEN, /disabled=\{disabled \|\| item\.locked\}/)
+  assert.match(SCREEN, /disabled=\{disabled \|\| saving \|\| item\.locked\}/)
   assert.match(SCREEN, /className="danger" disabled=\{item\.locked\}/)
   assert.match(SCREEN, /LOCKED_SHEET_NOTE/)
   assert.ok(LOCKED_SHEET_NOTE.includes('Termine ou cancele a sessão'))
+})
+
+test('o campo de horas salva sem desligar os botões; formulários mandam um pedido por vez', () => {
+  assert.match(SCREEN, /const busy = status\.kind === 'saving' && !status\.field/)
+  assert.match(SCREEN, /ask\(q\.hoursDialog\(item, hours\), call, \{ field: true \}\)/)
+  assert.match(SCREEN, /run\(call, \{ field: true \}\)/)
+  // Esc desfaz: a saída do campo que ele provoca não pode salvar o texto digitado.
+  assert.match(SCREEN, /if \(undo \|\| !q\.hoursChanged\(item, text\)\) return reset\(\)/)
+  assert.match(SCREEN, /once\(\(\) => onSubmit\(form\)\)/)
+  assert.match(SCREEN, /once\(\(\) => onAdd\(/)
+  assert.match(SCREEN, /q\.formErrors\(form, linkError, item\)/)
 })
 
 test('celular: folha de baixo, alvos de 44 px e campos de 16 px', () => {
