@@ -225,6 +225,7 @@ export default function App() {
   // Tela "Editar roadmap" (MOL-91), aberta pela engrenagem ou pelo "Editar" da lista.
   const [editing, setEditing] = useState(false)
   const closeEditing = useCallback(() => setEditing(false), [])
+  const leaveRef = useRef(null) // saída da tela "Conteúdo e ordem", quando ela está aberta
   // Lista de roadmaps, "Novo roadmap" e o diálogo "Tornar ativo" (MOL-92).
   const [view, setView] = useState(viewFromHash)
   const [roadmaps, setRoadmaps] = useState(null)
@@ -259,11 +260,20 @@ export default function App() {
 
   useEffect(() => {
     // Um link do topo fecha as telas por cima ("Editar" e "Novo roadmap").
-    const onHash = () => {
-      setView(viewFromHash())
-      setEditing(false)
-      setCreating(false)
-      setImporting(false)
+    const onHash = (e) => {
+      const apply = () => {
+        setView(viewFromHash())
+        setEditing(false)
+        setCreating(false)
+        setImporting(false)
+      }
+      if (!leaveRef.current) return apply()
+      // "Conteúdo e ordem" aberta: antes de fechar, ela espera o que falta salvar. Se não salvou, a tela
+      // fica e o endereço volta a ser o dela.
+      return leaveRef.current(() => {
+        if (window.location.href !== e.newURL) window.history.pushState(null, '', e.newURL)
+        apply()
+      }, () => window.history.pushState(null, '', e.oldURL))
     }
     window.addEventListener('hashchange', onHash)
     return () => window.removeEventListener('hashchange', onHash)
@@ -431,7 +441,7 @@ export default function App() {
       </main>
       )}
 
-      {editing && plan && !timer && <RoadmapForm plan={plan} onClose={closeEditing} onSaved={saved} />}
+      {editing && plan && !timer && <RoadmapForm plan={plan} onClose={closeEditing} onSaved={saved} leaveRef={leaveRef} />}
       {newPlan && !timer && (
         <RoadmapForm key={imported ? 'importado' : 'novo'} mode="create" plan={newPlan} initialContent={imported?.content}
           onClose={closeCreate} onCreated={created} />

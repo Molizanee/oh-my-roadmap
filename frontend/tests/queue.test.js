@@ -5,9 +5,9 @@ import { readFileSync } from 'node:fs'
 import { api } from '../src/api.js'
 import { linkError } from '../src/content.js'
 import {
-  HOURS_RULE, LOCKED_SHEET_NOTE, SAVE_FAILED_NOTHING, SAVE_LOST, editBody, failureView, findItem, finishText, finishesItem,
-  formErrors, hoursChanged, hoursDialog, hoursError, hoursInput, itemNameError, itemPhoneText, itemStatusText, leftText, nameCounter,
-  nodeSizeText, oneAtATime, parseHours, removeItemDialog, removeNeedsConfirm, saveLine, stepHours, studiedText, totalsText,
+  HOURS_RULE, LEAVE_SLOW_MS, LOCKED_SHEET_NOTE, SAVE_FAILED_NOTHING, SAVE_LIMIT_MS, SAVE_LOST, editBody, exitDoor, failureView, findItem, finishText, finishesItem,
+  formErrors, hoursChanged, hoursDialog, hoursError, hoursInput, itemNameError, itemPhoneText, itemStatusText, leftText, limited,
+  nameCounter, nodeSizeText, oneAtATime, parseHours, removeItemDialog, removeNeedsConfirm, saveLine, stepHours, studiedText, totalsText,
   visibleNodes,
 } from '../src/queue.js'
 
@@ -178,6 +178,147 @@ test('falha de um salvamento continua na tela quando o seguinte da fila dá cert
   assert.deepEqual(shown.at(-1), { kind: 'saved' })
 })
 
+// Uma porta de saída com a fila de verdade: `out` guarda para onde saiu e `views`, os avisos.
+function doorway(slowMs) {
+  const t = { statuses: [], views: [], out: [], stayed: 0 }
+  t.save = saveLine((s) => t.statuses.push(s))
+  t.door = exitDoor(t.save, (v) => t.views.push(v), slowMs)
+  t.leave = (to = 'editar') => t.door.leave(() => t.out.push(to), () => { t.stayed += 1 })
+  return t
+}
+
+test('sair sem nada pendente sai na hora', () => {
+  const t = doorway()
+  t.leave()
+  assert.deepEqual([t.out, t.views, t.stayed], [['editar'], [''], 0])
+})
+
+test('sair com mudança pendente espera a fila toda e só então sai', async () => {
+  const t = doorway()
+  const hours = deferred()
+  const order = deferred()
+  t.save(() => hours.promise, true)
+  t.save(() => order.promise)
+  const leaving = t.leave()
+  assert.deepEqual([t.out, t.views], [[], ['waiting']])
+  hours.resolve(SAVED)
+  await tick()
+  assert.deepEqual(t.out, [])
+  t.leave('ignorada') // Voltar e Esc repetidos: uma saída só
+  order.resolve(SAVED)
+  await leaving
+  assert.deepEqual([t.out.length, t.views.at(-1), t.stayed], [1, '', 0])
+})
+
+test('sair com falha fica na tela; tentar de novo salva e sai', async () => {
+  const t = doorway()
+  const first = deferred()
+  t.save(() => first.promise, true)
+  const leaving = t.leave()
+  first.resolve(FAILED)
+  await leaving
+  assert.deepEqual([t.out, t.views.at(-1), t.stayed], [[], 'failed', 1])
+  assert.deepEqual(t.statuses.at(-1), FAILED.status)
+  t.save(async () => SAVED, true)
+  await t.door.again()
+  assert.deepEqual([t.out, t.views.at(-1), t.stayed], [['editar'], '', 1])
+})
+
+test('falha que chega logo antes de sair também segura a tela; sair de novo sai', async () => {
+  const t = doorway()
+  await t.save(async () => FAILED, true)
+  t.leave()
+  assert.deepEqual([t.out, t.views, t.stayed], [[], ['failed'], 1])
+  t.leave()
+  assert.deepEqual(t.out, ['editar'])
+})
+
+test('falha com "Sair assim mesmo" sai', async () => {
+  const t = doorway()
+  t.save(async () => FAILED, true)
+  await t.leave()
+  t.door.force()
+  assert.deepEqual([t.out, t.views.at(-1)], [['editar'], ''])
+})
+
+test('espera longa oferece "Sair agora" e não prende a pessoa', async () => {
+  const t = doorway(5)
+  const answer = deferred()
+  t.save(() => answer.promise, true)
+  const leaving = t.leave()
+  await new Promise((done) => { setTimeout(done, 30) })
+  assert.deepEqual([t.out, t.views], [[], ['waiting', 'slow']])
+  t.door.force()
+  assert.deepEqual(t.out, ['editar'])
+  answer.resolve(SAVED) // a resposta atrasada não sai uma segunda vez
+  await leaving
+  assert.deepEqual([t.out, t.views.at(-1)], [['editar'], ''])
+  assert.ok(LEAVE_SLOW_MS < SAVE_LIMIT_MS)
+})
+
+test('espera longa que termina bem sai sozinha', async () => {
+  const t = doorway(5)
+  const answer = deferred()
+  t.save(() => answer.promise, true)
+  const leaving = t.leave()
+  await new Promise((done) => { setTimeout(done, 30) })
+  answer.resolve(SAVED)
+  await leaving
+  assert.deepEqual([t.out, t.views.at(-1)], [['editar'], ''])
+})
+
+test('link do topo durante a espera muda o destino; tela fechada por fora cancela a espera', async () => {
+  const t = doorway()
+  const a = deferred()
+  t.save(() => a.promise)
+  const leaving = t.leave()
+  t.leave('roadmaps')
+  a.resolve(SAVED)
+  await leaving
+  assert.deepEqual(t.out, ['roadmaps'])
+
+  const gone = doorway()
+  const b = deferred()
+  gone.save(() => b.promise)
+  const waiting = gone.leave()
+  gone.door.cancel()
+  b.resolve(SAVED)
+  await waiting
+  assert.deepEqual(gone.out, [])
+})
+
+test('busca que responde depois de um salvamento é descartada', async () => {
+  const save = saveLine(() => {})
+  const late = deferred()
+  const focus = save.read(() => late.promise)
+  await save(async () => SAVED, true)
+  late.resolve({ hours: 'antigas' })
+  assert.equal(await focus, null)
+  // Durante um salvamento e quando outra busca saiu depois, também.
+  const answer = deferred()
+  const saving = save(() => answer.promise)
+  assert.equal(await save.read(async () => ({ hours: 'antigas' })), null)
+  answer.resolve(SAVED)
+  await saving
+  const slow = deferred()
+  const older = save.read(() => slow.promise)
+  assert.deepEqual(await save.read(async () => ({ hours: 'novas' })), { hours: 'novas' })
+  slow.resolve({ hours: 'antigas' })
+  assert.equal(await older, null)
+  await assert.rejects(save.read(async () => { throw new Error('500') }), /500/)
+})
+
+test('pedido sem resposta é abandonado no tempo limite', async () => {
+  let signal
+  const hang = (s) => new Promise((_resolve, reject) => {
+    signal = s
+    s.addEventListener('abort', () => reject(s.reason))
+  })
+  await assert.rejects(limited(hang, 5), (e) => failureView(e).message === SAVE_LOST)
+  assert.equal(signal.aborted, true)
+  assert.equal(await limited(async () => 'ok', 1000), 'ok')
+})
+
 test('clique duplo em Salvar ou Adicionar manda um pedido só', async () => {
   const once = oneAtATime()
   const answer = deferred()
@@ -224,7 +365,7 @@ test('falhas: o que a tela faz em cada resposta', () => {
   assert.equal(failureView({ status: 422, detail: [{ msg: 'O máximo é 99 h.' }] }).message, 'O máximo é 99 h.')
   assert.equal(failureView({ status: 422, detail: 'Limite de 3.000 itens por roadmap.' }).message, 'Limite de 3.000 itens por roadmap.')
   assert.deepEqual(failureView({ status: 500 }), { kind: 'message', message: SAVE_FAILED_NOTHING, reload: false, retry: true })
-  assert.deepEqual(failureView(new TypeError('Failed to fetch')), { kind: 'message', message: SAVE_LOST, reload: true, retry: false })
+  assert.deepEqual(failureView(new TypeError('Failed to fetch')), { kind: 'message', message: SAVE_LOST, reload: true, retry: true })
 })
 
 test('previsão de término em semanas ou dias', () => {
@@ -265,6 +406,7 @@ test('rotas dos itens', async () => {
 const SCREEN = readFileSync(new URL('../src/components/ContentScreen.jsx', import.meta.url), 'utf8')
 const FORM = readFileSync(new URL('../src/components/RoadmapForm.jsx', import.meta.url), 'utf8')
 const BLOCKS = readFileSync(new URL('../src/components/ContentBlocks.jsx', import.meta.url), 'utf8')
+const APP = readFileSync(new URL('../src/App.jsx', import.meta.url), 'utf8')
 const CSS = readFileSync(new URL('../src/components/ContentScreen.css', import.meta.url), 'utf8')
 
 test('a tela abre só no Editar roadmap, pelo botão do bloco de trilhas', () => {
@@ -290,6 +432,24 @@ test('o campo de horas salva sem desligar os botões; formulários mandam um ped
   assert.match(SCREEN, /once\(\(\) => onSubmit\(form\)\)/)
   assert.match(SCREEN, /once\(\(\) => onAdd\(/)
   assert.match(SCREEN, /q\.formErrors\(form, linkError, item\)/)
+})
+
+test('todo jeito de sair da tela espera o que falta salvar e leva os números novos', () => {
+  assert.match(SCREEN, /const close = useCallback\(\(\) => leave\(/)
+  assert.match(SCREEN, /leaveRef\.current = leave/)
+  assert.match(APP, /return leaveRef\.current\(\(\) => \{/)
+  assert.match(APP, /<RoadmapForm plan=\{plan\} onClose=\{closeEditing\} onSaved=\{saved\} leaveRef=\{leaveRef\} \/>/)
+  assert.match(SCREEN, /save\.idle\(\)\.then\(\(\) => changed\.current && late\.current\(\)\)/)
+  assert.match(FORM, /if \(contentChanged\.current\) void savedRef\.current\(\)/)
+  assert.match(SCREEN, /save\.read\(api\.queue\)/)
+  assert.match(SCREEN, /q\.limited\(call, q\.SAVE_LIMIT_MS\)/)
+})
+
+test('celular: o painel "Como vai ficar" fica só no rodapé', () => {
+  // RoadmapForm.css dá top: 24px ao painel; sem o top: auto ele cobre a tela inteira.
+  const phone = CSS.slice(CSS.indexOf('@media (max-width: 767px)'))
+  const panel = phone.match(/\.cq-panel\.rf-preview \{[^}]*\}/)[0]
+  assert.match(panel, /position: fixed; top: auto; left: 0; right: 0; bottom: 0;/)
 })
 
 test('celular: folha de baixo, alvos de 44 px e campos de 16 px', () => {

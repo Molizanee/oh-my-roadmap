@@ -146,15 +146,17 @@ def test_invalid_names_are_422_without_echo(client, title):
     assert item_row(item["id"])["title"] == item["title"]
 
 
-@pytest.mark.parametrize("url", ["http://exemplo.invalid/aula", "javascript:alert(1)", "https://"])
+@pytest.mark.parametrize("url", ["http://exemplo.invalid/aula", "javascript:alert(1)", "https://", "https://[abc",
+                                 "https://[abc]/aula"])
 def test_invalid_links_are_422(client, url):
-    _node, item = pending_item(client)
-    r = client.put(f"/api/items/{item['id']}", json={"url": url})
-    assert r.status_code == 422
-    # A regra cita "https://", então a checagem de eco olha o campo input e a mensagem inteira.
-    errors = r.json()["detail"]
-    assert all("input" not in e for e in errors)
-    assert [e["msg"] for e in errors] == [main.LINK_RULE]
+    node, item = pending_item(client)
+    for r in (client.put(f"/api/items/{item['id']}", json={"url": url}),
+              client.post("/api/items", json={"node_id": node["id"], "title": "Item novo", "url": url})):
+        assert r.status_code == 422
+        # A regra cita "https://", então a checagem de eco olha o campo input e a mensagem inteira.
+        errors = r.json()["detail"]
+        assert all("input" not in e for e in errors)
+        assert [e["msg"] for e in errors] == [main.LINK_RULE]
 
 
 def long_link(size: int) -> str:

@@ -288,7 +288,29 @@ function Forecast({ summary, before }) {
   )
 }
 
-export default function ContentScreen({ roadmapTitle, onClose }) {
+const LEAVE_TEXT = {
+  waiting: 'Salvando sua mudança antes de sair…',
+  slow: 'Está demorando para salvar. Espere mais um pouco ou saia agora: a última mudança pode não ficar salva.',
+}
+
+// Aviso de quem está saindo com mudança pendente: salvando, demorando ou não salvou.
+function LeaveNote({ leaving, status, onRetry, onForce }) {
+  const failed = leaving === 'failed' && status.kind === 'error'
+  if (!failed && !LEAVE_TEXT[leaving]) return null
+  return (
+    <div className={`ct-failure cq-leave${failed ? '' : ' waiting'}`} role="alert">
+      <span>{failed ? status.message : LEAVE_TEXT[leaving]}</span>
+      {failed && status.retry && <button type="button" className="btn-text" onClick={onRetry}>Tentar de novo</button>}
+      {failed && <button type="button" className="btn-text" onClick={onForce}>Sair assim mesmo</button>}
+      {leaving === 'slow' && <button type="button" className="btn-text" onClick={onForce}>Sair agora</button>}
+    </div>
+  )
+}
+
+// `onClose(mudou)`: volta para o Editar roadmap. `onLateChange`: a tela já fechou e só então a última
+// mudança terminou de salvar. `leaveRef`: o App chama antes de fechar a tela por um link do topo ou pelo
+// botão voltar do navegador (exitDoor.leave).
+export default function ContentScreen({ roadmapTitle, onClose, onLateChange, leaveRef }) {
   const [queue, setQueue] = useState(null)
   const [load, setLoad] = useState('loading')
   const [summary, setSummary] = useState(null)
@@ -303,10 +325,17 @@ export default function ContentScreen({ roadmapTitle, onClose }) {
   const [save] = useState(() => q.saveLine(setStatus))
   const titleRef = useRef(null)
   const changed = useRef(false)
+  const asking = useRef(false) // há uma pergunta aberta
+  const [leaving, setLeaving] = useState('')
+  const [door] = useState(() => q.exitDoor(save, setLeaving))
 
+  const lastSummary = useRef(0) // só o resumo pedido por último aparece
   const refreshSummary = useCallback(async (keepBefore) => {
+    lastSummary.current += 1
+    const mine = lastSummary.current
     try {
-      const s = await api.summary()
+      const s = await q.limited(api.summary, q.READ_LIMIT_MS)
+      if (mine !== lastSummary.current) return
       setSummary((old) => {
         if (keepBefore && old) setBefore(q.finishText(old.today, old.projected_finish))
         return s
@@ -316,16 +345,23 @@ export default function ContentScreen({ roadmapTitle, onClose }) {
     }
   }, [])
 
-  const reload = useCallback(async () => {
+  // Busca a fila e devolve true se conseguiu. `read` descarta a resposta que chega depois de um salvamento;
+  // dentro de um salvamento (falha) a busca vale sempre, porque os próximos da fila ainda não saíram.
+  const readQueue = useCallback(async (fetchQueue) => {
     try {
-      const out = await api.queue()
+      const out = await fetchQueue()
+      if (!out) return false
       setQueue(out)
       setLoad('ok')
       setOpen((o) => (o.size || !out.nodes.length ? o : new Set([out.nodes[0].id])))
+      return true
     } catch (e) {
       setLoad(e?.status ? `Erro ${e.status}` : 'sem resposta do servidor')
+      return false
     }
   }, [])
+  const reload = useCallback(() => readQueue(() => save.read(api.queue)), [readQueue, save])
+  const reloadNow = useCallback(() => readQueue(() => q.limited(api.queue, q.READ_LIMIT_MS)), [readQueue])
 
   useEffect(() => {
     reload()
@@ -338,7 +374,42 @@ export default function ContentScreen({ roadmapTitle, onClose }) {
     return () => window.removeEventListener('focus', reload)
   }, [reload])
 
-  const close = useCallback(() => onClose(changed.current), [onClose])
+  // Todo jeito de sair passa por aqui e espera o que falta salvar. Pelo teclado ou pelo botão voltar o campo
+  // de horas ainda está em foco: sair dele manda o valor digitado. Com uma pergunta aberta, a tela fica.
+  const leave = useCallback((go, stay) => {
+    if (document.activeElement?.closest('.cq-hours')) document.activeElement.blur()
+    if (asking.current) stay?.()
+    else void door.leave(go, stay)
+  }, [door])
+  const close = useCallback(() => leave(() => {
+    const news = changed.current
+    changed.current = false
+    onClose(news)
+  }), [leave, onClose])
+  useEffect(() => {
+    leaveRef.current = leave
+    return () => {
+      leaveRef.current = null
+    }
+  }, [leave, leaveRef])
+  // A tela fechou por fora (link do topo, sessão em outra aba) ou com algo pendente ("Sair agora"): quando a
+  // fila terminar, avisa que houve mudança.
+  const late = useRef(onLateChange)
+  useEffect(() => {
+    late.current = onLateChange
+  }, [onLateChange])
+  useEffect(() => () => {
+    door.cancel()
+    void save.idle().then(() => changed.current && late.current())
+  }, [door, save])
+  // Fechar ou recarregar a aba com mudança pendente: o navegador pergunta antes.
+  const pending = status.kind === 'saving'
+  useEffect(() => {
+    if (!pending) return undefined
+    const onUnload = (e) => e.preventDefault()
+    window.addEventListener('beforeunload', onUnload)
+    return () => window.removeEventListener('beforeunload', onUnload)
+  }, [pending])
   // Esc fecha a tela (o que está por cima, como menu e formulário, fecha antes: useEscape).
   useEffect(() => {
     const onKey = (e) => e.key === 'Escape' && close()
@@ -351,7 +422,7 @@ export default function ContentScreen({ roadmapTitle, onClose }) {
   // `field`: campo de horas da linha, que não desliga o resto da tela.
   const run = (call, { retry = true, field = false } = {}) => save(async () => {
     try {
-      const out = await call()
+      const out = await q.limited(call, q.SAVE_LIMIT_MS)
       setQueue(out)
       changed.current = true
       refreshSummary(true)
@@ -359,21 +430,26 @@ export default function ContentScreen({ roadmapTitle, onClose }) {
     } catch (e) {
       const view = q.failureView(e)
       if (view.kind === 'confirm') return { status: { kind: 'idle' }, result: view }
-      if (view.reload) await reload()
+      // Sem resposta ou com a fila mudada por outra aba, o que está no servidor pode ser diferente da tela.
+      if (view.reload) changed.current = true
+      const known = !view.reload || await reloadNow()
       const again = view.retry && retry ? () => run(call, { field }) : null
-      return { status: { kind: 'error', message: view.message, retry: again }, result: false }
+      return { status: { kind: 'error', message: known || e?.status ? view.message : q.SAVE_UNKNOWN, retry: again }, result: false }
     }
   }, field)
 
   // Pergunta antes e devolve a escolha (true: salvou; false: cancelou ou falhou).
   const ask = (view, call, options) => new Promise((resolve) => {
+    asking.current = true
     setDialog({
       view,
       onConfirm: async () => {
+        asking.current = false
         setDialog(null)
         resolve((await run(call, options)) === true)
       },
       onCancel: () => {
+        asking.current = false
         setDialog(null)
         resolve(false)
       },
@@ -381,7 +457,7 @@ export default function ContentScreen({ roadmapTitle, onClose }) {
   })
 
   const saveHours = (item, hours) => {
-    const call = () => api.editItem(item.id, { hours })
+    const call = (signal) => api.editItem(item.id, { hours }, signal)
     if (q.finishesItem(item, hours)) return ask(q.hoursDialog(item, hours), call, { field: true })
     return run(call, { field: true }).then((r) => r === true)
   }
@@ -393,7 +469,7 @@ export default function ContentScreen({ roadmapTitle, onClose }) {
       setEdit(null)
       return true
     }
-    const call = () => api.editItem(item.id, body)
+    const call = (signal) => api.editItem(item.id, body, signal)
     const ok = body.hours !== undefined && q.finishesItem(item, body.hours)
       ? await ask(q.hoursDialog(item, body.hours), call)
       : (await run(call)) === true
@@ -404,22 +480,22 @@ export default function ContentScreen({ roadmapTitle, onClose }) {
   const removeItem = async (item) => {
     setMenu(null)
     setEdit(null)
-    const confirmed = () => api.deleteItem(item.id, true)
+    const confirmed = (signal) => api.deleteItem(item.id, true, signal)
     if (q.removeNeedsConfirm(item)) return ask(q.removeItemDialog(item), confirmed)
-    const out = await run(() => api.deleteItem(item.id))
+    const out = await run((signal) => api.deleteItem(item.id, false, signal))
     if (out?.kind === 'confirm') return ask(q.removeItemDialog(item, out.studiedMin), confirmed)
     return out === true
   }
 
-  const addItem = (nodeId, form) => run(() => api.addItem({
+  const addItem = (nodeId, form) => run((signal) => api.addItem({
     node_id: nodeId, title: serverTrim(form.title), hours: q.parseHours(form.hours), url: form.url.trim(),
-  }), { retry: false }).then((r) => r === true)
+  }, signal), { retry: false }).then((r) => r === true)
 
   // A rota de tópico devolve as trilhas; a fila vem logo depois. Sem "Tentar de novo": o tópico pode
   // ter sido criado antes da falha.
-  const addTopic = (sectionId, title) => run(async () => {
-    await api.addNode(sectionId, title)
-    return api.queue()
+  const addTopic = (sectionId, title) => run(async (signal) => {
+    await api.addNode(sectionId, title, signal)
+    return api.queue(signal)
   }, { retry: false }).then((r) => r === true)
 
   const toggle = (id) => setOpen((o) => {
@@ -435,6 +511,8 @@ export default function ContentScreen({ roadmapTitle, onClose }) {
 
   return (
     <section className="rf cq" aria-labelledby="cq-title">
+      <LeaveNote leaving={leaving} status={status} onForce={door.force}
+        onRetry={() => { status.retry(); void door.again() }} />
       <div className="container">
         <div className="cq-top">
           <div>
@@ -449,7 +527,7 @@ export default function ContentScreen({ roadmapTitle, onClose }) {
               {status.kind === 'saving' && 'Salvando…'}
               {status.kind === 'saved' && '✓ Salvo'}
             </span>
-            <button type="button" className="btn btn-outline" onClick={close}>Voltar para Editar roadmap</button>
+            <button type="button" className="btn btn-outline" disabled={leaving === 'waiting' || leaving === 'slow'} onClick={close}>Voltar para Editar roadmap</button>
           </div>
         </div>
 
@@ -479,7 +557,7 @@ export default function ContentScreen({ roadmapTitle, onClose }) {
                 <span className="caption muted">{q.totalsText(nodes)}</span>
               </div>
 
-              {status.kind === 'error' && (
+              {status.kind === 'error' && leaving !== 'failed' && (
                 <div className="ct-failure" role="alert">
                   <span>{status.message}</span>
                   {status.retry && <button type="button" className="btn-text" onClick={status.retry}>Tentar de novo</button>}
