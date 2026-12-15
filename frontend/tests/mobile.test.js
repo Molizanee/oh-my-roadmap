@@ -142,3 +142,23 @@ test('timeline no celular: sem tooltip, toque abre o tópico, visão Dias em lis
   assert.match(tl, /onOpenNode\(t\.node_id\)/)
   assert.match(tl, /title=\{phone \? undefined/)
 })
+
+test('pílula da timeline no celular com alvo de toque de 44 px', () => {
+  const tl = src('src/components/Timeline.css').split('@media (max-width: 767px)')[1]
+  assert.match(tl, /\.tl-phone \.tl-pill \{ height: 44px;/)
+  assert.doesNotMatch(tl, /\.tl-pill \{ height: 36px/)
+})
+
+test('B3: no celular os títulos de trilha, tópico e material têm linha própria; o computador não muda', () => {
+  const [desktop, phone] = src('src/components/RoadmapForm.css').split('@media (max-width: 767px)')
+  assert.match(phone, /\.ct-head, \.ct-node \{ flex-wrap: wrap;/)
+  assert.match(phone, /\.ct-head > \.ct-title, \.ct-head > \.ct-name \{ flex-basis: calc\(100% - 20px\);/)
+  assert.match(phone, /\.ct-node > \.ct-node-title, \.ct-node > \.ct-name \{ flex-basis: 100%;/)
+  assert.match(phone, /\.ct-material:has\(> \.ct-tag\) \{ flex-wrap: wrap;/)
+  assert.match(phone, /\.ct-material:has\(> \.ct-tag\)::after \{ content: ''; flex-basis: 100%; order: 1; \}/)
+  assert.match(phone, /\.ct-material > \.ct-tag \{ order: 2; flex-shrink: 1; min-width: 0;/)
+  // No computador a linha continua a mesma: etiqueta sem encolher e nada quebra de linha.
+  assert.match(desktop, /\.ct-tag \{\n {2}display: inline-flex; align-items: center; gap: 2px; flex-shrink: 0;/)
+  assert.match(desktop, /\.ct-head \{ display: flex; align-items: center; gap: 8px; min-height: 32px; \}/)
+  assert.doesNotMatch(desktop, /flex-wrap: wrap; row-gap/)
+})

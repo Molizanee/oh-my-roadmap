@@ -225,4 +225,17 @@
   .ct-menu button { min-height: 44px; }
   .ct-name-box input { font-size: 16px; }
   .ct-chips, .ct-nodes { margin-left: 0; }
+
+  /* B3: com quatro botões de 44 px e a etiqueta que não encolhe, os títulos ficavam com largura 0 (uma letra por
+     linha) e o ⋯ saía do card. No celular o título ocupa a primeira linha; a contagem e os botões, a segunda. */
+  .ct-head, .ct-node { flex-wrap: wrap; row-gap: 4px; }
+  .ct-head > .ct-title, .ct-head > .ct-name { flex-basis: calc(100% - 20px); overflow-wrap: break-word; }
+  .ct-node > .ct-node-title, .ct-node > .ct-name { flex-basis: 100%; overflow-wrap: break-word; }
+  .ct-head > .ct-count, .ct-node > .ct-count { flex: 1 1 0; min-width: 0; margin-right: 0; white-space: normal; }
+  .ct-head > .ct-count { margin-left: 20px; }
+  /* Material: tipo, texto e ⋯ na primeira linha; a etiqueta da trilha desce para a segunda. */
+  .ct-material:has(> .ct-tag) { flex-wrap: wrap; row-gap: 8px; }
+  .ct-material:has(> .ct-tag)::after { content: ''; flex-basis: 100%; order: 1; }
+  .ct-material > .ct-m-text .ct-title { overflow-wrap: break-word; }
+  .ct-material > .ct-tag { order: 2; flex-shrink: 1; min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
 }

@@ -170,7 +170,7 @@
   .tl-phone .tl-track-label > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .tl-phone .tl-track-now { flex-shrink: 1; max-width: 50%; }
   .tl-phone .tl-track-empty { grid-column: 2 / -1; grid-row: 2; font-size: 13px; color: var(--color-muted-soft); }
-  .tl-phone .tl-pill { height: 36px; padding: 0 10px; }
+  .tl-phone .tl-pill { height: 44px; padding: 0 10px; } /* alvo de toque de 44 px, a altura da linha (#49) */
   .tl-phone .tl-pill-short { padding: 0 4px; }
   .tl-phone .tl-pill-in_progress .tl-pill-day { color: var(--color-hairline-strong); opacity: 1; }
 
