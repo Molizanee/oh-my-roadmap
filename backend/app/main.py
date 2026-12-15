@@ -432,12 +432,18 @@ def _https_link(value: str) -> str:
 MATERIAL_TITLE_RULE = "Dê um título de 1 a 200 caracteres."
 
 
+# O que sai das pontas de um nome: os espaços que o str.strip() tira (str.isspace) e o U+FEFF, que ele
+# deixa e a tela tira (B4). É a mesma lista do SERVER_SPACES do frontend/src/content.js.
+NAME_SPACES = ("\t\n\v\f\r\x1c\x1d\x1e\x1f \x85\xa0\u1680"
+               "\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a"
+               "\u2028\u2029\u202f\u205f\u3000\ufeff")
+
+
 def _strip_name(value: str) -> str:
-    """Tira das pontas os espaços do str.strip() e o U+FEFF, que o strip() deixa e a tela tira (B4).
-    A tela grava o mesmo nome com o serverTrim, senão a conferência vê "mudou em outra aba" (#64)."""
-    while (stripped := value.strip().strip("\ufeff")) != value:
-        value = stripped
-    return value
+    """Tira das pontas os espaços e o U+FEFF. A tela grava o mesmo nome com o serverTrim, senão a
+    conferência vê "mudou em outra aba" (#64). Um strip() só: em laço, um nome enorme que alterna
+    espaço e U+FEFF seria copiado inteiro a cada volta."""
+    return value.strip(NAME_SPACES)
 
 
 def _title(max_length: int, rule: str) -> Callable[[str | None], str | None]:

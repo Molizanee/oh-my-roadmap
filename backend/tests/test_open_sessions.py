@@ -4,6 +4,7 @@ Mesmo banco de partida do test_multi_roadmap_api (plano ai-engineer do seed, hoj
 Nomes e horários novos são fictícios.
 """
 import json
+import sys
 from datetime import timedelta
 
 import pytest
@@ -208,6 +209,31 @@ def test_feff_at_the_ends_is_taken_out_like_the_screen_does(client):
     ok(client.put(f"/api/sections/{sec['id']}/materials", json={"materials": [material], "expected": sec["materials"]}))
     assert [m["title"] for m in next(s for s in sections(client)["sections"] if s["id"] == sec["id"])["materials"]] \
         == ["Curso fictício"]
+
+
+def test_name_spaces_are_the_python_ones_plus_feff():
+    """A lista escrita à mão é a do str.strip() do Python mais o U+FEFF, sem faltar nem sobrar."""
+    python_spaces = {chr(c) for c in range(sys.maxunicode + 1) if chr(c).isspace()}
+    assert set(main.NAME_SPACES) == python_spaces | {"\ufeff"}
+    assert len(main.NAME_SPACES) == len(python_spaces) + 1
+
+
+class CountedStr(str):
+    """str que conta as chamadas de strip(), e o que sai do strip() continua contando."""
+    calls = 0
+
+    def strip(self, chars=None):
+        CountedStr.calls += 1
+        return CountedStr(super().strip(chars))
+
+
+@pytest.mark.parametrize("left, right", [(" \ufeff" * 500, "\ufeff " * 500), ("\ufeff\u00a0" * 500, ""), ("", "")])
+def test_name_is_stripped_in_one_pass(monkeypatch, left, right):
+    """Nome que alterna espaço e U+FEFF: um strip() só, não um por volta, que trava com um nome de
+    1 MB. Conta as chamadas em vez de medir tempo."""
+    monkeypatch.setattr(CountedStr, "calls", 0)
+    assert main._strip_name(CountedStr(f"{left}Nome \ufeff fictício{right}")) == "Nome \ufeff fictício"
+    assert CountedStr.calls == 1
 
 
 def test_material_saved_with_feff_before_b4_does_not_give_409_forever(client):
