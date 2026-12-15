@@ -419,8 +419,9 @@ def _no_nul(value: str) -> str:
 
 
 def _https_link(value: str) -> str:
-    """Link de material: vazio (sem link) ou https com site. Nada de javascript:, data: nem http."""
-    value = value.strip()
+    """Link de material ou item: vazio (sem link) ou https com site. Nada de javascript:, data: nem
+    http, nem NUL ou surrogate sozinho."""
+    value = _no_nul(value).strip()
     if not value:
         return ""
     parts = urlsplit(value)
