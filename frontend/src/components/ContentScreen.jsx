@@ -712,6 +712,7 @@ export default function ContentScreen({ roadmapTitle, onClose, onLateChange, lea
   const [load, setLoad] = useState('loading')
   const [summary, setSummary] = useState(null)
   const [before, setBefore] = useState('')
+  const [orderView, setOrderView] = useState(null) // previsão de antes e a de agora, depois de mudar a ordem
   const [filter, setFilter] = useState(null)
   const [open, setOpen] = useState(() => new Set())
   const [edit, setEdit] = useState(null) // { itemId } ou { nodeId } (item novo)
@@ -745,23 +746,21 @@ export default function ContentScreen({ roadmapTitle, onClose, onLateChange, lea
   }, [])
 
   const lastSummary = useRef(0) // só o resumo pedido por último aparece
-  // Devolve a previsão de antes e a de agora (o painel mostra as duas depois de mudar a ordem).
-  const refreshSummary = useCallback(async (keepBefore) => {
+  // `forOrder`: a ordem mudou, e o painel mostra a previsão de antes e a de agora.
+  const refreshSummary = useCallback(async (keepBefore, forOrder = false) => {
     lastSummary.current += 1
     const mine = lastSummary.current
     try {
       const s = await q.limited(api.summary, q.READ_LIMIT_MS)
+      if (mine !== lastSummary.current) return
       const old = summaryRef.current
       const was = old ? q.finishText(old.today, old.projected_finish) : ''
-      if (mine === lastSummary.current) {
-        if (keepBefore && old) setBefore(was)
-        summaryRef.current = s
-        setSummary(s)
-      }
-      return { before: was, now: q.finishText(s.today, s.projected_finish) }
+      if (keepBefore && old) setBefore(was)
+      summaryRef.current = s
+      setSummary(s)
+      if (forOrder) setOrderView({ before: was, now: q.finishText(s.today, s.projected_finish) })
     } catch {
       // a previsão é só informativa: sem ela a fila continua funcionando
-      return null
     }
   }, [])
 
@@ -865,8 +864,8 @@ export default function ContentScreen({ roadmapTitle, onClose, onLateChange, lea
       const out = await q.limited(call, q.SAVE_LIMIT_MS)
       receive(out)
       changed.current = true
-      const forecast = refreshSummary(true)
-      return { status: apply ? { kind: 'saved', order: await forecast } : { kind: 'saved' }, result: true }
+      setOrderView(null)
+      return q.savedNow(() => refreshSummary(true, Boolean(apply)))
     } catch (e) {
       const view = q.failureView(e)
       if (view.kind === 'confirm') return { status: { kind: 'idle' }, result: view }
@@ -1263,10 +1262,10 @@ export default function ContentScreen({ roadmapTitle, onClose, onLateChange, lea
             <aside className="card rf-preview cq-panel" aria-live="polite">
               <div className="cq-panel-head">
                 <p className="caption-upper">Como vai ficar</p>
-                {status.kind === 'saved' && !status.order && <span className="caption ct-saved">✓ Salvo</span>}
+                {status.kind === 'saved' && !orderView && <span className="caption ct-saved">✓ Salvo</span>}
               </div>
               <Forecast summary={summary} before={before} dragging={dragging} phone={phone}
-                order={status.kind === 'saved' ? status.order : null} />
+                order={status.kind === 'saved' ? orderView : null} />
               <p className="caption muted cq-desk-only">No ritmo das metas diárias, com as horas de cada item.</p>
             </aside>
           </div>

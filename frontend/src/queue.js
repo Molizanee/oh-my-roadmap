@@ -274,6 +274,13 @@ export async function limited(call, ms) {
   }
 }
 
+// Fim de um salvamento que deu certo. A previsão nova é pedida aqui, mas a fila e a saída não esperam por
+// ela: com /api/summary travado, a mudança já está salva.
+export function savedNow(refreshForecast) {
+  void refreshForecast()
+  return { status: { kind: 'saved' }, result: true }
+}
+
 // Sair da tela com salvamento pendente: espera a fila `line` terminar. Salvou tudo: chama `go`. Falhou
 // (agora ou logo antes de sair): chama `stay` e a pessoa continua na tela com o aviso; pedir para sair de
 // novo com o aviso na tela sai. Com horas digitadas que não dá para salvar (`draft`), só o "Sair sem salvar"
