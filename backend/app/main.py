@@ -1171,8 +1171,10 @@ def list_sessions(day: date | None = None, include_all: Annotated[bool, Query(al
 def add_session(body: SessionIn, response: Response):
     """Grava a sessão no roadmap ativo; item ou tópico de outro roadmap dá 404. Com item, a sessão fica
     no tópico em que o item está agora: o `node_id` do pedido (tela aberta antes de uma mudança de
-    ordem) não conta."""
+    ordem) não conta. Se a espera por uma trava passar do limite, dá 503 e nada é gravado: o timer guarda
+    a sessão e reenvia com o mesmo `started_at`, que grava uma vez só."""
     with get_conn() as conn:
+        limit_waits(conn)
         roadmap = load_roadmap(conn)
         rid = roadmap["id"]
         t = today(roadmap["timezone"])
@@ -1223,10 +1225,7 @@ OPEN_SESSION_SECTION = "Esta trilha tem um tópico com uma sessão de estudo abe
 def open_session(body: OpenSessionIn):
     """Registra ou atualiza a sessão do timer em andamento (começar, pausar, retomar)."""
     with get_conn() as conn:
-        conn.execute(
-            "SELECT set_config('lock_timeout', %s, true), set_config('statement_timeout', %s, true)",
-            (LOCK_TIMEOUT, STATEMENT_TIMEOUT),
-        )
+        limit_waits(conn)
         # FOR SHARE espera a remoção de tópico em andamento (edit_roadmap trava a mesma linha): ou o
         # registro entra antes e a remoção vê, ou o item já saiu e aqui dá 404.
         active = conn.execute("SELECT id FROM roadmaps WHERE active FOR SHARE").fetchone()
@@ -1591,9 +1590,17 @@ def insert_items(conn, rid: str, node_id: str, items: list[ItemIn], first: int) 
         )
 
 
-# #63: tempo máximo de espera nas gravações do Editar roadmap, só nesta transação (SET LOCAL).
+# #63: tempo máximo de espera nas gravações do Editar roadmap e das sessões de estudo.
 LOCK_TIMEOUT = "5s"
 STATEMENT_TIMEOUT = "10s"
+
+
+def limit_waits(conn) -> None:
+    """Limita a espera só nesta transação (SET LOCAL). Passou do limite: ela volta inteira e dá 503 (db_busy)."""
+    conn.execute(
+        "SELECT set_config('lock_timeout', %s, true), set_config('statement_timeout', %s, true)",
+        (LOCK_TIMEOUT, STATEMENT_TIMEOUT),
+    )
 
 
 def edit_roadmap(conn) -> str:
@@ -1602,10 +1609,7 @@ def edit_roadmap(conn) -> str:
     tira o roadmap do sync do seed (seed_sync = false): um restart não desfaz a edição.
     Quem espera a trava desiste depois de LOCK_TIMEOUT e cada comando depois de STATEMENT_TIMEOUT:
     a transação volta inteira e a rota responde 503 (db_busy)."""
-    conn.execute(
-        "SELECT set_config('lock_timeout', %s, true), set_config('statement_timeout', %s, true)",
-        (LOCK_TIMEOUT, STATEMENT_TIMEOUT),
-    )
+    limit_waits(conn)
     rid = load_roadmap(conn)["id"]
     row = conn.execute(
         "UPDATE roadmaps SET seed_sync = false WHERE id = %s AND active RETURNING id", (rid,)

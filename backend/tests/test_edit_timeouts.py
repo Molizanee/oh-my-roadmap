@@ -1,4 +1,4 @@
-"""#63: tempo máximo de espera nas gravações do Editar roadmap (lock_timeout e statement_timeout).
+"""#63: tempo máximo de espera nas gravações do Editar roadmap e da sessão (lock_timeout e statement_timeout).
 
 Uma segunda conexão segura a trava, como uma gravação presa. A rota desiste sozinha, responde 503
 com texto claro (nunca 500) e a transação volta inteira. Mesmo banco de partida do
@@ -6,9 +6,12 @@ test_tracks_api; nomes fictícios.
 """
 import time
 
+import pytest
+
 from app import main
 from app.db import connect_direct
 from test_multi_roadmap_api import client  # noqa: F401
+from test_open_sessions import STARTED, blocked_topic, open_rows, open_session
 from test_tracks_api import ok, sections, seed_sync
 
 NEW = {"title": "Trilha fictícia"}
@@ -87,3 +90,48 @@ def test_normal_edits_keep_working(client):
     ok(client.put(f"/api/sections/{sid}", json={"title": "Trilha fictícia 2"}))
     out = ok(client.delete(f"/api/sections/{sid}"))
     assert all(s["id"] != sid for s in out["sections"])
+
+
+# ---------------------------------------------------------------- gravar a sessão de estudo
+
+HOLD_ITEM = "UPDATE items SET title = title WHERE id = %(item)s"
+HOLD_SESSION = """INSERT INTO sessions (day, minutes, started_at, roadmap_id)
+                  VALUES ('2027-01-21', 5, %(started_at)s, 'ai-engineer')"""
+
+
+def saved_sessions() -> list[dict]:
+    with connect_direct() as conn:
+        return conn.execute("SELECT item_id, minutes FROM sessions WHERE started_at = %s", (STARTED,)).fetchall()
+
+
+@pytest.mark.parametrize(("limit", "hold"), [
+    ("LOCK_TIMEOUT", HOLD_ITEM),
+    ("LOCK_TIMEOUT", HOLD_SESSION),
+    ("STATEMENT_TIMEOUT", HOLD_ITEM),
+], ids=["trava do item", "mesma sessão em outra transação", "comando preso"])
+def test_session_gives_up_waiting_and_the_resend_saves_once(client, monkeypatch, limit, hold):
+    """A espera passa do limite: 503, nada gravado e a sessão continua aberta. O timer reenvia o mesmo
+    pedido (mesmo `started_at`): grava uma vez, e mais um reenvio devolve a que já existe."""
+    monkeypatch.setattr(main, limit, "500ms")
+    item = blocked_topic(client)[2]
+    assert open_session(client, item).status_code == 204
+    opened = open_rows()
+    body = {"minutes": 25, "item_id": item, "started_at": STARTED}
+    blocker = connect_direct()
+    try:
+        blocker.execute(hold, {"item": item, "started_at": STARTED})
+        r, elapsed = timed_post(client, "/api/sessions", body)
+    finally:
+        blocker.rollback()
+        blocker.close()
+    assert r.status_code == 503, r.text
+    assert r.json() == {"detail": main.DB_BUSY}
+    assert elapsed < 4, elapsed
+    assert saved_sessions() == []
+    assert open_rows() == opened
+
+    first = ok(client.post("/api/sessions", json=body), 201)
+    again = ok(client.post("/api/sessions", json=body), 200)
+    assert again["id"] == first["id"]
+    assert saved_sessions() == [{"item_id": item, "minutes": 25}]
+    assert open_rows() == []
