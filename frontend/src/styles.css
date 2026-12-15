@@ -97,7 +97,11 @@ button, input, select { font: inherit; color: inherit; }
 button { cursor: pointer; }
 a { color: var(--color-ink); }
 
-.container { max-width: calc(var(--container-content) + 2 * var(--spacing-lg)); margin: 0 auto; padding: 0 var(--spacing-lg); }
+/* #49 (B12): o celular deitado passa de 767 px e usa este desenho. O entalhe só conta quando é maior que a margem. */
+.container {
+  max-width: calc(var(--container-content) + 2 * var(--spacing-lg)); margin: 0 auto;
+  padding: 0 max(var(--spacing-lg), env(safe-area-inset-right)) 0 max(var(--spacing-lg), env(safe-area-inset-left));
+}
 
 /* ---------- tipografia ---------- */
 .display-xl, .display-lg, .display-md, .display-sm, .wordmark, .stat-value {
@@ -395,7 +399,7 @@ p.caption { margin: 8px 0 0; }
 .overlay.center { justify-content: center; align-items: flex-start; padding: 64px 16px; overflow-y: auto; }
 .drawer {
   width: min(520px, 100%); height: 100%; overflow-y: auto;
-  background: var(--color-canvas-soft); padding: 24px 32px 48px; border-left: 1px solid var(--color-hairline);
+  background: var(--color-canvas-soft); padding: 24px max(32px, env(safe-area-inset-right)) 48px 32px; border-left: 1px solid var(--color-hairline);
 }
 .drawer-head { display: flex; justify-content: space-between; align-items: center; }
 .drawer-sub { margin: 28px 0 8px; }
@@ -461,7 +465,14 @@ p.caption { margin: 8px 0 0; }
   .display-lg { font-size: 28px; }
   .grid-2 { grid-template-columns: 1fr; }
   .orb { transform: scale(0.6); }
-  .drawer { padding: 20px; }
+  .drawer { padding: 20px max(20px, env(safe-area-inset-right)) 20px max(20px, env(safe-area-inset-left)); }
+}
+/* Celular deitado com entalhe (B12): a área segura tira até 118 px da largura e o topo ainda cabe em uma linha. */
+@media (min-width: 768px) and (max-height: 480px) {
+  .nav-inner { gap: 16px; }
+  .nav-links { gap: 16px; }
+  .nav-actions { gap: 8px; }
+  .nav-actions .btn-icon { flex-shrink: 0; }
 }
 @media (max-width: 640px) {
   .session-body { padding: 32px var(--spacing-lg); gap: 32px; }
@@ -514,6 +525,15 @@ p.caption { margin: 8px 0 0; }
   }
   .wordmark { font-size: 20px; line-height: 24px; }
 
+  /* Alvo de toque de 44 px (B8, B16): a área clicável cresce a partir do centro e o desenho fica igual. */
+  .btn-text, .wordmark, .pill, .segmented button, .tl-mode button, .ct-seg button, .ct-link, .today-check, .today-item-link,
+  .im-tab, .im-known { position: relative; }
+  .btn-text::after, .wordmark::after, .pill::after, .segmented button::after, .tl-mode button::after, .ct-seg button::after,
+  .ct-link::after, .today-check::after, .today-item-link::after, .im-tab::after, .im-known::after {
+    content: ''; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+    width: 100%; height: 100%; min-width: 44px; min-height: 44px;
+  }
+
   /* hero: só título, progresso dos tópicos e sequência */
   .hero { padding: 8px 0 20px; }
   .hero .orb { display: none; }
@@ -552,14 +572,12 @@ p.caption { margin: 8px 0 0; }
   .today-cta .btn, .today-actions > .btn { width: 100%; height: 48px; }
   .today-hint { text-align: center; }
   .today-row { min-height: 52px; }
-  .today-check { position: relative; }
-  .today-check::after { content: ''; position: absolute; inset: -11px; }
 
   /* sessão */
   .session-screen { min-height: calc(100dvh - 56px - env(safe-area-inset-top)); }
   .session-body { padding: 24px max(16px, env(safe-area-inset-right)) 24px max(16px, env(safe-area-inset-left)); gap: 24px; }
   .session-legend { font-size: 11px; }
-  .session-title { font-size: 32px; line-height: 38px; }
+  .session-title { font-size: 32px; line-height: 38px; overflow-wrap: anywhere; }
   .session-clock { font-size: 128px; line-height: 120px; white-space: nowrap; }
   .session-actions { width: 100%; }
   .session-buttons { flex-direction: column; flex-wrap: nowrap; width: 100%; }
@@ -580,4 +598,13 @@ p.caption { margin: 8px 0 0; }
 }
 @media (max-width: 389px) {
   .session-clock { font-size: 120px; line-height: 112px; }
+}
+/* B9: com as barras do Safari na tela sobram de 635 a 745 px. O relógio, o nome e os espaços encolhem, e Pausar e
+   Encerrar ficam lado a lado, para os dois caberem acima do rodapé sem rolar. */
+@media (max-width: 767px) and (max-height: 760px) {
+  .session-body { padding-top: 12px; padding-bottom: 12px; gap: 12px; }
+  .session-title { font-size: 24px; line-height: 28px; }
+  .session-clock { font-size: 88px; line-height: 80px; }
+  .session-screen:not(.finished) .session-buttons { flex-direction: row; }
+  .session-screen:not(.finished) .session-btn { flex: 1 1 0; width: auto; }
 }

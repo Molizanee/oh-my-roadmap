@@ -116,7 +116,7 @@ test('menu do topo: Importar roadmap depois de Editar roadmap, os dois ativos', 
   assert.match(menu, /onClick=\{run\(onImport\)\}/)
   const app = src('src/App.jsx')
   assert.match(app, /onImport=\{openImport\}\n\s+onCreate=\{openCreate\}/)
-  assert.match(app, /\{phone && <MenuButton /)
+  assert.match(app, /\{phone && !timer && <MenuButton /) // B10: na sessão o menu não abre nada
   assert.match(app, /\{!phone && \(<>/)
 })
 
@@ -161,4 +161,71 @@ test('B3: no celular os títulos de trilha, tópico e material têm linha própr
   assert.match(desktop, /\.ct-tag \{\n {2}display: inline-flex; align-items: center; gap: 2px; flex-shrink: 0;/)
   assert.match(desktop, /\.ct-head \{ display: flex; align-items: center; gap: 8px; min-height: 32px; \}/)
   assert.doesNotMatch(desktop, /flex-wrap: wrap; row-gap/)
+})
+
+const PHONE = '@media (max-width: 767px)'
+
+test('B7: na visão Dias o nome longo quebra dentro da tela', () => {
+  const tl = src('src/components/Timeline.css').split(PHONE)[1]
+  assert.match(tl, /\.tl-dl-topics > li \{ min-width: 0; max-width: 100%; \}/)
+  assert.match(tl, /\.tl-dl-topic \.tl-pill-name \{ white-space: normal; overflow-wrap: anywhere;/)
+})
+
+test('B8 e B16: alvos de toque de 44 px só no celular, sem mudar o desenho', () => {
+  const [desktop, phone] = src('src/styles.css').split(PHONE)
+  const rule = phone.match(/\.btn-text::after,[^{]*\{[^}]*\}/)[0]
+  for (const name of ['.wordmark', '.pill', '.segmented button', '.tl-mode button', '.ct-seg button', '.ct-link',
+    '.today-check', '.today-item-link', '.im-tab', '.im-known']) {
+    assert.ok(rule.includes(`${name}::after`), name)
+  }
+  assert.match(rule, /min-width: 44px; min-height: 44px;/)
+  assert.doesNotMatch(desktop, /min-width: 44px; min-height: 44px;/)
+  const form = src('src/components/RoadmapForm.css').split(PHONE)[1]
+  assert.match(form, /\.ct-name-box, \.ct-chip-input \.ct-name-box, \.ct-mform \.ct-name-box \{ height: 44px; \}/)
+})
+
+test('B16: Importar com campos de 16 px e caixa, seta, lápis e lista de 44 px', () => {
+  const [desktop, phone] = src('src/components/ImportScreen.css').split(PHONE)
+  assert.match(desktop, /\.im-check-hit \{ display: contents; \}/) // no computador a caixa nova não ocupa lugar
+  assert.match(phone, /\.im-textarea, \.input\.im-select \{ font-size: 16px; \}/)
+  assert.match(phone, /\.input\.im-select \{ height: 44px;/)
+  assert.match(phone, /\.im-check-hit \{ display: flex;[^}]*height: 44px; \}/)
+  assert.match(phone, /\.btn-icon\.im-pencil::after, \.btn-icon\.im-open::after \{ content: ''; position: absolute; inset: -11px; \}/)
+  assert.match(src('src/components/ImportScreen.jsx'), /<label className="im-check-hit">\s*<input type="checkbox"/)
+})
+
+test('B9: em tela baixa a sessão encolhe e os dois botões ficam lado a lado', () => {
+  const low = src('src/styles.css').split('@media (max-width: 767px) and (max-height: 760px)')[1]
+  assert.match(low, /\.session-screen:not\(\.finished\) \.session-buttons \{ flex-direction: row; \}/)
+  assert.match(low, /\.session-clock \{ font-size: 88px;/)
+})
+
+test('o nome de uma palavra só não alarga a tela da sessão no celular', () => {
+  assert.match(src('src/styles.css').split(PHONE)[1], /\.session-title \{[^}]*overflow-wrap: anywhere; \}/)
+})
+
+test('B12: o entalhe só conta quando é maior que a margem', () => {
+  const css = src('src/styles.css')
+  assert.match(css, /padding: 0 max\(var\(--spacing-lg\), env\(safe-area-inset-right\)\) 0 max\(var\(--spacing-lg\), env\(safe-area-inset-left\)\);/)
+  assert.match(css, /padding: 24px max\(32px, env\(safe-area-inset-right\)\) 48px 32px;/)
+})
+
+test('B12: no celular deitado o topo e a lista cabem entre os dois lados do entalhe', () => {
+  const LANDSCAPE = '@media (min-width: 768px) and (max-height: 480px)'
+  const block = (path) => src(path).split(LANDSCAPE)[1].split('\n}')[0]
+  assert.match(block('src/styles.css'), /\.nav-inner \{ gap: 16px; \}/)
+  assert.match(block('src/components/RoadmapList.css'), /\.rl-identity \{ flex: 1 1 0; width: auto; \}/)
+})
+
+test('B11: no celular o painel "Tornar ativo" encosta embaixo', () => {
+  const phone = src('src/components/RoadmapList.css').split(PHONE)[1]
+  assert.match(phone, /\.overlay\.center\.ad-overlay \{ align-items: flex-end; padding: 0; \}/)
+})
+
+test('B14 e B15: "Salvo" no lugar da contagem, e o aviso de falha vem para a tela', () => {
+  const phone = src('src/components/RoadmapForm.css').split(PHONE)[1]
+  assert.match(phone, /\.ct-head:has\(> \.ct-menu-wrap\):has\(> \.ct-saved\) > \.ct-count \{ display: none; \}/)
+  const blocks = src('src/components/ContentBlocks.jsx')
+  assert.match(blocks, /if \(failure && isPhone\(window\)\) failureRef\.current\?\.scrollIntoView\(\{ block: 'nearest' \}\)/)
+  assert.doesNotMatch(src('src/content.js'), /lista abaixo/i) // o aviso fica embaixo da lista
 })

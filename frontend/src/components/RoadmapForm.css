@@ -223,7 +223,8 @@
   .btn-icon.ct-icon { width: 44px; height: 44px; }
   .ct-chip { min-height: 44px; }
   .ct-menu button { min-height: 44px; }
-  .ct-name-box input { font-size: 16px; }
+  .ct-name-box, .ct-chip-input .ct-name-box, .ct-mform .ct-name-box { height: 44px; }
+  .ct-name-box input { align-self: stretch; margin: -1px 0; font-size: 16px; } /* -1px: o campo ocupa também a borda */
   .ct-chips, .ct-nodes { margin-left: 0; }
 
   /* B3: com quatro botões de 44 px e a etiqueta que não encolhe, os títulos ficavam com largura 0 (uma letra por
@@ -233,9 +234,13 @@
   .ct-node > .ct-node-title, .ct-node > .ct-name { flex-basis: 100%; overflow-wrap: break-word; }
   .ct-head > .ct-count, .ct-node > .ct-count { flex: 1 1 0; min-width: 0; margin-right: 0; white-space: normal; }
   .ct-head > .ct-count { margin-left: 20px; }
+  /* B14: com a trilha aberta, "✓ Salvo" fica uns segundos no lugar da contagem, que espremia em 5 linhas. */
+  .ct-head:has(> .ct-menu-wrap) > .ct-saved { flex: 1 1 0; margin-left: 20px; }
+  .ct-head:has(> .ct-menu-wrap):has(> .ct-saved) > .ct-count { display: none; }
   /* Material: tipo, texto e ⋯ na primeira linha; a etiqueta da trilha desce para a segunda. */
   .ct-material:has(> .ct-tag) { flex-wrap: wrap; row-gap: 8px; }
   .ct-material:has(> .ct-tag)::after { content: ''; flex-basis: 100%; order: 1; }
   .ct-material > .ct-m-text .ct-title { overflow-wrap: break-word; }
   .ct-material > .ct-tag { order: 2; flex-shrink: 1; min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+  .ct-failure { scroll-margin: 16px 0 calc(96px + env(safe-area-inset-bottom)); } /* B15: acima de Salvar/Cancelar */
 }

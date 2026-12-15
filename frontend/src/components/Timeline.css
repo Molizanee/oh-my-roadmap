@@ -187,11 +187,13 @@
   .tl-dl-type { font-weight: var(--font-weight-medium); color: var(--color-ink); }
   .tl-dl-topics { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
   .tl-dl-topic {
-    display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-height: 44px; padding: 0 14px;
-    border: 1px solid transparent; border-radius: var(--radius-pill); font-size: 14px; font-weight: var(--font-weight-medium);
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px; max-width: 100%; min-width: 44px; min-height: 44px; padding: 6px 14px;
+    border: 1px solid transparent; border-radius: 22px; font-size: 14px; font-weight: var(--font-weight-medium);
     cursor: pointer;
   }
-  .tl-dl-topic .tl-pill-name { white-space: nowrap; }
+  /* B7: o nome quebra dentro da tela, também quando é uma palavra só. */
+  .tl-dl-topics > li { min-width: 0; max-width: 100%; }
+  .tl-dl-topic .tl-pill-name { white-space: normal; overflow-wrap: anywhere; text-align: left; }
 
   .tl-phone-foot { display: flex; flex-direction: column; align-items: center; gap: var(--spacing-sm); margin-top: var(--spacing-base); text-align: center; }
   .tl-phone-foot p { margin: 0; font-size: 13px; line-height: 18px; }

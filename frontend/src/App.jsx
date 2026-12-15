@@ -379,7 +379,7 @@ export default function App() {
           <a className="wordmark" href="#top">
             Oh My <em>Roadmap</em>
           </a>
-          {phone && <MenuButton open={menuOpen} onToggle={toggleMenu} />}
+          {phone && !timer && <MenuButton open={menuOpen} onToggle={toggleMenu} />}
           {!phone && (<>
           <nav className="nav-links" aria-label="Principal">
             {/* "Roadmaps" abre a lista e fica marcado só nela; "Hoje" e "Progresso" são atalhos da tela principal. */}
