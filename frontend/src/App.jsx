@@ -11,6 +11,9 @@ import TodayCard from './components/TodayCard.jsx'
 import SessionTimer from './components/SessionTimer.jsx'
 import RoadmapList from './components/RoadmapList.jsx'
 import ActivateDialog from './components/ActivateDialog.jsx'
+import PhoneMenu, { MenuButton } from './components/PhoneMenu.jsx'
+import usePhone from './usePhone.js'
+import { menuValues } from './mobile.js'
 import { newRoadmapPlan } from './roadmaps.js'
 import { errorText, openWithFreshPlan } from './roadmapForm.js'
 import { unlockAudio } from './alarm.js'
@@ -343,14 +346,41 @@ export default function App() {
   const activeRoadmap = roadmaps?.find((r) => r.status === 'active') || null
   const onList = view === 'list' && !timer
   const listToday = plan?.today || localIso()
+  const openEditing = () => openWithFreshPlan(loadMain, () => setEditing(true))
+
+  // #49: no celular o topo tem só o logo e o botão de menu. O menu carrega a lista para mostrar "N roadmaps".
+  const phone = usePhone()
+  const [menuOpen, setMenuOpen] = useState(false)
+  if (menuOpen && (!phone || timer)) setMenuOpen(false)
+  const closeMenu = useCallback(() => setMenuOpen(false), [])
+  const toggleMenu = () => {
+    if (!menuOpen) loadRoadmaps()
+    setMenuOpen(!menuOpen)
+  }
+  const busyTop = !plan || Boolean(timer)
+  const timeline = plan && <Timeline plan={plan} roadmap={roadmap} agenda={agenda} onOpenNode={setOpenNodeId} />
+  const todayCard = (
+    <TodayCard
+      agenda={agenda}
+      error={agendaError}
+      onRetry={retryAgenda}
+      onStart={startSession}
+      onMarkDone={(item) => setStatus(item.id, toggleStatus(item))}
+      onToggle={(item) => setStatus(item.id, toggleStatus(item))}
+      onEdit={openEditing}
+      onImport={openImport}
+    />
+  )
 
   return (
     <>
-      <header className="top-nav">
+      <header className={`top-nav${phone && menuOpen ? ' menu-open' : ''}`}>
         <div className="container nav-inner">
           <a className="wordmark" href="#top">
             Oh My <em>Roadmap</em>
           </a>
+          {phone && <MenuButton open={menuOpen} onToggle={toggleMenu} />}
+          {!phone && (<>
           <nav className="nav-links" aria-label="Principal">
             {/* "Roadmaps" abre a lista e fica marcado só nela; "Hoje" e "Progresso" são atalhos da tela principal. */}
             <a href="#roadmaps" aria-current={onList && !editing && !creating && !importing ? 'page' : undefined}>Roadmaps</a>
@@ -358,14 +388,14 @@ export default function App() {
             <a href="#top">Progresso</a>
           </nav>
           <div className="nav-actions">
-            <button className="btn btn-outline" type="button" onClick={openImport} disabled={!plan || Boolean(timer)}>
+            <button className="btn btn-outline" type="button" onClick={openImport} disabled={busyTop}>
               Importar roadmap
             </button>
-            <button className="btn btn-primary" type="button" onClick={openCreate} disabled={!plan || Boolean(timer)}>
+            <button className="btn btn-primary" type="button" onClick={openCreate} disabled={busyTop}>
               Novo roadmap
             </button>
             <button className="btn-icon" type="button" aria-label="Editar roadmap" title="Editar roadmap"
-              aria-expanded={editing} onClick={() => openWithFreshPlan(loadMain, () => setEditing(true))} disabled={!plan || Boolean(timer)}>
+              aria-expanded={editing} onClick={openEditing} disabled={busyTop}>
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
                 strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <circle cx="12" cy="12" r="3" />
@@ -373,8 +403,20 @@ export default function App() {
               </svg>
             </button>
           </div>
+          </>)}
         </div>
       </header>
+      {phone && menuOpen && (
+        <PhoneMenu
+          values={menuValues({ roadmaps, summary, agenda })}
+          onList={onList && !editing && !creating && !importing}
+          disabled={busyTop}
+          onClose={closeMenu}
+          onEdit={openEditing}
+          onImport={openImport}
+          onCreate={openCreate}
+        />
+      )}
 
       {timer && (
         <main id="top" className="session-main">
@@ -398,7 +440,7 @@ export default function App() {
             roadmaps={roadmaps}
             today={listToday}
             error={listError}
-            onEdit={() => openWithFreshPlan(loadMain, () => setEditing(true))}
+            onEdit={openEditing}
             onOpen={() => go('#top')}
             onActivate={askActivate}
             onNew={openCreate}
@@ -415,16 +457,8 @@ export default function App() {
           </div>
         )}
         {summary && <Hero summary={summary} plan={plan} agenda={agenda} streak={streak} onLog={() => openSession()} />}
-        {plan && <Timeline plan={plan} roadmap={roadmap} agenda={agenda} onOpenNode={setOpenNodeId} />}
-        <TodayCard
-          agenda={agenda}
-          error={agendaError}
-          onRetry={retryAgenda}
-          onStart={startSession}
-          onMarkDone={(item) => setStatus(item.id, toggleStatus(item))}
-          onToggle={(item) => setStatus(item.id, toggleStatus(item))}
-          onImport={openImport}
-        />
+        {/* #49: no celular o "Estudo de hoje" vem antes da timeline. */}
+        {phone ? <>{todayCard}{timeline}</> : <>{timeline}{todayCard}</>}
         <footer className="footer">
           <div className="container">Objetivo: {summary?.objective}</div>
         </footer>
