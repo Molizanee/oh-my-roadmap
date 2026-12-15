@@ -52,7 +52,7 @@ Você precisa do Docker com Compose 2.23.1 ou mais novo. O app lê a conexão co
 docker compose up -d --build
 ```
 
-Abra `http://127.0.0.1:3333`. O Compose sobe o app e um banco `postgres:17-alpine`. O banco não publica porta no host. As senhas são geradas no primeiro start e ficam num volume do Docker, então não há senha no repositório nem no `.env`.
+Abra `http://127.0.0.1:3333`. O Compose sobe o app e um banco `postgres:17-alpine`. O banco não publica porta no host. As senhas são geradas no primeiro start e ficam num volume do Docker, então não há senha no repositório nem no `.env`. No primeiro start o app traz um roadmap de exemplo. Edite esse ou crie o seu em Novo roadmap.
 
 Os dados ficam no volume `my-own-roadmap-sh_pg-data`. Reiniciar ou reconstruir não apaga nada. Nunca rode `docker compose down -v`: isso apaga os volumes.
 
@@ -170,7 +170,7 @@ flowchart LR
 - **`main` protegida.** Um ruleset do repositório exige pull request para toda mudança, bloqueia force push e exclusão da branch e bloqueia o merge com alertas do CodeQL de severidade alta.
 - **Checagens automáticas em todo pull request.** Testes do backend contra um Postgres descartável, build e testes do frontend, CodeQL e SonarCloud. Os problemas são corrigidos no código; nada é marcado como falso positivo para a checagem passar.
 - **Permissões separadas.** Os agentes de revisão e de QA relatam os achados; as correções voltam para os engenheiros, que só escrevem código nas próprias branches.
-- **Público e seguro por padrão.** Nenhum segredo no repositório. Os prints usam dados de exemplo, os dados de teste são fictícios, e os bancos de teste são criados a cada rodada e apagados depois.
+- **Público e seguro por padrão.** Nenhum segredo no repositório. Os prints usam dados de exemplo. No CI, os testes nunca tocam no banco de produção: cada rodada sobe o próprio Postgres descartável, que deixa de existir no fim.
 - **Memória e decisões compartilhadas.** As decisões de produto são escritas uma vez nas issues e no canal do time e reaproveitadas por todos os agentes, para a mesma pergunta não ser feita duas vezes.
 
 ## Licença
