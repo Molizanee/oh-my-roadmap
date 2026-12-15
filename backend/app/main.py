@@ -439,8 +439,11 @@ def _https_link(value: str) -> str:
     value = _link_size(_no_nul(value)).strip()
     if not value:
         return ""
-    parts = urlsplit(value)
-    if (not value.startswith("https://") or not parts.hostname
+    try:
+        host = urlsplit(value).hostname
+    except ValueError:  # "https://[abc": sem isso, a resposta sairia com o texto em inglês do Python
+        host = None
+    if (not value.startswith("https://") or not host
             or any(c.isspace() or ord(c) < 32 or ord(c) == 127 for c in value)):
         raise PydanticCustomError("invalid_link", LINK_RULE)
     return value

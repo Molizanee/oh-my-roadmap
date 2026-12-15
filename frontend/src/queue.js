@@ -15,6 +15,11 @@ export const HOURS_RULE = 'Use um valor entre 0,5 e 99 h.'
 export const SAVE_FAILED_NOTHING = 'Não deu para salvar esta mudança. Nada foi alterado.'
 export const SAVE_LOST =
   'Não deu para salvar esta mudança nem confirmar o que ficou salvo. A lista abaixo mostra o que está salvo agora.'
+export const SAVE_UNKNOWN =
+  'Sem resposta do servidor. Não deu para confirmar se esta mudança foi salva.'
+export const SAVE_LIMIT_MS = 10000 // sem resposta depois disso, o pedido é abandonado e a tela avisa
+export const READ_LIMIT_MS = 5000
+export const LEAVE_SLOW_MS = 4000 // saindo da tela: depois disso aparece "Sair agora"
 export const LOCKED_NOTE = 'Sessão aberta no timer. Termine a sessão para remover ou mudar as horas.'
 export const LOCKED_SHEET_NOTE =
   'Este item está com uma sessão aberta no timer. Termine ou cancele a sessão para mudar as horas ou remover o item.'
@@ -208,17 +213,30 @@ export function removeItemDialog(item, studiedMin = item.studied_min) {
 // novo. `job` devolve { status, result }. `show` recebe o estado da tela; `field: true` diz que só há
 // campo de horas salvando, e aí os outros botões continuam ligados. Se um salvamento falha com outro na
 // fila, o aviso da falha aparece no fim, mesmo que o outro dê certo.
+//   busy()  há salvamento pendente?
+//   idle()  espera a fila terminar; true se tudo o que estava pendente foi salvo
+//   failed()  o último aviso na tela é de falha?
+//   read()  busca a fila do servidor; null se um salvamento ou outra busca passou na frente, porque aí a
+//           resposta pode ser de antes da mudança e traria o valor antigo de volta
 export function saveLine(show) {
   const waiting = []
   let tail = Promise.resolve()
   let failure = null
+  let allSaved = true
+  let version = 0 // muda a cada salvamento que entra ou termina e a cada busca
   const saving = () => show({ kind: 'saving', field: waiting.every(Boolean) })
-  return (job, field = false) => {
-    if (!waiting.length) failure = null
+  const save = (job, field = false) => {
+    if (!waiting.length) {
+      failure = null
+      allSaved = true
+    }
     waiting.push(field)
+    version += 1
     saving()
     const turn = tail.then(job).then(({ status, result }) => {
       waiting.shift()
+      version += 1
+      if (status.kind !== 'saved') allSaved = false
       if (status.kind === 'error') failure = status
       if (waiting.length) saving()
       else show(failure || status)
@@ -226,6 +244,90 @@ export function saveLine(show) {
     })
     tail = turn.catch(() => {})
     return turn
+  }
+  const busy = () => waiting.length > 0
+  const failed = () => !busy() && failure !== null
+  const idle = async () => {
+    while (waiting.length) await tail
+    return allSaved
+  }
+  const read = async (fetchQueue) => {
+    version += 1
+    const mine = version
+    const answer = await fetchQueue().then((out) => ({ out }), (error) => ({ error }))
+    if (mine !== version || busy()) return null
+    if (answer.error) throw answer.error
+    return answer.out
+  }
+  return Object.assign(save, { busy, failed, idle, read })
+}
+
+// Chama a rota com tempo limite: sem resposta em `ms`, o pedido é cancelado e vira uma falha sem status,
+// como a queda da rede.
+export async function limited(call, ms) {
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), ms)
+  try {
+    return await call(ctrl.signal)
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+// Sair da tela com salvamento pendente: espera a fila `line` terminar. Salvou tudo: chama `go`. Falhou
+// (agora ou logo antes de sair): chama `stay` e a pessoa continua na tela com o aviso; pedir para sair de
+// novo com o aviso na tela sai. `show` recebe o estado do aviso: '' (nada),
+// 'waiting' (salvando antes de sair), 'slow' (demorando: dá para sair agora) ou 'failed'.
+export function exitDoor(line, show, slowMs = LEAVE_SLOW_MS) {
+  let now = null // a saída que está esperando
+  let last = null
+  let view = ''
+  const set = (next) => {
+    view = next
+    show(next)
+  }
+  const end = (next) => {
+    clearTimeout(now?.timer)
+    now = null
+    set(next)
+  }
+  const leave = async (go, stay = null) => {
+    if (now) { // já está saindo: um link do topo muda o destino; Voltar e Esc repetidos não fazem nada
+      if (stay) now.go = go
+      return
+    }
+    if (!line.busy()) {
+      if (line.failed() && view !== 'failed') {
+        last = { go, stay }
+        set('failed')
+        stay?.()
+        return
+      }
+      set('')
+      go()
+      return
+    }
+    const mine = { go, stay, timer: setTimeout(() => set('slow'), slowMs) }
+    now = mine
+    last = mine
+    set('waiting')
+    const ok = await line.idle()
+    if (now !== mine) return // saiu pelo "Sair agora"
+    end(line.failed() ? 'failed' : '')
+    if (ok) mine.go()
+    else mine.stay?.()
+  }
+  return {
+    leave,
+    force() { // "Sair agora" e "Sair assim mesmo"
+      end('')
+      last.go()
+    },
+    again: () => leave(last.go, last.stay),
+    cancel() {
+      clearTimeout(now?.timer)
+      now = null
+    },
   }
 }
 
@@ -247,7 +349,8 @@ export function oneAtATime() {
 
 // O que a tela faz depois de uma falha. O servidor respondeu com erro: nada foi gravado (a transação
 // volta), então "Tentar de novo" repete o pedido. Sem resposta: recarrega a fila e diz que não deu para
-// confirmar (repetir poderia criar o item duas vezes).
+// confirmar. Repetir é seguro no que grava o mesmo valor; criar item ou tópico nunca repete (a tela passa
+// `retry: false`), porque poderia criar duas vezes.
 export function failureView(error) {
   const detail = error?.detail
   if (error?.status === 409 && detail?.reason === 'confirm') {
@@ -264,7 +367,7 @@ export function failureView(error) {
     return { kind: 'message', message: message || SAVE_FAILED_NOTHING, reload: false, retry: false }
   }
   if (error?.status) return { kind: 'message', message: SAVE_FAILED_NOTHING, reload: false, retry: true }
-  return { kind: 'message', message: SAVE_LOST, reload: true, retry: false }
+  return { kind: 'message', message: SAVE_LOST, reload: true, retry: true }
 }
 
 // ---------------------------------------------------------------- previsão
