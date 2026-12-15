@@ -411,6 +411,8 @@ ITEMS_LIMIT = "Limite de 3.000 itens por roadmap."
 LINK_RULE = "Use um link que comece com https://"
 LINK_MAX = 2000
 LINK_TOO_LONG = "O link pode ter até 2.000 caracteres."
+# O limite é conferido em _link_size, com a mensagem em português; aqui ele só aparece no /docs.
+LINK_SCHEMA = Field(json_schema_extra={"maxLength": LINK_MAX})
 
 
 def _no_nul(value: str) -> str:
@@ -469,9 +471,6 @@ def _roadmap_sh_link(value: str) -> str:
         raise PydanticCustomError("invalid_link", ROADMAP_SH_RULE)
     return value
 
-
-# O limite dos links é conferido nas funções acima, com a mensagem em português; aqui ele só aparece no /docs.
-LINK_SCHEMA = Field(json_schema_extra={"maxLength": LINK_MAX})
 
 # Nome de trilha ou tópico: 1 a 120 caracteres depois de tirar os espaços das pontas.
 Name = Annotated[str, AfterValidator(_title(120, NAME_RULE))]
