@@ -15,6 +15,14 @@
 .session-adjust:focus-visible { outline: 2px solid var(--color-ink); outline-offset: 2px; }
 .session-adjust[aria-disabled="true"] { color: var(--color-muted-soft); border-color: var(--color-hairline); cursor: default; }
 
+/* Relógio de 6 caracteres (100:00 ou mais): a linha cresce para os dois lados e os botões se afastam, sem
+   passar por cima do número. Com 5 caracteres, ela fica com a largura da barra, como no Paper. */
+@media (min-width: 641px) {
+  .session-clock-row {
+    grid-template-columns: auto minmax(max-content, 1fr) auto; align-self: center; width: max-content; min-width: 100%;
+  }
+}
+
 @media (max-width: 640px) {
   .session-clock-row {
     grid-template-columns: 1fr 1fr; grid-template-areas: "clock clock" "minus plus"; gap: var(--spacing-sm);

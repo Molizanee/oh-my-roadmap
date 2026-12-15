@@ -51,8 +51,9 @@
   .dur-pop { right: auto; left: 0; }
 }
 
-/* Celular: folha de baixo, linhas de 52px, botões de 48px e campo de 16px (o iPhone não dá zoom). */
+/* Celular: botão de 44px, folha de baixo, linhas de 52px, botões de 48px e campo de 16px (o iPhone não dá zoom). */
 @media (max-width: 640px) {
+  .dur-trigger { height: 44px; }
   .dur-backdrop { background: rgba(12, 10, 9, 0.25); }
   .dur-pop {
     position: fixed; top: auto; left: 0; right: 0; bottom: 0; width: auto; max-height: 85vh; overflow-y: auto;
