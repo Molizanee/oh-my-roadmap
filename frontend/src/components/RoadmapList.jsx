@@ -84,7 +84,7 @@ function PausedCard({ r, today, onActivate }) {
 }
 
 // Tela "Seus roadmaps" (MOL-92): o ativo primeiro, depois os pausados. Sem excluir nem arquivar.
-export default function RoadmapList({ roadmaps, today, error, onEdit, onOpen, onActivate, onNew }) {
+export default function RoadmapList({ roadmaps, today, error, onEdit, onOpen, onActivate, onNew, onImport, busy }) {
   return (
     <section className="rl container" aria-labelledby="rl-title">
       <p className="caption-upper rl-count">Roadmaps · {roadmaps ? roadmaps.length : '…'} no total</p>
@@ -106,7 +106,7 @@ export default function RoadmapList({ roadmaps, today, error, onEdit, onOpen, on
               <p className="rl-sub">Ao gerar a timeline, você escolhe se ele vira o ativo.</p>
             </div>
             <div className="rl-actions">
-              <button type="button" className="btn-text rl-link" aria-disabled="true" title="Em breve">Importar roadmap</button>
+              <button type="button" className="btn-text rl-link" onClick={onImport} disabled={busy}>Importar roadmap</button>
               <button type="button" className="btn btn-outline" onClick={onNew}>+ Novo roadmap</button>
             </div>
           </li>

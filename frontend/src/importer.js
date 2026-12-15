@@ -60,6 +60,39 @@ export function pasteError(text) {
   return textBytes(text || '') > FILE_MAX ? TOO_BIG : ''
 }
 
+export const EMPTY_PASTE = 'Cole o texto com os tópicos para continuar.'
+export const EMPTY_LINK = 'Cole o link do roadmap.sh para continuar.'
+
+// Por que o "Continuar" está desligado nas abas de texto (texto vazio, só com espaço ou NBSP, ou sem
+// link). Na aba Arquivo a área de soltar já explica. Link inválido já mostra o próprio erro.
+export function sourceHint(tab, paste, link) {
+  if (tab === 'file') return ''
+  if (!(paste || '').trim()) return EMPTY_PASTE
+  if (tab === 'link' && !(link || '').trim()) return EMPTY_LINK
+  return ''
+}
+
+// ---------------------------------------------------------------- passo 1: link do roadmap.sh (PR E)
+// O app só guarda o link nos tópicos sem link próprio: nunca acessa, baixa nem lê o roadmap.sh.
+
+export const ROADMAP_SH_PREFIX = 'https://roadmap.sh/'
+export const ROADMAP_LINK_MAX = 2000
+export const NOT_ROADMAP_SH =
+  'Este link não é do roadmap.sh. Use um link como https://roadmap.sh/exemplo, ou cole o texto na aba "Colar texto".'
+
+// Mesma regra do servidor: https://roadmap.sh/..., até 2000 caracteres, sem espaço nem caractere de
+// controle. Vazio não é erro (o campo só pede o link); `roadmapLinkOk` diz se dá para continuar.
+export function roadmapLinkError(value) {
+  const link = (value || '').trim()
+  if (!link) return ''
+  const bad = !link.startsWith(ROADMAP_SH_PREFIX) || link.length > ROADMAP_LINK_MAX || /[\s\p{Cc}]/u.test(link)
+  return bad ? NOT_ROADMAP_SH : ''
+}
+
+export function roadmapLinkOk(value) {
+  return Boolean((value || '').trim()) && !roadmapLinkError(value)
+}
+
 export const APPLY_UNKNOWN =
   'Não deu para confirmar se a importação foi gravada. Veja o roadmap antes de importar de novo.'
 

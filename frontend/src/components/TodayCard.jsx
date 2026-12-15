@@ -1,6 +1,6 @@
 import { fmtMin } from '../api.js'
 import {
-  actionFor, capitalize, firstDayLabel, goalMetSummary, isClosed, itemLink, itemMeta, longDate, needsMarkDone,
+  actionFor, capitalize, firstDayLabel, goalMetSummary, isClosed, itemLink, itemLinkLabel, itemMeta, longDate, needsMarkDone,
   nextDaySummary, notStartedSummary, notStartedTitle, studySummary, studyTitle, todayView,
 } from '../today.js'
 
@@ -86,7 +86,7 @@ function ItemLink({ item }) {
   return (
     <a className={`today-item-link${isClosed(item) ? ' closed' : ''}`} href={href} target="_blank"
       rel="noopener noreferrer" title={href}>
-      Abrir link
+      {itemLinkLabel(href)}
       <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
         <path d="M4 2h6v6M10 2L3 9" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
       </svg>

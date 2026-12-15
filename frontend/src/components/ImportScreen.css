@@ -25,8 +25,6 @@
   background: var(--color-surface); font: inherit; font-size: 15px; color: var(--color-ink); cursor: pointer;
 }
 .im-tab.on { background: var(--color-ink); border-color: var(--color-ink); color: var(--on-dark); }
-.im-tab.off { color: var(--color-muted); cursor: not-allowed; }
-.im-soon { font-size: 12px; margin-left: 4px; }
 
 .im-drop {
   display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 40px 24px; text-align: center;
@@ -37,6 +35,11 @@
 .im-drop .btn { margin-top: 8px; }
 .im-textarea { width: 100%; min-height: 240px; resize: vertical; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 14px; line-height: 20px; }
 .im-paste { display: flex; flex-direction: column; gap: 8px; }
+.im-link-row { display: flex; gap: 12px; align-items: stretch; flex-wrap: wrap; }
+.im-link-input { flex: 1 1 260px; min-width: 0; }
+.im-open { display: inline-flex; align-items: center; gap: 8px; text-decoration: none; white-space: nowrap; }
+.im-open.off { color: var(--color-muted); opacity: 0.6; cursor: default; }
+.im-topics-label { margin-top: 12px; }
 
 .im-file {
   display: flex; align-items: center; gap: 14px; padding: 14px 20px; background: var(--color-surface);

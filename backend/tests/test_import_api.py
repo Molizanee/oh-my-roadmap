@@ -56,9 +56,13 @@ def test_body_of_exactly_1_mb_passes_the_limit(client):
     assert r.json() == {"detail": "O conteúdo passa de 256 KB."}
 
 
+TOO_BIG = {"detail": "O conteúdo passa de 1 MB."}
+
+
 def test_body_over_1_mb_is_413_with_content_length(client):
     r = client.post("/api/import/parse", content=padded(MB + 1), headers={"content-type": "application/json"})
     assert r.status_code == 413
+    assert r.json() == TOO_BIG
 
 
 def test_body_over_1_mb_is_413_when_chunked(client):
@@ -70,12 +74,23 @@ def test_body_over_1_mb_is_413_when_chunked(client):
 
     r = client.post("/api/import/parse", content=chunks(), headers={"content-type": "application/json"})
     assert r.status_code == 413
+    assert r.json() == TOO_BIG
 
 
 def test_limit_holds_for_other_routes_and_get_still_works(client):
     big = {"title": "x" * (MB + 1)}
-    assert client.post("/api/sections", json=big).status_code == 413
+    r = client.post("/api/sections", json=big)
+    assert r.status_code == 413
+    assert r.json() == TOO_BIG
     assert client.get("/api/sections").status_code == 200
+
+
+def test_other_http_errors_keep_the_default_shape(client):
+    r = client.get("/api/rota-que-nao-existe")
+    assert r.status_code == 404
+    assert r.json() == {"detail": "Not Found"}
+    r = client.delete("/api/import/parse")
+    assert r.status_code == 405
 
 
 # ---------------------------------------------------------------- parse
@@ -387,3 +402,92 @@ def test_new_roadmap_item_limit(client):
     r = client.post("/api/roadmaps", json=new_body(sections=[{"title": "A", "topics": topics}]))
     assert r.status_code == 422
     assert r.json()["detail"] == "Limite de 3.000 itens por roadmap."
+
+
+# ---------------------------------------------------------------- link do roadmap.sh (PR E)
+# O link é inventado ("exemplo"); o app só guarda o link e nunca acessa o site.
+
+RS = "https://roadmap.sh/exemplo"
+
+
+def test_parse_with_roadmap_link_fills_topics_without_own_link(client):
+    text = f"# Seção A\n- Tópico 1\n- [Tópico 2]({LINK})\n# Seção B\n- Tópico 3\n"
+    out = ok(client.post("/api/import/parse", json={"kind": "text", "content": text, "source_url": RS}))
+    urls = [t["url"] for s in out["sections"] for t in s["topics"]]
+    assert urls == [RS, LINK, RS]
+
+
+def test_parse_without_roadmap_link_keeps_topics_without_link(client):
+    out = ok(client.post("/api/import/parse", json={"kind": "text", "content": "- Tópico 1", "source_url": ""}))
+    assert out["sections"][0]["topics"][0]["url"] is None
+
+
+@pytest.mark.parametrize("bad", [
+    "http://roadmap.sh/exemplo",
+    "https://roadmap.sh",
+    "https://exemplo.invalid/roadmap.sh/x",
+    "https://roadmap.sh.exemplo.invalid/x",
+    "https://roadmap.sh@exemplo.invalid/x",
+    "https://roadmap.sh:8443/x",
+    "https://ROADMAP.SH/x",
+    " https://roadmap.sh/exemplo",
+    "https://roadmap.sh/a b",
+    "https://roadmap.sh/a\tb",
+    "https://roadmap.sh/a\nb",
+    "https://roadmap.sh/a\x7fb",
+    "https://roadmap.sh/a b",
+    "javascript:alert(1)//https://roadmap.sh/",
+    "https://roadmap.sh/" + "a" * 2000,
+])
+def test_parse_refuses_a_link_that_is_not_roadmap_sh(client, bad):
+    before = counts()
+    r = client.post("/api/import/parse", json={"kind": "text", "content": "- Tópico 1", "source_url": bad})
+    assert r.status_code == 422, bad
+    [error] = r.json()["detail"]  # a resposta não ecoa o link recebido
+    assert error["loc"] == ["body", "source_url"]
+    assert set(error) == {"type", "loc", "msg"}
+    assert error["msg"] in {f"Value error, {main.ROADMAP_SH_RULE}", "String should have at most 2000 characters"}
+    assert counts() == before
+
+
+@pytest.mark.parametrize("raw", ['"https://roadmap.sh/a\\u0000b"', '"https://roadmap.sh/a\\ud800"'])
+def test_parse_refuses_nul_and_surrogate_in_the_link(client, raw):
+    r = send(client, "POST", "/api/import/parse", '{"kind": "text", "content": "- T", "source_url": %s}' % raw)
+    assert r.status_code == 422
+    assert "roadmap.sh/a" not in r.text
+
+
+def test_roadmap_link_is_saved_in_the_imported_items(client):
+    text = f"# Seção A\n- Tópico 1\n- [Tópico 2]({LINK})\n"
+    out = ok(client.post("/api/import/parse", json={"kind": "text", "content": text, "source_url": RS}))
+    items = [{"title": t["title"], "hours": t["hours"], "url": t["url"]} for t in out["sections"][0]["topics"]]
+    sent = {"roadmap_id": out["roadmap_id"], "sections": [
+        {"title": "Seção A", "target": {"type": "new_section"}, "items": items}]}
+    track = ok(client.post("/api/import/apply", json=sent), 201)["sections"][-1]
+    rows = items_of(track["nodes"][0]["id"])
+    assert [(r["title"], r["source_url"]) for r in rows] == [("Tópico 1", RS), ("Tópico 2", LINK)]
+
+
+HTTP_CLIENTS = {"http", "httpx", "requests", "aiohttp", "urllib3", "socket", "ssl", "ftplib", "smtplib", "webbrowser",
+                "urllib.request", "http.client"}
+
+
+def test_the_backend_never_requests_a_site():
+    """#47: o app não acessa o roadmap.sh (nem outro site). Nenhum módulo do app importa cliente
+    HTTP, socket ou urllib.request; o único uso de urllib é o urllib.parse, que só lê o texto."""
+    import ast
+    from pathlib import Path
+
+    app_dir = Path(main.__file__).parent
+    found = []
+    for path in sorted(app_dir.glob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            names = []
+            if isinstance(node, ast.Import):
+                names = [a.name for a in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
+                names = [node.module] + [f"{node.module}.{a.name}" for a in node.names]
+            found += [(path.name, n) for n in names if n in HTTP_CLIENTS or n.split(".")[0] in HTTP_CLIENTS]
+    assert found == []
+    for path in sorted(app_dir.glob("*.py")):
+        assert "urlopen" not in path.read_text(encoding="utf-8"), path.name

@@ -144,6 +144,23 @@ def test_summary_rule():
     ]
 
 
+def test_summary_with_only_chapters_makes_each_chapter_a_topic():
+    out = parse("text", "Livro de exemplo\nCapítulo 1 Início .... 3\nCapítulo 2 Meio 20\n3 Fim\n")
+    assert out["title"] == "Livro de exemplo"
+    assert titles(out) == [("Sem seção", ["Capítulo 1 Início", "Capítulo 2 Meio", "3 Fim"])]
+    assert out["warnings"] == []
+    out = parse("text", "Capítulo 1 Início\nCapítulo 2 Meio\n")
+    assert out["title"] is None
+    assert titles(out) == [("Sem seção", ["Capítulo 1 Início", "Capítulo 2 Meio"])]
+    # Com duas linhas antes dos capítulos, nenhuma vira título: todas são tópicos.
+    out = parse("text", "Prefácio\nIntrodução\nCapítulo 1 Início\n")
+    assert out["title"] is None
+    assert titles(out) == [("Sem seção", ["Prefácio", "Introdução", "Capítulo 1 Início"])]
+    # Um capítulo com subitem mantém a regra de seção (e o vazio fica de fora com aviso).
+    out = parse("text", "Capítulo 1 Início\n1.1 Tópico um\nCapítulo 2 Meio\n")
+    assert titles(out) == [("Capítulo 1 Início", ["1.1 Tópico um"])]
+
+
 def test_summary_without_sections_goes_to_sem_secao():
     out = parse("text", "Tópico 1\nTópico 2\n")
     assert titles(out) == [("Sem seção", ["Tópico 1", "Tópico 2"])]
