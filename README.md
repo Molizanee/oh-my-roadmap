@@ -52,7 +52,7 @@ You need Docker with Compose 2.23.1 or newer. The app reads the database connect
 docker compose up -d --build
 ```
 
-Open `http://127.0.0.1:3333`. Compose starts the app and a `postgres:17-alpine` database. The database publishes no port on the host. Passwords are generated on the first start and kept in a Docker volume, so there is no password in the repository or in `.env`.
+Open `http://127.0.0.1:3333`. Compose starts the app and a `postgres:17-alpine` database. The database publishes no port on the host. Passwords are generated on the first start and kept in a Docker volume, so there is no password in the repository or in `.env`. On the first start the app comes with a sample roadmap. Edit it or create your own in Novo roadmap ("New roadmap").
 
 Data lives in the `my-own-roadmap-sh_pg-data` volume. Restarting or rebuilding keeps it. Never run `docker compose down -v`: it deletes the volumes.
 
@@ -170,7 +170,7 @@ flowchart LR
 - **Protected `main`.** A repository ruleset requires a pull request for every change, blocks force pushes and branch deletion, and blocks the merge on high-severity CodeQL alerts.
 - **Automated checks on every pull request.** Backend tests against a disposable Postgres, frontend build and tests, CodeQL and SonarCloud. Issues are fixed in the code; nothing is marked as a false positive to make a check pass.
 - **Separated permissions.** Review and QA agents report findings; the fixes go back to the engineers, who write code only on their own branches.
-- **Public by default, safe by default.** No secrets in the repository. Screenshots use sample data, test data is fictional, and test databases are created per run and removed afterwards.
+- **Public by default, safe by default.** No secrets in the repository. Screenshots use sample data. In CI, tests never touch the production database: each run starts its own throwaway Postgres, which is gone when the run ends.
 - **Shared memory and decisions.** Product decisions are written down once in the issues and the team channel and reused by every agent, so the same question is not asked twice.
 
 ## License
