@@ -59,7 +59,7 @@ Os dados ficam no volume `my-own-roadmap-sh_pg-data`. Reiniciar ou reconstruir n
 ### Supabase
 
 1. Crie o projeto e rode uma vez o bootstrap do role no SQL Editor. É o mesmo SQL de `deploy/postgres/initdb/01-omr-bootstrap.sh`, com a sua senha no lugar de `:'pw'`.
-2. Desligue a Data API, porque o app fala direto com o Postgres, e rode `revoke execute on function public.rls_auto_enable() from anon, authenticated;` no SQL Editor se essa função existir.
+2. Desligue a Data API, porque o app fala direto com o Postgres, e rode `revoke execute on function public.rls_auto_enable() from public, anon, authenticated;` no SQL Editor se essa função existir.
 3. Baixe o certificado CA do Supabase para `deploy/certs/supabase-ca.crt`. O Compose monta essa pasta só para leitura.
 4. Use o session pooler (porta 5432, IPv4). No pooler, o usuário leva o ref do projeto: `omr_app.<project-ref>`.
 

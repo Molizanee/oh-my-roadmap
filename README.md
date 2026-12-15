@@ -59,7 +59,7 @@ Data lives in the `my-own-roadmap-sh_pg-data` volume. Restarting or rebuilding k
 ### Supabase
 
 1. Create a project and run the role bootstrap once in the SQL Editor. It is the same SQL as `deploy/postgres/initdb/01-omr-bootstrap.sh`, with your own password in place of `:'pw'`.
-2. Turn off the Data API, because the app talks to Postgres directly, and run `revoke execute on function public.rls_auto_enable() from anon, authenticated;` in the SQL Editor if that function exists.
+2. Turn off the Data API, because the app talks to Postgres directly, and run `revoke execute on function public.rls_auto_enable() from public, anon, authenticated;` in the SQL Editor if that function exists.
 3. Download the Supabase CA certificate to `deploy/certs/supabase-ca.crt`. Compose mounts that folder read-only.
 4. Use the session pooler (port 5432, IPv4). On the pooler, the user includes the project ref: `omr_app.<project-ref>`.
 

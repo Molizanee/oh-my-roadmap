@@ -61,7 +61,7 @@ apaga nada. Nunca rode `docker compose down -v`: isso apaga os volumes. O nome d
 1. Crie o projeto (plano free serve) e, no SQL Editor, rode uma vez o bootstrap do role
    (mesmo SQL de `deploy/postgres/initdb/01-omr-bootstrap.sh`, com a sua senha no lugar de `:'pw'`).
 2. Desligue a Data API (Project Settings, Data API), já que o app fala direto com o Postgres, e rode
-   `revoke execute on function public.rls_auto_enable() from anon, authenticated;` se ela existir.
+   `revoke execute on function public.rls_auto_enable() from public, anon, authenticated;` se ela existir.
 3. Baixe o certificado CA do Supabase (Database Settings, SSL Configuration) para
    `deploy/certs/supabase-ca.crt`. O compose monta essa pasta em `/etc/omr/certs` (só leitura).
    O certificado é público; mesmo assim a pasta fica fora do git.
@@ -268,8 +268,8 @@ Antes de subir um corte no banco real, faça um backup do Postgres: o sync apaga
 ## Plano, tipos de dia e metas
 
 O plano vive no banco (tabelas `roadmaps`, `day_types`, `day_type_goals` e `plan_periods`, criadas
-pela migração 0002) e muda pela API ou pela tela de metas, nunca pelo repo. O repo é público e não
-guarda segredos. Num banco novo, o start cria um plano de exemplo de 12 semanas a partir de
+pela migração 0002) e muda pela tela Editar roadmap ou pela API, nunca pelo repo. O repo é público
+e não guarda segredos. Num banco novo, o start cria um plano de exemplo de 12 semanas a partir de
 hoje, sem nenhum período.
 
 - **Tipos de dia:** Trabalho e faculdade (padrão), Trabalho sem faculdade, Férias do trabalho e Off.
@@ -290,16 +290,17 @@ hoje, sem nenhum período.
 ### Ajustar as datas do plano
 
 Um banco que já tinha conteúdo antes da migração 0002 (ou a primeira cópia de um SQLite antigo)
-recebe as datas do plano do autor. Para usar as suas, mude início, fim e fuso pelo `PUT /api/plan`
-(todos os campos são opcionais). O plano pode ter no máximo 3 anos. Exemplo com datas fictícias:
+recebe as datas do plano do autor. Para usar as suas, mude início e fim na tela Editar roadmap ou
+pelo `PUT /api/plan` (todos os campos são opcionais). O fuso muda só pela API. O plano pode ter no
+máximo 3 anos. Exemplo com datas fictícias:
 
 ```bash
 curl -X PUT http://127.0.0.1:3333/api/plan -H 'Content-Type: application/json' \
   -d '{"start_date": "2030-01-07", "end_date": "2030-03-31", "timezone": "America/Sao_Paulo"}'
 ```
 
-Os períodos (férias, dias off) mudam pelo `/api/periods`, e as metas pela tela ou pelo
-`PUT /api/day-types/{id}/goal`.
+Os períodos (férias, dias off) e as metas também mudam na tela Editar roadmap, ou pela API em
+`/api/periods` e `PUT /api/day-types/{id}/goal`.
 
 ## API
 
