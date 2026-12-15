@@ -187,7 +187,7 @@ export function goalLabel(day) {
   return fmtMin(day.goal_min)
 }
 
-/** Rótulo de um segmento Off na faixa: "Off, viagem 22 a 29 dez". */
+/** Rótulo de um segmento Off na faixa: "Off, viagem 19 a 26 mai". */
 export function offLabel(seg) {
   const name = seg.label && seg.label.toLowerCase() !== 'off' ? `Off, ${seg.label.toLowerCase()}` : 'Off'
   return `${name} ${rangeLabel(seg.from, seg.to)}`
