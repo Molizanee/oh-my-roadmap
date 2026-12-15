@@ -5,9 +5,9 @@ import { readFileSync } from 'node:fs'
 import { api } from '../src/api.js'
 import { linkError } from '../src/content.js'
 import {
-  HOURS_RULE, LEAVE_SLOW_MS, LOCKED_SHEET_NOTE, SAVE_FAILED_NOTHING, SAVE_LIMIT_MS, SAVE_LOST, editBody, exitDoor, failureView, findItem, finishText, finishesItem,
-  formErrors, hoursChanged, hoursDialog, hoursError, hoursInput, itemNameError, itemPhoneText, itemStatusText, leftText, limited,
-  nameCounter, nodeSizeText, oneAtATime, parseHours, removeItemDialog, removeNeedsConfirm, saveLine, stepHours, studiedText, totalsText,
+  HOURS_RULE, LEAVE_SLOW_MS, LIST_STALE, LOCKED_SHEET_NOTE, SAVE_FAILED_NOTHING, SAVE_LIMIT_MS, SAVE_LOST, editBody, exitDoor, failureView, findItem, finishText, finishesItem,
+  formDirty, formErrors, hoursChanged, hoursDialog, hoursError, hoursInput, itemNameError, itemPhoneText, itemStatusText, latestForecast, leftText, limited,
+  nameCounter, nodeSizeText, oneAtATime, parseHours, removeItemDialog, removeNeedsConfirm, saveLine, staleList, stepHours, studiedText, totalsText,
   visibleNodes,
 } from '../src/queue.js'
 
@@ -357,6 +357,102 @@ test('horas inválidas com outro envio pendente: "Sair sem salvar" ainda espera 
   assert.deepEqual([late.out, late.views.at(-1), late.stayed], [[], 'draft', 1])
 })
 
+test('formulário do item: só mudança que se perderia conta como não salva', () => {
+  const it = item({ url: 'https://exemplo.invalid/a' })
+  const form = { title: 'Item 1', hours: '2', url: 'https://exemplo.invalid/a' }
+  assert.equal(formDirty(form, it), false) // aberto sem mudança
+  assert.equal(formDirty({ ...form, title: ' Item 1 ', hours: '2,0' }, it), false) // o mesmo valor
+  for (const change of [{ title: 'Nome novo' }, { title: '' }, { hours: '3' }, { hours: '120' }, { hours: '' }, { url: '' }]) {
+    assert.equal(formDirty({ ...form, ...change }, it), true, JSON.stringify(change))
+  }
+  assert.equal(formDirty({ title: 'Nome', hours: '2', url: '' }, item({ title: ' Nome ' })), false) // nome antigo com espaço
+  // Item novo: o formulário vazio, com 1 h, não segura.
+  const blank = { title: '', hours: '1', url: '' }
+  assert.equal(formDirty(blank), false)
+  for (const change of [{ title: 'Item' }, { hours: '1,5' }, { url: 'https://exemplo.invalid/a' }]) {
+    assert.equal(formDirty({ ...blank, ...change }), true, JSON.stringify(change))
+  }
+})
+
+test('formulário com mudança não salva: se o envio falha, "Tentar de novo" salva e sai', async () => {
+  const t = doorway()
+  t.save(async () => FAILED) // enviando, o formulário não conta: quem segura é o salvamento
+  await t.leave()
+  assert.deepEqual([t.out, t.views.at(-1)], [[], 'failed'])
+  t.door.draft('form', () => {}) // a falha devolve a mudança ao formulário
+  t.save(async () => SAVED)
+  const again = t.door.again()
+  assert.equal(t.views.at(-1), 'waiting')
+  setTimeout(() => t.door.draft('form', null)) // a tela se redesenha com o valor salvo
+  await again
+  assert.deepEqual([t.out, t.views.at(-1)], [['editar'], ''])
+
+  // Sem tentar de novo: "Sair sem salvar" sai direto, sem um segundo aviso da mesma falha.
+  const gone = doorway()
+  await gone.save(async () => FAILED)
+  gone.door.draft('form', () => {})
+  gone.leave()
+  assert.deepEqual([gone.out, gone.views.at(-1)], [[], 'draft'])
+  gone.door.discard()
+  assert.deepEqual(gone.out, ['editar'])
+})
+
+test('previsão: se o último pedido falha a tela fica sabendo, e resposta antiga não passa por cima', async () => {
+  const shown = []
+  const ask = latestForecast((s, detail) => shown.push([s, detail]))
+  await ask(async () => 'primeira', 'a')
+  await ask(async () => { throw new Error('500') }, 'b')
+  assert.deepEqual(shown, [['primeira', 'a'], [null, 'b']])
+  await assert.doesNotReject(ask(() => limited((s) => new Promise((_resolve, reject) => {
+    s.addEventListener('abort', () => reject(s.reason))
+  }), 5), 'c')) // tempo esgotado
+  assert.deepEqual(shown.at(-1), [null, 'c'])
+
+  // O pedido antigo responde (ou falha) depois do novo: não muda nada.
+  const slow = deferred()
+  const older = ask(() => slow.promise, 'antigo')
+  await ask(async () => 'nova', 'novo')
+  slow.resolve('velha')
+  await older
+  assert.deepEqual(shown.at(-1), ['nova', 'novo'])
+  const late = deferred()
+  const failing = ask(async () => { await late.promise; throw new Error('500') }, 'antigo')
+  await ask(async () => 'mais nova', 'novo')
+  late.resolve()
+  await failing
+  assert.deepEqual(shown.at(-1), ['mais nova', 'novo'])
+  assert.equal(shown.length, 5)
+
+  assert.match(SCREEN, /setForecastFailed\(!s\)\n\s+setSummary\(s\)/)
+  assert.match(SCREEN, /Não deu para atualizar a previsão\. <button[^>]*onClick=\{onRetry\}>Tentar de novo</)
+  assert.doesNotMatch(SCREEN, /await (refreshSummary|askForecast)/)
+})
+
+test('tópico salvo com a leitura da fila travada: a saída não espera nem avisa', async () => {
+  const t = doorway(5)
+  const stale = staleList(t.save)
+  let reads = 0
+  const reload = () => { reads += 1; return t.save.read(() => new Promise(() => {})) } // /api/queue sem resposta
+  void t.save(async () => { stale.mark(); return SAVED }).then(() => stale.catchUp(reload))
+  await t.leave()
+  assert.deepEqual([t.out, t.views, reads, stale.pending()], [['editar'], ['waiting', ''], 1, true])
+
+  // A leitura descartada por outro salvamento é refeita no fim dele, a não ser que ele traga a fila.
+  await t.save(async () => FAILED).then(() => stale.catchUp(reload))
+  assert.equal(reads, 2)
+  stale.clear()
+  stale.catchUp(reload)
+  assert.equal(reads, 2)
+
+  // Na tela, a rota do tópico é o salvamento inteiro; a fila vem no fim, com tempo limite e aviso próprio.
+  assert.match(SCREEN, /run\(\(signal\) => api\.addNode\(sectionId, title, signal\), \{ retry: false, readAfter: true \}\)/)
+  assert.doesNotMatch(SCREEN, /return api\.queue\(/)
+  assert.match(SCREEN, /\.then\(\(result\) => \{\n\s+stale\.catchUp\(reload\)/)
+  assert.match(SCREEN, /stale\.pending\(\) \? \(\) => q\.limited\(api\.queue, q\.READ_LIMIT_MS\) : api\.queue/)
+  assert.match(SCREEN, /const what = stale\.pending\(\) \? q\.LIST_STALE : q\.LIST_FAILED/)
+  assert.match(LIST_STALE, /o que já foi salvo continua salvo/)
+})
+
 test('busca que responde depois de um salvamento é descartada', async () => {
   const save = saveLine(() => {})
   const late = deferred()
@@ -499,7 +595,7 @@ test('o campo de horas salva sem desligar os botões; formulários mandam um ped
   assert.match(SCREEN, /run\(call, \{ field: true \}\)/)
   // Esc desfaz: a saída do campo que ele provoca não pode salvar o texto digitado.
   assert.match(SCREEN, /if \(undo \|\| !q\.hoursChanged\(item, text\)\) return reset\(\)/)
-  assert.match(SCREEN, /once\(\(\) => onSubmit\(form\)\)/)
+  assert.match(SCREEN, /once\(async \(\) => \{\n\s+setSending\(true\)\n\s+try \{\n\s+return await onSubmit\(form\)/)
   assert.match(SCREEN, /once\(\(\) => onAdd\(/)
   assert.match(SCREEN, /q\.formErrors\(form, linkError, item\)/)
 })
@@ -511,13 +607,14 @@ test('todo jeito de sair da tela espera o que falta salvar e leva os números no
   assert.match(APP, /<RoadmapForm plan=\{plan\} onClose=\{closeEditing\} onSaved=\{saved\} leaveRef=\{leaveRef\} \/>/)
   assert.match(SCREEN, /save\.idle\(\)\.then\(\(\) => changed\.current && late\.current\(\)\)/)
   assert.match(FORM, /if \(contentChanged\.current\) void savedRef\.current\(\)/)
-  assert.match(SCREEN, /save\.read\(api\.queue\)/)
+  assert.match(SCREEN, /save\.read\(\n/)
   assert.match(SCREEN, /q\.limited\(call, q\.SAVE_LIMIT_MS\)/)
 })
 
-test('o campo da linha e o do formulário avisam a saída quando as horas não podem ser salvas', () => {
+test('o campo da linha avisa a saída com horas inválidas, e o formulário, com qualquer mudança não salva', () => {
   assert.match(SCREEN, /const draftError = q\.hoursChanged\(item, text\) \? q\.hoursError\(text\) : ''\n\s+useDraft\(draftError,/)
-  assert.match(SCREEN, /useDraft\(errors\.hours,/)
+  assert.match(SCREEN, /useDraft\(dirty && !sending,/)
+  assert.match(SCREEN, /const dirty = q\.formDirty\(.*, item\)/)
   assert.match(SCREEN, /<DraftContext value=\{door\.draft\}>/)
   assert.match(SCREEN, /onClick=\{onDiscard\}>Sair sem salvar</)
   assert.match(SCREEN, /onDiscard=\{door\.discard\}/)
