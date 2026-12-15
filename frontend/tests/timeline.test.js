@@ -152,17 +152,17 @@ test('rótulos de dois Off vizinhos ficam em linhas diferentes, sem sobreposiç�
   // Plano de 78 dias (datas fictícias) com dois Off seguidos e um Off longe deles.
   const total = 78
   const segs = [
-    { kind: 'work_college', index: 0, days: 9, from: '2030-12-13', to: '2030-12-21', label: 'Trabalho e faculdade' },
-    { kind: 'off', index: 9, days: 8, from: '2030-12-22', to: '2030-12-29', label: 'Viagem' },
-    { kind: 'off', index: 17, days: 7, from: '2030-12-30', to: '2031-01-05', label: 'Ano novo' },
-    { kind: 'work_college', index: 24, days: 40, from: '2031-01-06', to: '2031-02-14', label: 'Trabalho e faculdade' },
-    { kind: 'off', index: 64, days: 3, from: '2031-02-15', to: '2031-02-17', label: 'Carnaval' },
+    { kind: 'work_college', index: 0, days: 9, from: '2030-05-10', to: '2030-05-18', label: 'Trabalho e faculdade' },
+    { kind: 'off', index: 9, days: 8, from: '2030-05-19', to: '2030-05-26', label: 'Viagem' },
+    { kind: 'off', index: 17, days: 7, from: '2030-05-27', to: '2030-06-02', label: 'Visita' },
+    { kind: 'work_college', index: 24, days: 40, from: '2030-06-03', to: '2030-07-12', label: 'Trabalho e faculdade' },
+    { kind: 'off', index: 64, days: 3, from: '2030-07-13', to: '2030-07-15', label: 'Mudança' },
   ]
   const marks = offMarks(segs, total)
   assert.deepEqual(marks.map((m) => [m.text, m.lane]), [
-    ['Off, viagem 22 a 29 dez', 0],
-    ['Off, ano novo 30 dez a 5 jan', 1],
-    ['Off, carnaval 15 a 17 fev', 0],
+    ['Off, viagem 19 a 26 mai', 0],
+    ['Off, visita 27 mai a 2 jun', 1],
+    ['Off, mudança 13 a 15 jul', 0],
   ])
   // cada rótulo vai no máximo até o próximo da mesma linha (ou o fim da faixa)
   assert.ok(Math.abs(marks[0].maxWidth - (64 - 9) / total * 100) < 1e-9)

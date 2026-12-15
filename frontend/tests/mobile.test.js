@@ -195,8 +195,12 @@ test('B9: em tela baixa a sessão encolhe e os dois botões ficam lado a lado', 
   assert.match(low, /\.session-clock \{ font-size: 88px;/)
 })
 
-test('o nome de uma palavra só não alarga a tela da sessão no celular', () => {
-  assert.match(src('src/styles.css').split(PHONE)[1], /\.session-title \{[^}]*overflow-wrap: anywhere; \}/)
+test('o nome de uma palavra só não alarga a tela da sessão, no celular e no computador', () => {
+  assert.match(src('src/styles.css').split('@media')[0], /\.session-title \{[^}]*overflow-wrap: anywhere;\s*\}/)
+})
+
+test('no fim da sessão, "+10 min" fica em uma linha só no celular', () => {
+  assert.match(src('src/styles.css').split(PHONE)[1], /\.finished \.session-buttons \{ display: grid; grid-template-columns: 1fr max-content; \}/)
 })
 
 test('B12: o entalhe só conta quando é maior que a margem', () => {

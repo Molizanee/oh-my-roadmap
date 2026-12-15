@@ -311,7 +311,7 @@ p.caption { margin: 8px 0 0; }
 }
 .session-title {
   margin: 0; font-family: var(--font-display); font-weight: var(--font-weight-regular);
-  font-size: 40px; line-height: 48px; letter-spacing: -0.01em; color: var(--color-ink);
+  font-size: 40px; line-height: 48px; letter-spacing: -0.01em; color: var(--color-ink); overflow-wrap: anywhere;
 }
 .session-left { font-size: var(--text-button); line-height: 22px; color: var(--color-body); }
 .session-timer { width: 100%; max-width: 640px; display: flex; flex-direction: column; gap: var(--spacing-md); }
@@ -577,12 +577,12 @@ p.caption { margin: 8px 0 0; }
   .session-screen { min-height: calc(100dvh - 56px - env(safe-area-inset-top)); }
   .session-body { padding: 24px max(16px, env(safe-area-inset-right)) 24px max(16px, env(safe-area-inset-left)); gap: 24px; }
   .session-legend { font-size: 11px; }
-  .session-title { font-size: 32px; line-height: 38px; overflow-wrap: anywhere; }
+  .session-title { font-size: 32px; line-height: 38px; }
   .session-clock { font-size: 128px; line-height: 120px; white-space: nowrap; }
   .session-actions { width: 100%; }
   .session-buttons { flex-direction: column; flex-wrap: nowrap; width: 100%; }
   .btn.session-btn { width: 100%; min-height: 52px; }
-  .session-screen.finished .session-buttons { display: grid; grid-template-columns: 1fr 104px; }
+  .session-screen.finished .session-buttons { display: grid; grid-template-columns: 1fr max-content; }
   .session-screen.finished .session-buttons > :first-child { grid-column: 1 / -1; }
   .session-notice { flex-wrap: wrap; }
   .session-footer {
