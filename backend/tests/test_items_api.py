@@ -4,6 +4,7 @@ Mesmo banco de partida do test_multi_roadmap_api (plano ai-engineer do seed, hoj
 primeiro tópico do seed começa com 1 item feito, 1 pendente e 1 em andamento. Nomes, links e sessões
 novos são fictícios.
 """
+import json
 from datetime import timedelta
 
 import pytest
@@ -154,6 +155,27 @@ def test_invalid_links_are_422(client, url):
     errors = r.json()["detail"]
     assert all("input" not in e for e in errors)
     assert [e["msg"] for e in errors] == [f"Value error, {main.LINK_RULE}"]
+
+
+@pytest.mark.parametrize("field, value", [
+    ("url", r"https://exemplo.invalid/\ud800"),
+    ("url", r"https://exemplo\udfff.invalid/aula"),
+    ("url", r"\ud800"),
+    ("title", r"Item \ud800"),
+    ("title", r"\udfff"),
+])
+def test_lone_surrogate_in_name_or_link_is_422_and_saves_nothing(client, field, value):
+    """Surrogate sozinho não vira UTF-8: 422 em português, sem repetir o valor, nunca 500."""
+    node, item = pending_item(client)
+    before, row = counts(), item_row(item["id"])
+    new = {"node_id": node, "title": "Item de exemplo", "url": LINK}
+    for method, path, body in (("POST", "/api/items", new), ("PUT", f"/api/items/{item['id']}", {})):
+        # O JSON leva o escape \\udXXX como texto: o surrogate só aparece quando o servidor lê o corpo.
+        raw = json.dumps({**body, field: "VALOR"}).replace("VALOR", value)
+        r = client.request(method, path, content=raw, headers={"content-type": "application/json"})
+        assert r.status_code == 422, (method, r.status_code, r.text)
+        assert r.json() == {"detail": "Dado inválido: texto com caractere não permitido"}, method
+    assert (counts(), item_row(item["id"])) == (before, row)
 
 
 # ---------------------------------------------------------------- horas
