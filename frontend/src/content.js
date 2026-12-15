@@ -76,6 +76,30 @@ export function nodeText(node) {
   return `${plural(node.items, 'item', 'itens')} · ${fmtHours(node.hours)}`
 }
 
+// Os espaços que o str.strip() do backend tira das pontas (str.isspace do Python). O trim() do JS não
+// é igual: tira também o U+FEFF e deixa U+001C a U+001F e U+0085. A tela monta o nome como o backend
+// grava, para a conferência depois de uma resposta perdida não ver "mudou em outra aba" à toa.
+const SERVER_SPACES = new Set(['\t', '\n', '\v', '\f', '\r', '\x1c', '\x1d', '\x1e', '\x1f', ' ', '\x85', '\xa0',
+  '\u1680', '\u2028', '\u2029', '\u202f', '\u205f', '\u3000',
+  ...Array.from({ length: 11 }, (_, i) => String.fromCodePoint(0x2000 + i))])
+
+export function serverTrim(text) {
+  const s = text || ''
+  let start = 0
+  let end = s.length
+  while (start < end && SERVER_SPACES.has(s[start])) start += 1
+  while (end > start && SERVER_SPACES.has(s[end - 1])) end -= 1
+  return s.slice(start, end)
+}
+
+// Tira das pontas os espaços dos dois lados (trim() do JS e strip() do backend). O que sai daqui o
+// backend grava igual, e um link com U+FEFF na frente continua passando como passava.
+function trimBoth(text) {
+  let s = text || ''
+  for (let t = serverTrim(s.trim()); t !== s; t = serverTrim(s.trim())) s = t
+  return s
+}
+
 // Mesmas regras do backend: 1 a 120 caracteres depois de tirar os espaços das pontas.
 export function nameError(title) {
   const t = (title || '').trim()
@@ -142,11 +166,11 @@ function swap(list, index, dir) {
 }
 
 export function addSection(content, title, id = localId('s')) {
-  return { ...content, sections: [...content.sections, { id, title: title.trim(), materials: [], nodes: [] }] }
+  return { ...content, sections: [...content.sections, { id, title: serverTrim(title), materials: [], nodes: [] }] }
 }
 
 export function renameSection(content, id, title) {
-  return mapSection(content, id, (s) => ({ ...s, title: title.trim() }))
+  return mapSection(content, id, (s) => ({ ...s, title: serverTrim(title) }))
 }
 
 export function removeSection(content, id) {
@@ -159,7 +183,7 @@ export function moveSection(content, id, dir) {
 }
 
 export function addTopic(content, sectionId, title, id = localId('n')) {
-  const node = { id, title: title.trim(), items: 1, hours: 1, with_progress: 0 }
+  const node = { id, title: serverTrim(title), items: 1, hours: 1, with_progress: 0 }
   return mapSection(content, sectionId, (s) => ({ ...s, nodes: [...s.nodes, node] }))
 }
 
@@ -167,7 +191,7 @@ export function renameTopic(content, nodeId, title) {
   return {
     ...content,
     sections: content.sections.map((s) => ({
-      ...s, nodes: s.nodes.map((n) => (n.id === nodeId ? { ...n, title: title.trim() } : n)),
+      ...s, nodes: s.nodes.map((n) => (n.id === nodeId ? { ...n, title: serverTrim(title) } : n)),
     })),
   }
 }
@@ -192,7 +216,7 @@ export function setMaterials(content, sectionId, materials) {
 }
 
 export function cleanMaterial(m) {
-  return { kind: m.kind, title: m.title.trim(), url: (m.url || '').trim() }
+  return { kind: m.kind, title: trimBoth(m.title), url: trimBoth(m.url) }
 }
 
 // Materiais de todas as trilhas, na ordem das trilhas, com a trilha de cada um.
@@ -255,9 +279,9 @@ export function removeMaterialCall(api, content, sectionId, index) {
 function contentKey(sections, known, ordered) {
   const id = (x) => (known.has(x) ? x : '')
   return JSON.stringify(sections.map((s) => {
-    const nodes = s.nodes.map((n) => JSON.stringify([id(n.id), n.title]))
+    const nodes = s.nodes.map((n) => JSON.stringify([id(n.id), serverTrim(n.title)]))
     if (!ordered) nodes.sort((a, b) => a.localeCompare(b))
-    return [id(s.id), s.title, s.materials.map((m) => [m.kind, m.title, m.url || '']), nodes]
+    return [id(s.id), serverTrim(s.title), s.materials.map((m) => [m.kind, serverTrim(m.title), serverTrim(m.url)]), nodes]
   }))
 }
 
