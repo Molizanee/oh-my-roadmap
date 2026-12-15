@@ -165,7 +165,7 @@ function SourceStep({ tab, file, paste, link, busy, error, onFile, onPaste, onLi
         onDragOver={(e) => { e.preventDefault(); setOver(true) }} onDragLeave={() => setOver(false)} onDrop={drop}>
         <UploadIcon />
         <p className="im-drop-title">Solte o arquivo aqui</p>
-        <p className="caption muted">Aceita .md, .txt e .json, até 256 KB. Um arquivo por vez.</p>
+        <p className="caption muted">Aceita .md, .markdown, .txt e .json, até 256 KB. Um arquivo por vez.</p>
         <button type="button" className="btn btn-outline" onClick={pick} disabled={busy}>Escolher arquivo</button>
         <input ref={input} type="file" accept={imp.ACCEPT} hidden
           onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) onFile(f) }} />
@@ -177,22 +177,24 @@ function SourceStep({ tab, file, paste, link, busy, error, onFile, onPaste, onLi
   )
 }
 
-function SourcePanel({ canGo, busy, onNext, onCancel }) {
+function SourcePanel({ canGo, hint, busy, onNext, onCancel }) {
   return (
     <>
       <p className="caption-upper">O que o importador entende</p>
       <dl className="im-rules">
-        <div><dt>.md e .txt</dt><dd>Cada título (#) vira uma seção e cada linha de lista (-) vira um tópico.</dd></div>
+        <div><dt>.md, .markdown e .txt</dt><dd>Cada título (#) vira uma seção e cada linha de lista (-) vira um tópico.</dd></div>
         <div><dt>.json</dt><dd>Formato próprio do Oh My Roadmap, com seções, tópicos, horas e links.</dd></div>
         <div><dt>Texto colado</dt><dd>Mesma regra do .md. Um sumário com um item por linha também serve.</dd></div>
         <div><dt>roadmap.sh</dt><dd>O app guarda só o link. Você abre o site e cola os tópicos aqui.</dd></div>
       </dl>
       <div className="im-buttons">
-        <button type="button" className="btn btn-primary" disabled={!canGo || busy} onClick={onNext}>
+        <button type="button" className="btn btn-primary" disabled={!canGo || busy} onClick={onNext}
+          aria-describedby={hint ? 'im-go-hint' : undefined}>
           {busy ? 'Lendo…' : 'Continuar'}
         </button>
         <button type="button" className="btn btn-outline" onClick={onCancel}>Cancelar</button>
       </div>
+      {hint && <p className="caption muted" id="im-go-hint">{hint}</p>}
       <Footnote>O app lê só o que você enviar aqui. Ele não acessa nenhum site.</Footnote>
     </>
   )
@@ -674,7 +676,7 @@ export default function ImportScreen({ activeTitle, onClose, onApplied, onCreate
           onFile={readFile} onPaste={(v) => { setPaste(v); setPasteErr('') }} onLink={(v) => { setLink(v); setPasteErr('') }} />
       </>
     )
-    panel = <SourcePanel canGo={canGo} busy={busy} onNext={next} onCancel={onClose} />
+    panel = <SourcePanel canGo={canGo} hint={imp.sourceHint(tab, paste, link)} busy={busy} onNext={next} onCancel={onClose} />
   } else if (step === 2) {
     main = <ChooseStep parsed={parsed} source={source} sel={sel} setSel={setSel} tracks={tracks} tracksError={tracksError}
       onSource={() => setStep(1)} />

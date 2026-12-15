@@ -56,9 +56,13 @@ def test_body_of_exactly_1_mb_passes_the_limit(client):
     assert r.json() == {"detail": "O conteúdo passa de 256 KB."}
 
 
+TOO_BIG = {"detail": "O conteúdo passa de 1 MB."}
+
+
 def test_body_over_1_mb_is_413_with_content_length(client):
     r = client.post("/api/import/parse", content=padded(MB + 1), headers={"content-type": "application/json"})
     assert r.status_code == 413
+    assert r.json() == TOO_BIG
 
 
 def test_body_over_1_mb_is_413_when_chunked(client):
@@ -70,12 +74,23 @@ def test_body_over_1_mb_is_413_when_chunked(client):
 
     r = client.post("/api/import/parse", content=chunks(), headers={"content-type": "application/json"})
     assert r.status_code == 413
+    assert r.json() == TOO_BIG
 
 
 def test_limit_holds_for_other_routes_and_get_still_works(client):
     big = {"title": "x" * (MB + 1)}
-    assert client.post("/api/sections", json=big).status_code == 413
+    r = client.post("/api/sections", json=big)
+    assert r.status_code == 413
+    assert r.json() == TOO_BIG
     assert client.get("/api/sections").status_code == 200
+
+
+def test_other_http_errors_keep_the_default_shape(client):
+    r = client.get("/api/rota-que-nao-existe")
+    assert r.status_code == 404
+    assert r.json() == {"detail": "Not Found"}
+    r = client.delete("/api/import/parse")
+    assert r.status_code == 405
 
 
 # ---------------------------------------------------------------- parse

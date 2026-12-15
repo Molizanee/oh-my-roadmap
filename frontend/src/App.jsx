@@ -365,6 +365,8 @@ export default function App() {
             onOpen={() => go('#top')}
             onActivate={askActivate}
             onNew={openCreate}
+            onImport={openImport}
+            busy={!plan}
           />
         </main>
       )}

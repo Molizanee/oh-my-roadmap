@@ -13,11 +13,14 @@ from zoneinfo import ZoneInfo, available_timezones
 
 import psycopg
 from fastapi import FastAPI, HTTPException, Query, Request, Response
+from fastapi.exception_handlers import http_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from psycopg.types.json import Jsonb
 from pydantic import AfterValidator, AwareDatetime, BaseModel, BeforeValidator, Field, StringConstraints
+from starlette.datastructures import Headers
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from . import agenda, engine, importer, streak
 from .db import EXAMPLE_TZ, close_pool, get_conn, init_db, open_pool
@@ -62,10 +65,75 @@ async def lifespan(_app: FastAPI):
 # Corpo de no máximo 1 MB em toda a API (413 acima disso), com ou sem Content-Length. O maior
 # pedido de hoje (50 materiais) tem cerca de 110 KB; a importação manda até 256 KB de texto.
 MAX_BODY = 1_048_576
-app = FastAPI(title="Oh My Roadmap", lifespan=lifespan, max_body_size=MAX_BODY)
+TOO_LARGE = "O conteúdo passa de 1 MB."
+app = FastAPI(title="Oh My Roadmap", lifespan=lifespan)
+
+
+class BodyTooLarge(StarletteHTTPException):
+    def __init__(self) -> None:
+        super().__init__(status_code=413, detail=TOO_LARGE)
+
+
+class BodyLimit:
+    """Limite de corpo com 413 em português. O `max_body_size` do FastAPI troca qualquer resposta
+    por "Content Too Large" em texto puro quando o Content-Length passa do limite. Aqui o
+    Content-Length grande é recusado antes de chamar a rota, e sem ele (chunked) a leitura para
+    ao passar de MAX_BODY: a rota recebe BodyTooLarge, que o tratador `http_error` responde."""
+
+    def __init__(self, app: Callable, max_body: int) -> None:
+        self.app = app
+        self.max_body = max_body
+
+    async def __call__(self, scope: dict, receive: Callable, send: Callable) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        length = Headers(scope=scope).get("content-length", "")
+        if length.isascii() and length.isdigit() and (len(length) > 15 or int(length) > self.max_body):
+            await too_large()(scope, receive, send)
+            return
+        total = 0
+        started = False
+
+        async def limited_receive() -> dict:
+            nonlocal total
+            message = await receive()
+            if message["type"] == "http.request":
+                total += len(message.get("body", b""))
+                if total > self.max_body:
+                    raise BodyTooLarge()
+            return message
+
+        async def tracked_send(message: dict) -> None:
+            nonlocal started
+            if message["type"] == "http.response.start":
+                started = True
+            await send(message)
+
+        try:
+            await self.app(scope, limited_receive, tracked_send)
+        except BodyTooLarge:
+            if started:
+                raise
+            await too_large()(scope, receive, send)
+
+
+def too_large() -> JSONResponse:
+    return JSONResponse(status_code=413, content={"detail": TOO_LARGE})
+
+
+app.add_middleware(BodyLimit, max_body=MAX_BODY)
 
 
 BAD_TEXT = {"detail": "Dado inválido: texto com caractere não permitido"}
+
+
+@app.exception_handler(StarletteHTTPException)
+async def http_error(request: Request, exc: StarletteHTTPException) -> Response:
+    """O 413 do limite de 1 MB sai em português. Os outros erros HTTP seguem o tratamento padrão."""
+    if exc.status_code == 413:
+        return too_large()
+    return await http_exception_handler(request, exc)
 
 
 def _has_bad_text(value) -> bool:

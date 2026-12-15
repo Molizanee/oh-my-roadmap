@@ -362,7 +362,9 @@ def list_topic(doc: Doc, stack: list[int], indent: int, text: str) -> bool:
 
 def summary(doc: Doc, rows: list[tuple[str, int, str]]) -> None:
     """Sumário de livro ou curso: "Capítulo 1 ...", "3 ..." ou "III ..." abrem seção; "3.1 ..." e o
-    resto viram tópico. O número de página do fim sai."""
+    resto viram tópico. O número de página do fim sai. Sumário só com capítulos, sem subitens:
+    cada capítulo vira tópico, e uma única linha antes deles vira o título do roadmap."""
+    lines: list[tuple[bool, str]] = []
     for _, _, text in rows:
         text = strip_page(text)
         words = text.split(maxsplit=1)
@@ -372,6 +374,14 @@ def summary(doc: Doc, rows: list[tuple[str, int, str]]) -> None:
         first = words[0]
         is_section = first.lower().rstrip(":.") in SECTION_WORDS or (
             LONE_NUMBER.fullmatch(first) is not None and len(text) > len(first))
+        lines.append((is_section, text))
+    start = next((i for i, (is_section, _) in enumerate(lines) if is_section), None)
+    if start is not None and all(is_section for is_section, _ in lines[start:]):
+        if start == 1:
+            doc.title = doc.title_of(lines[0][1])[0] or None
+            lines = lines[1:]
+        lines = [(False, text) for _, text in lines]
+    for is_section, text in lines:
         ok = doc.section(text) if is_section else doc.topic(text)
         if not ok:
             doc.ignored += 1

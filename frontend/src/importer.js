@@ -60,6 +60,18 @@ export function pasteError(text) {
   return textBytes(text || '') > FILE_MAX ? TOO_BIG : ''
 }
 
+export const EMPTY_PASTE = 'Cole o texto com os tópicos para continuar.'
+export const EMPTY_LINK = 'Cole o link do roadmap.sh para continuar.'
+
+// Por que o "Continuar" está desligado nas abas de texto (texto vazio, só com espaço ou NBSP, ou sem
+// link). Na aba Arquivo a área de soltar já explica. Link inválido já mostra o próprio erro.
+export function sourceHint(tab, paste, link) {
+  if (tab === 'file') return ''
+  if (!(paste || '').trim()) return EMPTY_PASTE
+  if (tab === 'link' && !(link || '').trim()) return EMPTY_LINK
+  return ''
+}
+
 // ---------------------------------------------------------------- passo 1: link do roadmap.sh (PR E)
 // O app só guarda o link nos tópicos sem link próprio: nunca acessa, baixa nem lê o roadmap.sh.
 

@@ -41,7 +41,8 @@
 .rl-new { background: transparent; border-style: dashed; border-color: var(--color-hairline-strong); justify-content: space-between; }
 .rl-new-title { margin: 0 0 4px; font-size: 15px; font-weight: 500; color: var(--color-ink); }
 .rl-new .rl-actions { width: auto; gap: 20px; }
-.btn-text.rl-link { text-decoration: underline 1px; font-size: 14px; cursor: default; }
+.btn-text.rl-link { text-decoration: underline 1px; font-size: 14px; cursor: pointer; }
+.btn-text.rl-link:disabled { cursor: default; color: var(--color-muted); }
 
 /* Diálogo "Tornar ativo" */
 .ad-overlay { z-index: 30; align-items: center; }
