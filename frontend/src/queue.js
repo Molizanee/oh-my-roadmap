@@ -276,12 +276,14 @@ export async function limited(call, ms) {
 
 // Sair da tela com salvamento pendente: espera a fila `line` terminar. Salvou tudo: chama `go`. Falhou
 // (agora ou logo antes de sair): chama `stay` e a pessoa continua na tela com o aviso; pedir para sair de
-// novo com o aviso na tela sai. `show` recebe o estado do aviso: '' (nada),
-// 'waiting' (salvando antes de sair), 'slow' (demorando: dá para sair agora) ou 'failed'.
+// novo com o aviso na tela sai. Com horas digitadas que não dá para salvar (`draft`), só o "Sair sem salvar"
+// sai. `show` recebe o estado do aviso: '' (nada), 'waiting' (salvando antes de sair), 'slow' (demorando:
+// dá para sair agora), 'failed' ou 'draft'.
 export function exitDoor(line, show, slowMs = LEAVE_SLOW_MS) {
   let now = null // a saída que está esperando
   let last = null
   let view = ''
+  const drafts = new Map() // campo -> função que mostra o erro nele
   const set = (next) => {
     view = next
     show(next)
@@ -291,14 +293,27 @@ export function exitDoor(line, show, slowMs = LEAVE_SLOW_MS) {
     now = null
     set(next)
   }
-  const leave = async (go, stay = null) => {
+  const keep = (exit) => {
+    last = exit
+    set('draft')
+    drafts.values().next().value()
+    exit.stay?.()
+  }
+  const leave = async (go, stay = null, discard = false) => {
     if (now) { // já está saindo: um link do topo muda o destino; Voltar e Esc repetidos não fazem nada
-      if (stay) now.go = go
+      if (stay) {
+        now.go = go
+        now.stay ??= stay // a primeira saída era o Voltar: sem isto o endereço do link ficaria na barra
+      }
+      return
+    }
+    if (drafts.size && !discard) {
+      keep({ go, stay })
       return
     }
     if (!line.busy()) {
       if (line.failed() && view !== 'failed') {
-        last = { go, stay }
+        last = { go, stay, discard }
         set('failed')
         stay?.()
         return
@@ -307,23 +322,30 @@ export function exitDoor(line, show, slowMs = LEAVE_SLOW_MS) {
       go()
       return
     }
-    const mine = { go, stay, timer: setTimeout(() => set('slow'), slowMs) }
+    const mine = { go, stay, discard, timer: setTimeout(() => set('slow'), slowMs) }
     now = mine
     last = mine
     set('waiting')
     const ok = await line.idle()
     if (now !== mine) return // saiu pelo "Sair agora"
     end(line.failed() ? 'failed' : '')
-    if (ok) mine.go()
-    else mine.stay?.()
+    if (!ok) mine.stay?.()
+    else if (drafts.size && !discard) keep(mine) // digitadas durante a espera
+    else mine.go()
   }
   return {
     leave,
+    draft(field, showError) { // sem `showError`, o campo foi corrigido, desfeito ou fechado
+      if (showError) drafts.set(field, showError)
+      else drafts.delete(field)
+      if (view === 'draft' && !drafts.size) set('')
+    },
+    discard: () => leave(last.go, last.stay, true), // "Sair sem salvar": ainda espera o que está salvando
     force() { // "Sair agora" e "Sair assim mesmo"
       end('')
       last.go()
     },
-    again: () => leave(last.go, last.stay),
+    again: () => leave(last.go, last.stay, last.discard),
     cancel() {
       clearTimeout(now?.timer)
       now = null

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useId, useRef, useState } from 'react'
 import { api } from '../api.js'
 import { NAME_MAX, linkError, linkText, removeDialog, serverTrim } from '../content.js'
 import { brDate } from '../roadmapForm.js'
@@ -88,6 +88,15 @@ function Dialog({ view, onConfirm, onCancel }) {
   )
 }
 
+// Horas digitadas que não dá para salvar seguram a saída da tela: `show` mostra o erro no campo.
+const DraftContext = createContext(() => {})
+function useDraft(error, show) {
+  const draft = useContext(DraftContext)
+  const key = useId()
+  useEffect(() => draft(key, error ? show : null))
+  useEffect(() => () => draft(key, null), [draft, key])
+}
+
 function NameField({ id, label, value, error, inputRef, onChange }) {
   const counter = q.nameCounter(value)
   return (
@@ -117,12 +126,17 @@ function ItemForm({
   const [touched, setTouched] = useState({ title: false, hours: false })
   const [once] = useState(q.oneAtATime)
   const nameRef = useRef(null)
+  const hoursRef = useRef(null)
   useEffect(() => nameRef.current?.focus(), [])
   useEscape(onCancel)
   const locked = Boolean(item?.locked)
   const errors = q.formErrors(form, linkError, item)
   if (locked) delete errors.hours
   const invalid = Object.keys(errors).length > 0
+  useDraft(errors.hours, () => {
+    setTouched((t) => ({ ...t, hours: true }))
+    hoursRef.current?.focus()
+  })
   const set = (key, value) => {
     setEdits((f) => ({ ...f, [key]: value }))
     if (key === 'title') setTouched((t) => ({ ...t, title: true }))
@@ -159,7 +173,7 @@ function ItemForm({
             <button type="button" className="btn-icon cq-step" aria-label="Menos meia hora" disabled={locked}
               onClick={() => set('hours', q.stepHours(form.hours, -1))}>−</button>
             <span className="cq-suffix">
-              <input id={`${id}-horas`} className="input" inputMode="decimal" value={form.hours} disabled={locked}
+              <input id={`${id}-horas`} ref={hoursRef} className="input" inputMode="decimal" value={form.hours} disabled={locked}
                 aria-invalid={Boolean(touched.hours && errors.hours)}
                 aria-describedby={`${id}-horas-dica`}
                 onChange={(e) => set('hours', e.target.value)} onBlur={() => setTouched((t) => ({ ...t, hours: true }))} />
@@ -250,6 +264,12 @@ function HoursField({ item, disabled, onSave }) {
   const [text, setText] = useState(q.hoursInput(item.hours))
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
+  const inputRef = useRef(null)
+  const draftError = q.hoursChanged(item, text) ? q.hoursError(text) : ''
+  useDraft(draftError, () => {
+    setError(draftError)
+    inputRef.current?.focus()
+  })
   const cancelled = useRef(false) // Esc: a saída do campo logo em seguida não salva
   const reset = () => {
     setText(q.hoursInput(item.hours))
@@ -280,7 +300,7 @@ function HoursField({ item, disabled, onSave }) {
   return (
     <div className="cq-hours">
       <span className="cq-suffix small">
-        <input className="input" inputMode="decimal" value={text} disabled={disabled || saving || item.locked}
+        <input ref={inputRef} className="input" inputMode="decimal" value={text} disabled={disabled || saving || item.locked}
           aria-label={`Horas de ${item.title}`} aria-invalid={Boolean(error)}
           onChange={(e) => setText(e.target.value)} onBlur={commit} onKeyDown={onKey} />
         <span aria-hidden="true">h</span>
@@ -551,18 +571,20 @@ function TrackChips({ queue, filter, drag, onFilter }) {
 const LEAVE_TEXT = {
   waiting: 'Salvando sua mudança antes de sair…',
   slow: 'Está demorando para salvar. Espere mais um pouco ou saia agora: a última mudança pode não ficar salva.',
+  draft: 'As horas digitadas não foram salvas. Corrija o campo ou saia sem salvar.',
 }
 
-// Aviso de quem está saindo com mudança pendente: salvando, demorando ou não salvou.
-function LeaveNote({ leaving, status, onRetry, onForce }) {
+// Aviso de quem está saindo com mudança pendente: salvando, demorando, não salvou ou horas inválidas.
+function LeaveNote({ leaving, status, onRetry, onForce, onDiscard }) {
   const failed = leaving === 'failed' && status.kind === 'error'
   if (!failed && !LEAVE_TEXT[leaving]) return null
   return (
-    <div className={`ct-failure cq-leave${failed ? '' : ' waiting'}`} role="alert">
+    <div className={`ct-failure cq-leave${failed || leaving === 'draft' ? '' : ' waiting'}`} role="alert">
       <span>{failed ? status.message : LEAVE_TEXT[leaving]}</span>
       {failed && status.retry && <button type="button" className="btn-text" onClick={onRetry}>Tentar de novo</button>}
       {failed && <button type="button" className="btn-text" onClick={onForce}>Sair assim mesmo</button>}
       {leaving === 'slow' && <button type="button" className="btn-text" onClick={onForce}>Sair agora</button>}
+      {leaving === 'draft' && <button type="button" className="btn-text" onClick={onDiscard}>Sair sem salvar</button>}
     </div>
   )
 }
@@ -789,7 +811,8 @@ export default function ContentScreen({ roadmapTitle, onClose, onLateChange, lea
   }, [kbd])
 
   // Todo jeito de sair passa por aqui e espera o que falta salvar. Pelo teclado ou pelo botão voltar o campo
-  // de horas ainda está em foco: sair dele manda o valor digitado. Com uma pergunta aberta, a tela fica.
+  // de horas ainda está em foco: sair dele manda o valor digitado. Com uma pergunta aberta ou horas
+  // inválidas, a tela fica.
   const leave = useCallback((go, stay) => {
     if (document.activeElement?.closest('.cq-hours')) document.activeElement.blur()
     if (asking.current) stay?.()
@@ -1158,9 +1181,9 @@ export default function ContentScreen({ roadmapTitle, onClose, onLateChange, lea
     </ul>
   )
 
-  return (
+  const screen = (
     <section className="rf cq" aria-labelledby="cq-title">
-      <LeaveNote leaving={leaving} status={status} onForce={door.force}
+      <LeaveNote leaving={leaving} status={status} onForce={door.force} onDiscard={door.discard}
         onRetry={() => { status.retry(); void door.again() }} />
       <div className="container">
         <div className="cq-top">
@@ -1253,4 +1276,5 @@ export default function ContentScreen({ roadmapTitle, onClose, onLateChange, lea
       {dialog && <Dialog view={dialog.view} onConfirm={dialog.onConfirm} onCancel={dialog.onCancel} />}
     </section>
   )
+  return <DraftContext value={door.draft}>{screen}</DraftContext>
 }

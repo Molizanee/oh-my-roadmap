@@ -287,6 +287,76 @@ test('link do topo durante a espera muda o destino; tela fechada por fora cancel
   assert.deepEqual(gone.out, [])
 })
 
+test('Voltar e depois um link do topo: se o envio falhar, o endereço do link é desfeito', async () => {
+  const t = doorway()
+  const answer = deferred()
+  t.save(() => answer.promise, true)
+  let address = '#roadmaps' // o clique no link já mudou o endereço
+  const leaving = t.door.leave(() => t.out.push('editar')) // Voltar não tem endereço para desfazer
+  t.door.leave(() => t.out.push('roadmaps'), () => { address = '#editar' })
+  answer.resolve(FAILED)
+  await leaving
+  assert.deepEqual([t.out, t.views.at(-1), address], [[], 'failed', '#editar'])
+  // Dois links: vale o endereço de antes do primeiro.
+  const two = doorway()
+  const b = deferred()
+  two.save(() => b.promise, true)
+  const undone = []
+  const first = two.door.leave(() => {}, () => undone.push('primeiro'))
+  two.door.leave(() => {}, () => undone.push('segundo'))
+  b.resolve(FAILED)
+  await first
+  assert.deepEqual(undone, ['primeiro'])
+})
+
+test('horas inválidas no campo: a tela mostra o erro e fica, por qualquer saída; "Sair sem salvar" sai', () => {
+  const t = doorway()
+  let shown = 0
+  t.door.draft('i1', () => { shown += 1 })
+  t.door.leave(() => t.out.push('editar')) // Voltar e Esc
+  assert.deepEqual([t.out, t.views.at(-1), shown], [[], 'draft', 1])
+  t.leave('roadmaps') // link do topo, menu do celular e voltar do navegador: o endereço volta também
+  assert.deepEqual([t.out, t.views.at(-1), shown, t.stayed], [[], 'draft', 2, 1])
+  t.door.discard()
+  assert.deepEqual([t.out, t.views.at(-1)], [['roadmaps'], ''])
+
+  // Corrigir ou desfazer o valor tira o aviso, e a saída volta ao normal.
+  const fixed = doorway()
+  fixed.door.draft('i1', () => {})
+  fixed.leave()
+  fixed.door.draft('i1', null)
+  assert.equal(fixed.views.at(-1), '')
+  fixed.leave()
+  assert.deepEqual(fixed.out, ['editar'])
+})
+
+test('horas inválidas com outro envio pendente: "Sair sem salvar" ainda espera o envio e avisa se falhar', async () => {
+  const t = doorway()
+  const answer = deferred()
+  t.save(() => answer.promise, true)
+  t.door.draft('i1', () => {})
+  t.leave()
+  assert.deepEqual([t.out, t.views.at(-1)], [[], 'draft'])
+  const leaving = t.door.discard()
+  assert.deepEqual([t.out, t.views.at(-1)], [[], 'waiting'])
+  answer.resolve(FAILED)
+  await leaving
+  assert.deepEqual([t.out, t.views.at(-1)], [[], 'failed'])
+  t.save(async () => SAVED, true)
+  await t.door.again()
+  assert.deepEqual(t.out, ['editar'])
+
+  // Valor digitado enquanto a saída esperava: a tela também fica.
+  const late = doorway()
+  const b = deferred()
+  late.save(() => b.promise, true)
+  const waiting = late.leave()
+  late.door.draft('i1', () => {})
+  b.resolve(SAVED)
+  await waiting
+  assert.deepEqual([late.out, late.views.at(-1), late.stayed], [[], 'draft', 1])
+})
+
 test('busca que responde depois de um salvamento é descartada', async () => {
   const save = saveLine(() => {})
   const late = deferred()
@@ -443,6 +513,14 @@ test('todo jeito de sair da tela espera o que falta salvar e leva os números no
   assert.match(FORM, /if \(contentChanged\.current\) void savedRef\.current\(\)/)
   assert.match(SCREEN, /save\.read\(api\.queue\)/)
   assert.match(SCREEN, /q\.limited\(call, q\.SAVE_LIMIT_MS\)/)
+})
+
+test('o campo da linha e o do formulário avisam a saída quando as horas não podem ser salvas', () => {
+  assert.match(SCREEN, /const draftError = q\.hoursChanged\(item, text\) \? q\.hoursError\(text\) : ''\n\s+useDraft\(draftError,/)
+  assert.match(SCREEN, /useDraft\(errors\.hours,/)
+  assert.match(SCREEN, /<DraftContext value=\{door\.draft\}>/)
+  assert.match(SCREEN, /onClick=\{onDiscard\}>Sair sem salvar</)
+  assert.match(SCREEN, /onDiscard=\{door\.discard\}/)
 })
 
 test('celular: o painel "Como vai ficar" fica só no rodapé', () => {
