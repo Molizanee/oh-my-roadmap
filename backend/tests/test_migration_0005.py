@@ -273,10 +273,12 @@ def test_m5_previous_app_sql_runs_on_0005_and_trigger_fills_roadmap_id():
 
 
 def at_0005_with_link_column(conn) -> None:
-    """Banco na 0005, mais a coluna da 0007 (#47) que o código de agora lê: só para medir as
-    respostas da versão nova antes do rollback. A coluna sai antes de a imagem de antes gravar."""
+    """Banco na 0005, mais as colunas da 0007 (#47) e da 0009 (#50) que o código de agora lê: só
+    para medir as respostas da versão nova antes do rollback. Elas saem antes de a imagem de antes
+    gravar."""
     mig.migrate(conn, target=5)
     conn.execute("ALTER TABLE items ADD COLUMN source_url text")
+    conn.execute("ALTER TABLE roadmaps ADD COLUMN session_min integer NOT NULL DEFAULT 45")
 
 
 def test_m5_restart_with_previous_app_sql_keeps_api_answers(monkeypatch):
@@ -292,6 +294,7 @@ def test_m5_restart_with_previous_app_sql_keeps_api_answers(monkeypatch):
             before = {p: client.get(p).json() for p in paths}
     with connect_direct() as conn:
         conn.execute("ALTER TABLE items DROP COLUMN source_url")  # a imagem de antes roda na 0005 pura
+        conn.execute("ALTER TABLE roadmaps DROP COLUMN session_min")
         old_app_start_and_writes(conn)
         conn.execute("DELETE FROM sessions WHERE minutes IN (15, 30)")
         conn.execute("DELETE FROM progress WHERE item_id = %s", (seed.NODES[2]["items"][0]["id"],))
