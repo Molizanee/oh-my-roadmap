@@ -334,6 +334,17 @@ export function exitDoor(line, show, slowMs = LEAVE_SLOW_MS) {
     drafts.values().next().value()
     exit.stay?.()
   }
+  // Nada está salvando: sai, ou mostra uma vez o aviso do salvamento que acabou de falhar.
+  const leaveIdle = (exit) => {
+    if (line.failed() && view !== 'failed' && !exit.discard) {
+      last = exit
+      set('failed')
+      exit.stay?.()
+      return
+    }
+    set('')
+    exit.go()
+  }
   const leave = async (go, stay = null, { discard = false, resend = false } = {}) => {
     if (now) { // já está saindo: um link do topo muda o destino; Voltar e Esc repetidos não fazem nada
       if (stay) {
@@ -347,14 +358,7 @@ export function exitDoor(line, show, slowMs = LEAVE_SLOW_MS) {
       return
     }
     if (!line.busy()) {
-      if (line.failed() && view !== 'failed' && !discard) {
-        last = { go, stay, discard }
-        set('failed')
-        stay?.()
-        return
-      }
-      set('')
-      go()
+      leaveIdle({ go, stay, discard })
       return
     }
     const mine = { go, stay, discard, timer: setTimeout(() => set('slow'), slowMs) }
