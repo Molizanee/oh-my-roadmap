@@ -145,7 +145,7 @@ def check_legacy_sqlite(conn) -> None:
     raise RuntimeError(
         f"O SQLite antigo em {path} existe ({found}), mas progress e sessions do Postgres estão vazias. "
         f"Copie os dados antes de subir o app: python -m app.migrate_sqlite {path} "
-        "(README, seção 'Migrar do SQLite'). Para começar do zero de propósito, defina OMR_IGNORE_LEGACY_SQLITE=1."
+        "(docs/DEVELOPMENT.md, seção 'Migrar do SQLite'). Para começar do zero de propósito, defina OMR_IGNORE_LEGACY_SQLITE=1."
     )
 
 
