@@ -4,6 +4,9 @@ para outro tópico.
 Mesmo banco de partida do test_items_api (plano ai-engineer do seed, hoje 21/01/2027). Nomes e
 sessões novos são fictícios.
 """
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 
 import pytest
@@ -292,3 +295,86 @@ def test_order_of_another_roadmap_is_404_or_422_and_changes_nothing(client):
     assert counts() == rows
     with connect_direct() as conn:
         assert conn.execute("SELECT node_id FROM items WHERE id = 'outro-i1'").fetchone()["node_id"] == "outro-n"
+
+
+# ---------------------------------------------------------------- sessão gravada durante a mudança
+
+STARTED = "2027-01-21T12:00:00Z"
+
+
+def wait_for_lock(text: str) -> None:
+    """Espera até um comando com `text` ficar parado numa trava do banco."""
+    deadline = time.monotonic() + 20
+    with connect_direct() as conn:
+        conn.autocommit = True
+        while time.monotonic() < deadline:
+            if conn.execute(
+                "SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND strpos(query, %s) > 0", (text,)
+            ).fetchone():
+                return
+            time.sleep(0.05)
+    raise AssertionError(f"nenhum comando esperou a trava: {text}")
+
+
+@pytest.mark.parametrize("old_node", [None, "do item", "removido"])
+def test_session_uses_the_current_topic_of_the_item(client, old_node):
+    """A tela aberta antes da mudança manda o tópico antigo (ou um que não existe mais): vale o do item."""
+    source, target = multi_item_topics(client)[:2]
+    item = next(i for i in source["items"] if i["status"] == "pending")
+    ok(move_item(client, item["id"], target["id"]))
+    sent = {"do item": source["id"], "removido": "topico-que-saiu"}.get(old_node)
+    r = client.post("/api/sessions", json={"minutes": 25, "item_id": item["id"], "node_id": sent})
+    assert r.status_code == 201, r.text
+    assert (r.json()["item_id"], r.json()["node_id"]) == (item["id"], target["id"])
+
+
+def test_session_sent_during_a_move_waits_and_gets_the_new_topic(client, monkeypatch):
+    source, target = multi_item_topics(client)[:2]
+    item = next(i for i in source["items"] if i["status"] == "pending")
+    moved, release = threading.Event(), threading.Event()
+    renumber = main.renumber
+
+    def paused_renumber(*args):
+        moved.set()  # o item já trocou de tópico, e a transação ainda está aberta
+        assert release.wait(20)
+        renumber(*args)
+
+    monkeypatch.setattr(main, "renumber", paused_renumber)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        try:
+            move = pool.submit(move_item, client, item["id"], target["id"])
+            assert moved.wait(20)
+            post = pool.submit(client.post, "/api/sessions", json={
+                "minutes": 25, "item_id": item["id"], "node_id": source["id"], "started_at": STARTED})
+            wait_for_lock("SELECT node_id FROM items")
+        finally:
+            release.set()
+        assert move.result(20).status_code == 200
+        r = post.result(20)
+    assert r.status_code == 201, r.text
+    assert r.json()["node_id"] == target["id"]
+    assert [s["node_id"] for s in sessions_of(item["id"])] == [target["id"]]
+
+
+def test_move_sent_during_a_session_waits_and_takes_the_session_along(client):
+    """A ordem inversa: a gravação segura o item, a mudança espera e as duas terminam, sem deadlock."""
+    source, target = multi_item_topics(client)[:2]
+    item = next(i for i in source["items"] if i["status"] == "pending")
+    blocker = connect_direct()
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        try:
+            # A mesma sessão numa transação aberta: o INSERT da rota para aqui, já com o item travado.
+            blocker.execute("INSERT INTO sessions (day, minutes, started_at, roadmap_id) "
+                            "VALUES ('2027-01-21', 5, %s, 'ai-engineer')", (STARTED,))
+            post = pool.submit(client.post, "/api/sessions", json={
+                "minutes": 25, "item_id": item["id"], "started_at": STARTED})
+            wait_for_lock("INSERT INTO sessions")
+            move = pool.submit(move_item, client, item["id"], target["id"])
+            wait_for_lock("UPDATE items")
+        finally:
+            blocker.rollback()
+            blocker.close()
+        r = post.result(20)
+        assert move.result(20).status_code == 200
+    assert (r.status_code, r.json()["node_id"]) == (201, source["id"])
+    assert [s["node_id"] for s in sessions_of(item["id"])] == [target["id"]]

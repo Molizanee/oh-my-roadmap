@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs'
 import { api } from '../src/api.js'
 import {
   ITEM_LOCKED_MOVE, cancelText, dropIndex, dropTarget, dropText, isPicked, itemDrop, itemMoveBlock, itemTargets, keyTarget,
-  moveInList, moveItemLocal, moveNodeLocal, moveTrackLocal, nodeDrop, nodeLocked, orderSavedView, overText,
+  moveInList, moveItemLocal, moveNodeLocal, moveTrackLocal, nodeDrop, nodeLocked, orderSavedView, outsideHandle, overText,
   pickText, placeText, preview, topicRemoveShape,
 } from '../src/order.js'
 
@@ -241,6 +241,20 @@ test('desktop: subir e descer com um clique nos menus do tópico e do item (alte
   assert.match(SCREEN, /\{canOrder && !item\.locked && <StepButtons/)
   assert.match(SCREEN, /\{canOrder && !phone && <StepButtons/)
   assert.match(SCREEN, /handles\.current\.get\(id\)\?\.focus\(\)/)
+})
+
+test('teclado: clicar fora da alça do que está pego cancela; clicar na própria alça não', () => {
+  const icon = {}
+  const handle = { contains: (el) => el === handle || el === icon }
+  assert.equal(outsideHandle(handle, handle), false)
+  assert.equal(outsideHandle(handle, icon), false)
+  assert.equal(outsideHandle(handle, {}), true)
+  assert.equal(outsideHandle(undefined, {}), true)
+  const effect = SCREEN.match(/if \(!o\.outsideHandle\([\s\S]*?\}, \[kbd\]\)/)?.[0] || ''
+  assert.match(effect, /setKbd\(null\)/)
+  assert.match(effect, /setAnnounce\(o\.cancelText\(kbd\.title, kbd\.from \+ 1\)\)/)
+  assert.match(effect, /addEventListener\('pointerdown', onDown, true\)/)
+  assert.match(effect, /removeEventListener\('pointerdown', onDown, true\)/)
 })
 
 test('mudar a trilha não muda a posição na fila', () => {

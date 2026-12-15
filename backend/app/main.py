@@ -158,10 +158,12 @@ async def invalid_data(_request: Request, _exc: psycopg.DataError) -> JSONRespon
 DB_BUSY = "O banco está ocupado com outra gravação e nada foi gravado. Tente de novo em alguns segundos."
 
 
+@app.exception_handler(psycopg.errors.DeadlockDetected)
 @app.exception_handler(psycopg.errors.LockNotAvailable)
 @app.exception_handler(psycopg.errors.QueryCanceled)
 async def db_busy(_request: Request, _exc: psycopg.OperationalError) -> JSONResponse:
-    """#63: passou o tempo máximo de espera (lock_timeout ou statement_timeout, ver edit_roadmap).
+    """#63: passou o tempo máximo de espera (lock_timeout ou statement_timeout, ver edit_roadmap) ou
+    duas gravações esperavam uma pela outra e o banco cancelou esta.
     A transação já voltou inteira: 503 com texto claro, nunca 500."""
     return JSONResponse(status_code=503, content={"detail": DB_BUSY})
 
@@ -1168,7 +1170,9 @@ def list_sessions(day: date | None = None, include_all: Annotated[bool, Query(al
 
 @app.post("/api/sessions", status_code=201, responses=errors(404, 409, 422, 503))
 def add_session(body: SessionIn, response: Response):
-    """Grava a sessão no roadmap ativo; item ou tópico de outro roadmap dá 404."""
+    """Grava a sessão no roadmap ativo; item ou tópico de outro roadmap dá 404. Com item, a sessão fica
+    no tópico em que o item está agora: o `node_id` do pedido (tela aberta antes de uma mudança de
+    ordem) não conta."""
     with get_conn() as conn:
         roadmap = load_roadmap(conn)
         rid = roadmap["id"]
@@ -1178,15 +1182,16 @@ def add_session(body: SessionIn, response: Response):
             raise HTTPException(422, "A sessão não pode ser num dia depois de hoje")
         node_id = body.node_id
         if body.item_id:
+            # FOR SHARE espera uma mudança de tópico em andamento (move_item) e segura o item até gravar.
+            # Sem deadlock: move_item trava o roadmap e depois o item; aqui só o item é travado, e a
+            # chave estrangeira do INSERT (FOR KEY SHARE no roadmap) não espera a trava de edit_roadmap.
             item = conn.execute(
-                "SELECT node_id FROM items WHERE id = %s AND roadmap_id = %s", (body.item_id, rid)
+                "SELECT node_id FROM items WHERE id = %s AND roadmap_id = %s FOR SHARE", (body.item_id, rid)
             ).fetchone()
             if item is None:
                 raise HTTPException(404, ITEM_NOT_FOUND)
-            node_id = node_id or item["node_id"]
-        if node_id and not conn.execute(
-            NODE_IN_ROADMAP, (node_id, rid)
-        ).fetchone():
+            node_id = item["node_id"]
+        elif node_id and not conn.execute(NODE_IN_ROADMAP, (node_id, rid)).fetchone():
             raise HTTPException(404, "Tópico não encontrado")
         row = conn.execute(
             "INSERT INTO sessions (day, minutes, node_id, item_id, note, started_at, roadmap_id) "

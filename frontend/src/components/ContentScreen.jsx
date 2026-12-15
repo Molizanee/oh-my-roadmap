@@ -9,7 +9,7 @@ import './ContentScreen.css'
 
 // Tela "Conteúdo e ordem" (#51), aberta pelo "Editar roadmap": a fila de estudo com os itens de cada
 // tópico. PR 1: criar, renomear, mudar horas e link e remover item. PR 2: a ordem. No desktop, arrastar
-// pela alça (ou, pelo teclado, Espaço pega, setas movem, Espaço solta e Esc cancela) e os menus "Mover
+// pela alça (ou, pelo teclado, Espaço pega, setas movem, Espaço solta; Esc ou um clique fora cancela) e os menus "Mover
 // para outro tópico", "Mover para outra trilha" e início ou fim da fila. No celular, botões de subir e
 // descer de 44 px e folhas que sobem de baixo. Cada mudança é salva na hora; se falhar, a lista volta.
 
@@ -737,6 +737,17 @@ export default function ContentScreen({ roadmapTitle, onClose }) {
   // No modo de teclado a linha muda de lugar: o foco volta para a alça dela.
   useEffect(() => {
     if (kbd) handles.current.get(kbd.id)?.focus()
+  }, [kbd])
+  // Clicar ou tocar fora da alça do que está pego cancela o modo de teclado, como o Esc. O clique segue.
+  useEffect(() => {
+    if (!kbd) return undefined
+    const onDown = (e) => {
+      if (!o.outsideHandle(handles.current.get(kbd.id), e.target)) return
+      setKbd(null)
+      setAnnounce(o.cancelText(kbd.title, kbd.from + 1))
+    }
+    window.addEventListener('pointerdown', onDown, true)
+    return () => window.removeEventListener('pointerdown', onDown, true)
   }, [kbd])
 
   const close = useCallback(() => onClose(changed.current), [onClose])

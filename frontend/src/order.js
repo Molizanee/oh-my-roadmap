@@ -72,6 +72,11 @@ export function keyTarget(index, key, size) {
   return null
 }
 
+// Um clique em `target` foi fora da alça do que está pego pelo teclado? (Sem alça na tela, sim.)
+export function outsideHandle(handle, target) {
+  return !handle?.contains(target)
+}
+
 // ---------------------------------------------------------------- fila local
 
 export function nodeIndex(queue, nodeId) {
