@@ -459,3 +459,21 @@ export function finishText(today, finish) {
 export function leftText(summary) {
   return `Faltam ${studiedText(Math.round(summary.hours_left * 60))} de ${fmtHours(summary.hours_total)}.`
 }
+
+/** Teclas do campo de horas da lista: Enter salva e Esc volta o valor, os dois ao sair do campo. */
+export function hoursKey(e, cancel) {
+  if (e.key === 'Escape') {
+    e.stopPropagation()
+    cancel()
+    e.currentTarget.blur()
+  } else if (e.key === 'Enter') {
+    // B19: sem isto, a mesma tecla aciona o "Cancelar" da pergunta, que recebe o foco ao abrir.
+    e.preventDefault()
+    if (!e.repeat) e.currentTarget.blur()
+  }
+}
+
+/** B19: Enter segurado não escolhe nas perguntas nem envia de novo. Nos botões − e + ele continua repetindo. */
+export function stopHeldEnter(e) {
+  if (e.key === 'Enter' && e.repeat && !e.target.closest?.('.cq-step')) e.preventDefault()
+}
