@@ -63,18 +63,26 @@ test('B19: depois da pergunta o foco volta para quem a abriu, e nas horas, para 
   assert.match(SCREEN, /if \(document\.activeElement === document\.body\) inputRef\.current\?\.focus\(\)/)
 })
 
-/** Janela de mentira: `esc` aperta Esc e diz se a tecla passou das camadas (e fecharia a tela). */
+/** Janela de mentira, só com o que a pilha usa. `press` aperta uma tecla e diz se ela passou das
+    camadas (e chegaria à tela). O EventTarget do Node 22 não remove listener com `true`, os navegadores sim. */
 function fakeWindow() {
-  const target = new EventTarget()
-  let passed
+  const listeners = new Set()
+  const id = (type, fn, capture) => {
+    assert.deepEqual([type, capture], ['keydown', true])
+    return fn
+  }
+  const press = (key, repeat = false) => {
+    let passed = true
+    for (const fn of listeners) fn({ key, repeat, stopPropagation: () => { passed = false } })
+    return passed
+  }
   return {
-    target,
-    esc(repeat = false) {
-      passed = true
-      const e = Object.assign(new Event('keydown'), { key: 'Escape', repeat, stopPropagation: () => { passed = false } })
-      target.dispatchEvent(e)
-      return passed
+    target: {
+      addEventListener: (...args) => listeners.add(id(...args)),
+      removeEventListener: (...args) => listeners.delete(id(...args)),
     },
+    press,
+    esc: (repeat) => press('Escape', repeat),
   }
 }
 
@@ -97,7 +105,7 @@ test('B20: Esc na pergunta fecha só a pergunta; o formulário fica até o próx
 })
 
 test('B20: a camada de baixo pode sair antes da de cima, e as outras teclas passam', () => {
-  const { target, esc } = fakeWindow()
+  const { target, press, esc } = fakeWindow()
   const layers = escapeStack()
   const closed = []
   const leaveMenu = layers.enter(() => closed.push('menu'), target)
@@ -105,7 +113,7 @@ test('B20: a camada de baixo pode sair antes da de cima, e as outras teclas pass
   leaveMenu()
   esc()
   assert.deepEqual(closed, ['pergunta'])
-  target.dispatchEvent(Object.assign(new Event('keydown'), { key: 'a', stopPropagation: () => assert.fail('a') }))
+  assert.equal(press('a'), true)
   leaveDialog()
   assert.equal(esc(), true)
   assert.deepEqual(closed, ['pergunta'])
