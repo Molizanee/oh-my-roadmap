@@ -2,12 +2,12 @@
 // tests/content.test.js.
 //
 // O estado tem o formato do GET /api/sections: { sections: [{ id, title, materials, nodes: [{ id,
-// title, items, hours, with_progress }] }] }. No "Novo roadmap" ele vive só na tela (ids locais, cada
+// title, items, hours, with_progress, studied_min }] }] }. No "Novo roadmap" ele vive só na tela (ids locais, cada
 // tópico com 1 item de 1 h) e vai inteiro no "Gerar timeline". No "Editar roadmap" a tela aplica a
 // mudança na hora, chama a rota e troca pelo estado que o servidor devolve; se a rota falhar, mostra o
 // que está salvo no servidor (recoverFromFailure).
 
-import { fmtHours } from './api.js'
+import { fmtHours, fmtMin } from './api.js'
 
 export const NAME_MAX = 120
 export const MATERIAL_TITLE_MAX = 200
@@ -355,11 +355,18 @@ export async function runChange({ before, wanted, remote, reload, verify = false
 
 // ---------------------------------------------------------------- textos das confirmações
 
+// #51: com tempo estudado nos itens, o diálogo diz quanto sai do progresso do roadmap ("4 h", "1h30").
+function studiedNote(min, where) {
+  if (!min) return ''
+  const text = min % 60 === 0 ? fmtHours(min / 60) : fmtMin(min)
+  return ` Você já estudou ${text} ${where}. Esse tempo sai do progresso do roadmap.`
+}
+
 export function removeTopicText(node) {
   const head = `Este tópico tem ${plural(node.items, 'item', 'itens')}`
   if (!node.with_progress) return `${head}. Nenhum item tem progresso. Os itens saem da timeline.`
   const which = node.with_progress === 1 ? '1 deles já tem progresso' : `${node.with_progress} deles já têm progresso`
-  return `${head}, e ${which}. Os itens saem da timeline. O que você já estudou continua contando no total e na sequência.`
+  return `${head}, e ${which}. Os itens saem da timeline.${studiedNote(node.studied_min, 'nos itens deste tópico')} O que você já estudou continua contando no total e na sequência.`
 }
 
 export function removeSectionText(section) {
@@ -371,7 +378,8 @@ export function removeSectionText(section) {
   const head = `Saem junto ${parts.slice(0, -1).join(', ')} e ${parts.at(-1)}.`
   if (!progress) return `${head} Nenhum item tem progresso.`
   const which = progress === 1 ? '1 já tem progresso' : `${progress} já têm progresso`
-  return `${head} Dos ${plural(items, 'item', 'itens')}, ${which}. O que você já estudou continua contando no total e na sequência.`
+  const studied = section.nodes.reduce((a, n) => a + (n.studied_min || 0), 0)
+  return `${head} Dos ${plural(items, 'item', 'itens')}, ${which}.${studiedNote(studied, 'nos itens desta trilha')} O que você já estudou continua contando no total e na sequência.`
 }
 
 // Diálogo de remover tópico ou trilha. `blocked` (#57) é o motivo que o servidor deu para não remover:

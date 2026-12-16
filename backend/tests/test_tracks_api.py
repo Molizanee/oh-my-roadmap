@@ -328,6 +328,7 @@ def test_invalid_names_are_422(client, title):
     {**COURSE, "url": "javascript:alert(1)"},
     {**COURSE, "url": "https://"},
     {**COURSE, "url": "https:///sem-host"},
+    {**COURSE, "url": "https://[abc"},
     {**COURSE, "url": "https://exemplo.invalid/com espaço"},
     {**COURSE, "url": "https://exemplo.invalid/" + "a" * 1977},
     {**COURSE, "kind": "video"},

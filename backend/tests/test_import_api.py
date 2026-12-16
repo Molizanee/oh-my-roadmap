@@ -156,7 +156,7 @@ def send(client, method: str, path: str, raw: str):
 
 
 def test_every_body_route_is_covered():
-    assert len(ROUTES) == 24
+    assert len(ROUTES) == 26
     assert ("POST", "/api/import/apply", main.ImportIn) in ROUTES
     assert any(m == "PUT" and p == "/api/open-session" for m, p, _ in ROUTES)
 
@@ -361,6 +361,17 @@ def test_apply_validates_items(client, bad):
     assert client.post("/api/import/apply", json=b).status_code == 422
 
 
+@pytest.mark.parametrize("url", ["https://[abc", "https://[abc]/aula"])
+def test_apply_explains_a_broken_link_in_portuguese(client, url):
+    before = counts()
+    b = body()
+    b["sections"][0]["items"][0]["url"] = url
+    r = client.post("/api/import/apply", json=b)
+    assert r.status_code == 422
+    assert [e["msg"] for e in r.json()["detail"]] == [main.LINK_RULE]
+    assert counts() == before
+
+
 def test_link_column_accepts_only_https(client):  # o client cria as tabelas e o seed
     with connect_direct() as conn:
         with pytest.raises(psycopg.errors.CheckViolation):
@@ -447,7 +458,7 @@ def test_parse_refuses_a_link_that_is_not_roadmap_sh(client, bad):
     [error] = r.json()["detail"]  # a resposta não ecoa o link recebido
     assert error["loc"] == ["body", "source_url"]
     assert set(error) == {"type", "loc", "msg"}
-    assert error["msg"] in {f"Value error, {main.ROADMAP_SH_RULE}", "String should have at most 2000 characters"}
+    assert error["msg"] in {main.ROADMAP_SH_RULE, main.LINK_TOO_LONG}
     assert counts() == before
 
 

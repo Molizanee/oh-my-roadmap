@@ -4,6 +4,7 @@ import {
   limits, linkError, linkText, materialError, needsConfirm, nodeText, removeDialog, sectionText,
 } from '../content.js'
 import { fmtHours } from '../api.js'
+import { escapeStack } from '../escape.js'
 import { isPhone } from '../mobile.js'
 import './RoadmapList.css'
 
@@ -38,21 +39,14 @@ export function ExternalIcon() {
   )
 }
 
-// Esc fecha o que está por cima (menu, confirmação, formulário) sem fechar a tela inteira.
-function useEscape(fn) {
+// Esc fecha o que está por cima (menu, confirmação, formulário) sem fechar o que está por baixo nem a tela.
+const layers = escapeStack()
+export function useEscape(fn) {
   const ref = useRef(fn)
   useEffect(() => {
     ref.current = fn
   }, [fn])
-  useEffect(() => {
-    const onKey = (e) => {
-      if (e.key !== 'Escape') return
-      e.stopPropagation()
-      ref.current()
-    }
-    window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
-  }, [])
+  useEffect(() => layers.enter(() => ref.current(), window), [])
 }
 
 export function Dot({ index }) {
@@ -247,7 +241,7 @@ function Section({ section, index, count, content, busy, saved, actions, ui, set
   )
 }
 
-export function TracksBlock({ content, creating, busy, saved, failure, actions }) {
+export function TracksBlock({ content, creating, busy, saved, failure, actions, onOpenQueue = null }) {
   const [ui, setUi] = useState({ open: null, menu: null, moving: false, renaming: null, adding: null, newSection: false })
   const [removing, setRemoving] = useState(null) // { section } ou { node, section }
   const lim = limits(content)
@@ -279,6 +273,12 @@ export function TracksBlock({ content, creating, busy, saved, failure, actions }
       <div className="rf-section-head">
         <h2 className="caption-upper">Trilhas e tópicos</h2>
         <span className="caption muted">{headerText(content)}</span>
+        {/* #51: itens e horas de cada tópico ficam na tela Conteúdo e ordem (só no Editar roadmap). */}
+        {onOpenQueue && (
+          <button type="button" className="btn-text ct-open-queue" disabled={busy} onClick={onOpenQueue}>
+            Editar conteúdo e ordem ›
+          </button>
+        )}
       </div>
       <ul className="rf-card ct-list">
         {content.sections.map((s, i) => (
