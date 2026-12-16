@@ -16,13 +16,14 @@ Devs que estudam por conta própria, com prazo, em volta de uma rotina que muda:
 
 Roadmaps de estudo listam tópicos, mas não dizem o que estudar hoje, se a sua meta diária cabe no seu calendário nem quando você vai terminar de verdade. Uma meta diária fixa também quebra assim que a semana muda. O Oh My Roadmap liga o roadmap ao seu calendário, com uma meta para cada tipo de dia.
 
-## Funcionalidades (v1.0)
+## Funcionalidades (v1.1)
 
 - **Timeline horizontal.** A tela principal. Visões Dias e Semanas, uma linha com o tipo de cada dia, uma linha com a meta de cada dia e os minutos estudados, e uma faixa com o plano inteiro.
 - **Card Hoje.** O tópico e os itens de hoje, a meta do dia e quanto já foi feito.
-- **Timer da sessão.** Comece uma sessão num item. Ela dura 45 minutos, ou o tempo que falta no item se for menos. O timer pausa e retoma, toca um alarme no zero, pode somar mais 10 minutos quando o tempo acaba e salva os minutos quando a sessão termina.
+- **Timer da sessão.** Comece uma sessão num item. Ela dura o que o roadmap define, 45 minutos por padrão, e nunca passa do tempo que falta no item. Escolha 25, 45, 60 ou 90 minutos, ou qualquer número inteiro de 5 a 180, em Editar roadmap, ou outra duração só para uma sessão antes de começar. O timer pausa e retoma, aceita 10 minutos a mais ou a menos rodando ou pausado, toca um alarme no zero, pode somar mais 10 minutos quando o tempo acaba e salva os minutos quando a sessão termina.
 - **Vários roadmaps.** Crie, edite e troque de roadmap. Um roadmap fica ativo por vez.
 - **Editar o conteúdo.** Crie, renomeie, reordene, mova e remova trilhas e tópicos, e edite os materiais de cada trilha. Um tópico criado no app começa com um item de 1h.
+- **Conteúdo e ordem.** Essa tela, aberta por Editar roadmap, mostra a fila de estudo. Crie, renomeie e remova os itens de cada tópico, guarde um link em cada um, defina as horas de 0,5 a 99, de meia em meia hora, e mova um item para outro tópico. Mude a ordem dos tópicos e dos itens com o mouse, o teclado ou os menus, e com setas no celular. Com uma sessão aberta no timer, as horas e o lugar do item ficam travados.
 - **Importar um roadmap.** De um arquivo `.md`, `.markdown`, `.txt` ou `.json`, ou de um texto colado, para o roadmap ativo, com prévia antes de salvar. Um arquivo `.json` pode definir as horas estimadas de cada item; os outros formatos usam 1h por item.
 - **Link do roadmap.sh.** Ao importar tópicos, você pode guardar neles o link de uma página do roadmap.sh. O app guarda só o link e nunca lê esse site.
 - **Plano com datas.** Data de início e data de fim, com até 3 anos entre elas. O fuso padrão é `America/Sao_Paulo` e pode ser trocado pela API.

@@ -284,6 +284,13 @@ export async function limited(call, ms) {
   }
 }
 
+// Fim de um salvamento que deu certo. A previsão nova é pedida aqui, mas a fila e a saída não esperam por
+// ela: com /api/summary travado, a mudança já está salva.
+export function savedNow(refreshForecast) {
+  void refreshForecast()
+  return { status: { kind: 'saved' }, result: true }
+}
+
 // A previsão de término. Só o último pedido vale: `show(resumo, detail)` com a resposta dele, ou com null se
 // ele falhou. Resposta ou falha de um pedido mais antigo não muda a tela.
 export function latestForecast(show) {

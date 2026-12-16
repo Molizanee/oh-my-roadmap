@@ -129,6 +129,8 @@ app.add_middleware(BodyLimit, max_body=MAX_BODY)
 
 BAD_TEXT = {"detail": "Dado inválido: texto com caractere não permitido"}
 ITEM_NOT_FOUND = "Item não encontrado"
+# Confere se o tópico existe no roadmap da rota (parâmetros: id do tópico e id do roadmap).
+NODE_IN_ROADMAP = "SELECT 1 FROM nodes WHERE id = %s AND roadmap_id = %s"
 
 
 @app.exception_handler(StarletteHTTPException)
@@ -156,10 +158,12 @@ async def invalid_data(_request: Request, _exc: psycopg.DataError) -> JSONRespon
 DB_BUSY = "O banco está ocupado com outra gravação e nada foi gravado. Tente de novo em alguns segundos."
 
 
+@app.exception_handler(psycopg.errors.DeadlockDetected)
 @app.exception_handler(psycopg.errors.LockNotAvailable)
 @app.exception_handler(psycopg.errors.QueryCanceled)
 async def db_busy(_request: Request, _exc: psycopg.OperationalError) -> JSONResponse:
-    """#63: passou o tempo máximo de espera (lock_timeout ou statement_timeout, ver edit_roadmap).
+    """#63: passou o tempo máximo de espera (lock_timeout ou statement_timeout, ver edit_roadmap) ou
+    duas gravações esperavam uma pela outra e o banco cancelou esta.
     A transação já voltou inteira: 503 com texto claro, nunca 500."""
     return JSONResponse(status_code=503, content={"detail": DB_BUSY})
 
@@ -1204,8 +1208,12 @@ def list_sessions(day: date | None = None, include_all: Annotated[bool, Query(al
 
 @app.post("/api/sessions", status_code=201, responses=errors(404, 409, 422, 503))
 def add_session(body: SessionIn, response: Response):
-    """Grava a sessão no roadmap ativo; item ou tópico de outro roadmap dá 404."""
+    """Grava a sessão no roadmap ativo; item ou tópico de outro roadmap dá 404. Com item, a sessão fica
+    no tópico em que o item está agora: o `node_id` do pedido (tela aberta antes de uma mudança de
+    ordem) não conta. Se a espera por uma trava passar do limite, dá 503 e nada é gravado: o timer guarda
+    a sessão e reenvia com o mesmo `started_at`, que grava uma vez só."""
     with get_conn() as conn:
+        limit_waits(conn)
         roadmap = load_roadmap(conn)
         rid = roadmap["id"]
         t = today(roadmap["timezone"])
@@ -1214,15 +1222,16 @@ def add_session(body: SessionIn, response: Response):
             raise HTTPException(422, "A sessão não pode ser num dia depois de hoje")
         node_id = body.node_id
         if body.item_id:
+            # FOR SHARE espera uma mudança de tópico em andamento (move_item) e segura o item até gravar.
+            # Sem deadlock: move_item trava o roadmap e depois o item; aqui só o item é travado, e a
+            # chave estrangeira do INSERT (FOR KEY SHARE no roadmap) não espera a trava de edit_roadmap.
             item = conn.execute(
-                "SELECT node_id FROM items WHERE id = %s AND roadmap_id = %s", (body.item_id, rid)
+                "SELECT node_id FROM items WHERE id = %s AND roadmap_id = %s FOR SHARE", (body.item_id, rid)
             ).fetchone()
             if item is None:
                 raise HTTPException(404, ITEM_NOT_FOUND)
-            node_id = node_id or item["node_id"]
-        if node_id and not conn.execute(
-            "SELECT 1 FROM nodes WHERE id = %s AND roadmap_id = %s", (node_id, rid)
-        ).fetchone():
+            node_id = item["node_id"]
+        elif node_id and not conn.execute(NODE_IN_ROADMAP, (node_id, rid)).fetchone():
             raise HTTPException(404, "Tópico não encontrado")
         row = conn.execute(
             "INSERT INTO sessions (day, minutes, node_id, item_id, note, started_at, roadmap_id) "
@@ -1255,10 +1264,7 @@ OPEN_SESSION_SECTION = "Esta trilha tem um tópico com uma sessão de estudo abe
 def open_session(body: OpenSessionIn):
     """Registra ou atualiza a sessão do timer em andamento (começar, pausar, retomar)."""
     with get_conn() as conn:
-        conn.execute(
-            "SELECT set_config('lock_timeout', %s, true), set_config('statement_timeout', %s, true)",
-            (LOCK_TIMEOUT, STATEMENT_TIMEOUT),
-        )
+        limit_waits(conn)
         # FOR SHARE espera a remoção de tópico em andamento (edit_roadmap trava a mesma linha): ou o
         # registro entra antes e a remoção vê, ou o item já saiu e aqui dá 404.
         active = conn.execute("SELECT id FROM roadmaps WHERE active FOR SHARE").fetchone()
@@ -1626,9 +1632,17 @@ def insert_items(conn, rid: str, node_id: str, items: list[ItemIn], first: int) 
         )
 
 
-# #63: tempo máximo de espera nas gravações do Editar roadmap, só nesta transação (SET LOCAL).
+# #63: tempo máximo de espera nas gravações do Editar roadmap e das sessões de estudo.
 LOCK_TIMEOUT = "5s"
 STATEMENT_TIMEOUT = "10s"
+
+
+def limit_waits(conn) -> None:
+    """Limita a espera só nesta transação (SET LOCAL). Passou do limite: ela volta inteira e dá 503 (db_busy)."""
+    conn.execute(
+        "SELECT set_config('lock_timeout', %s, true), set_config('statement_timeout', %s, true)",
+        (LOCK_TIMEOUT, STATEMENT_TIMEOUT),
+    )
 
 
 def edit_roadmap(conn) -> str:
@@ -1637,10 +1651,7 @@ def edit_roadmap(conn) -> str:
     tira o roadmap do sync do seed (seed_sync = false): um restart não desfaz a edição.
     Quem espera a trava desiste depois de LOCK_TIMEOUT e cada comando depois de STATEMENT_TIMEOUT:
     a transação volta inteira e a rota responde 503 (db_busy)."""
-    conn.execute(
-        "SELECT set_config('lock_timeout', %s, true), set_config('statement_timeout', %s, true)",
-        (LOCK_TIMEOUT, STATEMENT_TIMEOUT),
-    )
+    limit_waits(conn)
     rid = load_roadmap(conn)["id"]
     row = conn.execute(
         "UPDATE roadmaps SET seed_sync = false WHERE id = %s AND active RETURNING id", (rid,)
@@ -2090,13 +2101,13 @@ def edit_item_row(conn, rid: str, item_id: str) -> dict:
     return row
 
 
-def check_item_open_session(conn, rid: str, item_id: str) -> None:
+def check_item_open_session(conn, rid: str, item_id: str, message: str = ITEM_LOCKED) -> None:
     """409 se o item tem sessão aberta e ainda válida (#57). Nada é gravado: a transação volta."""
     if conn.execute(
         "SELECT 1 FROM open_sessions WHERE roadmap_id = %s AND item_id = %s AND updated_at > %s LIMIT 1",
         (rid, item_id, clock() - OPEN_SESSION_TTL),
     ).fetchone():
-        raise HTTPException(409, {"message": ITEM_LOCKED, "reason": "open_session"})
+        raise HTTPException(409, {"message": message, "reason": "open_session"})
 
 
 def hours_status(item: dict, hours: float) -> str | None:
@@ -2125,7 +2136,7 @@ def add_item(body: NewItemIn):
     """Item novo no fim do tópico."""
     with get_conn() as conn:
         rid = edit_roadmap(conn)
-        if not conn.execute("SELECT 1 FROM nodes WHERE id = %s AND roadmap_id = %s", (body.node_id, rid)).fetchone():
+        if not conn.execute(NODE_IN_ROADMAP, (body.node_id, rid)).fetchone():
             raise HTTPException(422, NO_NODE)
         check_limits(conn, rid, items=1)
         last = conn.execute(
@@ -2190,6 +2201,123 @@ def delete_item(item_id: str, confirm: Annotated[bool, WrapValidator(_confirm)] 
                                       "studied_min": int(item["studied_min"])})
         conn.execute("DELETE FROM progress WHERE item_id = %s AND roadmap_id = %s", (item_id, rid))
         conn.execute("DELETE FROM items WHERE id = %s AND roadmap_id = %s", (item_id, rid))
+        return queue_out(conn, rid)
+
+
+# ---------------------------------------------------------------- ordem (#51, PR 2)
+#
+# A fila de estudo é a ordem dos tópicos (nodes.position, no roadmap todo) e, dentro de cada tópico, a
+# ordem dos itens (items.position). A agenda e a previsão leem essas posições, então mudar a ordem
+# muda os próximos dias; os dias passados vêm das sessões salvas e não mudam. Cada rota move uma coisa
+# para uma posição e devolve a fila como ficou. Mover um tópico de trilha continua no PUT /api/nodes/{id}
+# e não muda a posição dele na fila.
+
+POSITION_RULE = "Escolha uma posição que exista na fila."
+ITEM_LOCKED_MOVE = ("Este item está com uma sessão aberta no timer. Termine ou cancele a sessão para mudar "
+                    "a ordem dele.")
+ONLY_ITEM = ("Este é o único item do tópico, e o tópico precisa de pelo menos 1 item. Adicione outro item "
+             "antes de mover este.")
+MAX_POSITION = 10_000
+
+
+def _position(value):
+    """Posição na lista, de 0 em diante, só como número inteiro: o erro sai em português, sem ecoar."""
+    if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= MAX_POSITION:
+        raise PydanticCustomError("invalid_position", POSITION_RULE)
+    return value
+
+
+def _node_ref(value):
+    if not isinstance(value, str) or not 0 < len(value) <= 100:
+        raise PydanticCustomError("invalid_node", NO_NODE)
+    return value
+
+
+Position = Annotated[int, BeforeValidator(_position)]
+NodeRef = Annotated[str, BeforeValidator(_node_ref)]
+
+
+class NodePositionIn(BaseModel):
+    """Lugar novo do tópico na fila de estudo: 0 é o primeiro."""
+    index: Position
+
+
+class ItemPositionIn(BaseModel):
+    """Tópico de destino (o mesmo ou outro) e o lugar do item nele, contado sem o próprio item. Sem
+    `index`, o item entra no fim do tópico."""
+    node_id: NodeRef
+    index: Position | None = None
+
+
+def check_position(index: int, size: int) -> None:
+    if index >= size:
+        raise HTTPException(422, POSITION_RULE)
+
+
+RENUMBER = {
+    "nodes": """UPDATE nodes t SET position = o.pos - 1 FROM unnest(%s::text[]) WITH ORDINALITY AS o(id, pos)
+                WHERE t.id = o.id AND t.roadmap_id = %s""",
+    "items": """UPDATE items t SET position = o.pos - 1 FROM unnest(%s::text[]) WITH ORDINALITY AS o(id, pos)
+                WHERE t.id = o.id AND t.roadmap_id = %s""",
+}
+
+
+def renumber(conn, table: str, rid: str, ids: list[str]) -> None:
+    """Grava as posições 0, 1, 2... na ordem de `ids`, em nodes ou items."""
+    if ids:
+        conn.execute(RENUMBER[table], (ids, rid))
+
+
+@app.put("/api/nodes/{node_id}/position", responses=errors(404, 409, 422, 503))
+def move_node(node_id: str, body: NodePositionIn):
+    """Leva o tópico para o lugar `index` da fila de estudo. Os outros andam uma casa. Tópico com item
+    em sessão aberta também se move: o item continua no tópico, e a sessão, ligada a ele."""
+    with get_conn() as conn:
+        rid = edit_roadmap(conn)
+        ids = [r["id"] for r in conn.execute(
+            "SELECT id FROM nodes WHERE roadmap_id = %s ORDER BY position, id", (rid,)
+        )]
+        if node_id not in ids:
+            raise HTTPException(404, NO_NODE)
+        check_position(body.index, len(ids))
+        ids.remove(node_id)
+        ids.insert(body.index, node_id)
+        renumber(conn, "nodes", rid, ids)
+        return queue_out(conn, rid)
+
+
+@app.put("/api/items/{item_id}/position", responses=errors(404, 409, 422, 503))
+def move_item(item_id: str, body: ItemPositionIn):
+    """Muda a ordem do item no tópico ou leva o item para outro tópico. Progresso e sessões continuam
+    ligados ao item (pelo id); as sessões passam a mostrar o tópico novo. Item com sessão aberta não se
+    move (409), mas os vizinhos passam por ele. O tópico de origem não fica vazio (422)."""
+    with get_conn() as conn:
+        rid = edit_roadmap(conn)
+        item = edit_item_row(conn, rid, item_id)
+        check_item_open_session(conn, rid, item_id, ITEM_LOCKED_MOVE)
+        if not conn.execute(NODE_IN_ROADMAP, (body.node_id, rid)).fetchone():
+            raise HTTPException(422, NO_NODE)
+        source = item["node_id"]
+        target = [r["id"] for r in conn.execute(
+            "SELECT id FROM items WHERE node_id = %s AND roadmap_id = %s AND id <> %s ORDER BY position, id",
+            (body.node_id, rid, item_id),
+        )]
+        index = len(target) if body.index is None else body.index
+        check_position(index, len(target) + 1)
+        if body.node_id != source:
+            rest = [r["id"] for r in conn.execute(
+                "SELECT id FROM items WHERE node_id = %s AND roadmap_id = %s AND id <> %s ORDER BY position, id",
+                (source, rid, item_id),
+            )]
+            if not rest:
+                raise HTTPException(422, ONLY_ITEM)
+            conn.execute("UPDATE items SET node_id = %s WHERE id = %s AND roadmap_id = %s",
+                         (body.node_id, item_id, rid))
+            conn.execute("UPDATE sessions SET node_id = %s WHERE item_id = %s AND roadmap_id = %s",
+                         (body.node_id, item_id, rid))
+            renumber(conn, "items", rid, rest)
+        target.insert(index, item_id)
+        renumber(conn, "items", rid, target)
         return queue_out(conn, rid)
 
 

@@ -1,4 +1,4 @@
-/* Tela "Conteúdo e ordem" (#51, PR 1). Artboards "#51 PR 1 · Itens e horas" (desktop e celular) do Paper.
+/* Tela "Conteúdo e ordem" (#51). Artboards "#51 PR 1 · Itens e horas" e "#51 PR 2 · Ordem" (desktop e celular) do Paper.
    Usa o layout do .rf (tela cheia abaixo da barra do topo) e o painel .rf-preview do Editar roadmap. */
 .cq-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 32px; }
 .cq-eyebrow { margin: 0 0 8px; }
@@ -18,10 +18,12 @@
 .cq-list { list-style: none; margin: 0; padding: 0; }
 .cq-node { border-top: 1px solid var(--color-hairline); }
 .cq-node:first-child { border-top: 0; }
+.cq-node-row { display: flex; align-items: center; gap: 4px; padding: 0 12px 0 8px; }
 .cq-node-head {
-  display: flex; align-items: center; gap: 14px; width: 100%; min-height: 64px; padding: 12px 20px;
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 14px; min-height: 64px; padding: 12px 8px;
   background: none; border: 0; text-align: left; color: var(--color-ink); cursor: pointer;
 }
+.cq-rename { flex: 1; padding: 12px 8px; }
 .cq-place {
   flex-shrink: 0; width: 28px; height: 28px; border-radius: 50%; display: inline-flex; align-items: center;
   justify-content: center; background: var(--color-surface-strong); font-size: 13px; font-weight: 600;
@@ -50,6 +52,60 @@
 /* Desligado parece desligado, também o vermelho (B21). */
 .cq .ct-menu button:disabled, .cq .cq-remove-text:disabled { color: var(--color-muted); cursor: default; }
 .cq-menu-note { max-width: 220px; margin: 4px 10px 6px; }
+.cq-menu-place { display: inline-block; min-width: 18px; color: var(--color-muted); font-variant-numeric: tabular-nums; }
+
+/* PR 2: ordem. Alça de arrastar, linha escura onde o tópico ou o item entra e contorno no tópico que
+   recebe um item de outro. O arrastado fica apagado no lugar de antes. */
+.cq-sr {
+  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%);
+  white-space: nowrap; border: 0;
+}
+.btn-icon.cq-handle {
+  flex-shrink: 0; width: 32px; height: 32px; border: 0; background: none; color: var(--color-muted-soft);
+  cursor: grab; touch-action: none;
+}
+.btn-icon.cq-handle:hover:not(:disabled), .btn-icon.cq-handle:focus-visible { color: var(--color-ink); background: var(--color-surface-strong); }
+.btn-icon.cq-handle:active, .btn-icon.cq-handle.picked { cursor: grabbing; color: var(--color-ink); background: var(--color-surface-strong); }
+.cq-lock { flex-shrink: 0; width: 32px; display: inline-flex; justify-content: center; color: var(--color-muted); }
+.cq-lock-note { margin-top: 2px; max-width: 360px; }
+.cq-node.picked > .cq-node-row, .cq-item.picked { opacity: 0.45; }
+.cq-node.drop-before { box-shadow: inset 0 2px 0 var(--color-ink); }
+.cq-node.drop-after { box-shadow: inset 0 -2px 0 var(--color-ink); }
+.cq-item.drop-before { box-shadow: inset 0 2px 0 var(--color-ink); }
+.cq-item.drop-after { box-shadow: inset 0 -2px 0 var(--color-ink); }
+.cq-node.drop-into { outline: 2px solid var(--color-ink); outline-offset: -2px; border-radius: var(--radius-md); }
+.ct-chip.cq-chip.target { border-style: dashed; border-color: var(--color-ink); }
+.ct-chip.cq-chip.over { background: var(--color-ink); color: #fff; }
+.ct-chip.cq-chip.dim { opacity: 0.4; }
+.cq-filter-note { margin: 8px 0 0; }
+.cq-drag-hint { margin: 16px 0 0; color: var(--color-body); }
+.cq-panel .cq-order-saved { color: var(--color-success); }
+.cq-chev { font-size: 22px; color: var(--color-muted); }
+
+/* Celular: subir e descer, página do tópico e folhas de escolha. */
+.cq-updown { display: inline-flex; flex-shrink: 0; }
+.btn-icon.cq-arrow, .cq-updown-gap { width: 44px; height: 44px; border: 0; }
+.cq-updown-gap { display: inline-block; }
+.cq-no-move { flex-shrink: 0; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.cq-page-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin: 8px 0 16px; }
+.cq-page-title { margin: 0 0 4px; font-size: 22px; font-weight: 600; color: var(--color-ink); overflow-wrap: anywhere; }
+.cq-back { min-height: 44px; }
+.cq-page .cq-items { padding: 0 16px 8px; }
+.cq-move-row {
+  display: flex; justify-content: space-between; align-items: center; width: 100%; min-height: 48px; padding: 0 4px;
+  border: 0; border-top: 1px solid var(--color-hairline); border-bottom: 1px solid var(--color-hairline);
+  background: none; font-size: 15px; color: var(--color-ink); text-align: left;
+}
+.cq-move-row:disabled { color: var(--color-muted); cursor: default; }
+.cq-choice-text { margin: 0; }
+.cq-options { margin: 0; padding: 0; border: 0; display: flex; flex-direction: column; }
+.cq-option {
+  display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 4px; border-top: 1px solid var(--color-hairline);
+  font-size: 15px; color: var(--color-ink); cursor: pointer;
+}
+.cq-option input { width: 20px; height: 20px; margin: 0; accent-color: var(--color-ink); }
+.cq-option-text { flex: 1; display: inline-flex; align-items: center; gap: 4px; overflow-wrap: anywhere; }
+.cq-option.current { color: var(--color-muted); cursor: default; }
 .cq-add { border-top: 1px solid var(--color-hairline); }
 .cq-add-topic { padding: 14px 20px; }
 
@@ -82,7 +138,9 @@
   .cq-phone-only { display: inline-flex; }
   .cq-phone-text { align-items: center; gap: 4px; }
   .ct-chip.cq-chip { height: 44px; padding: 0 16px; }
-  .cq-node-head { min-height: 56px; padding: 12px 16px; }
+  .cq-node-row { padding: 0 4px 0 0; }
+  .cq-node-head { min-height: 56px; padding: 12px 8px 12px 16px; }
+  .cq-move-row-wrap { flex-direction: column; gap: 4px; }
   .cq-size { display: none; }
   .cq-items { padding: 0 16px 8px; }
   .cq-item { min-height: 56px; padding: 10px 0; }

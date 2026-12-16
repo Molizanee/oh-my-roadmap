@@ -423,7 +423,7 @@ test('previsão: se o último pedido falha a tela fica sabendo, e resposta antig
   assert.deepEqual(shown.at(-1), ['mais nova', 'novo'])
   assert.equal(shown.length, 5)
 
-  assert.match(SCREEN, /setForecastFailed\(!s\)\n\s+setSummary\(s\)/)
+  assert.match(SCREEN, /setForecastFailed\(s \? null : \{ forOrder \}\)\n\s+setSummary\(s\)/)
   assert.match(SCREEN, /Não deu para atualizar a previsão\. <button[^>]*onClick=\{onRetry\}>Tentar de novo</)
   assert.doesNotMatch(SCREEN, /await (refreshSummary|askForecast)/)
 })
@@ -445,7 +445,7 @@ test('tópico salvo com a leitura da fila travada: a saída não espera nem avis
   assert.equal(reads, 2)
 
   // Na tela, a rota do tópico é o salvamento inteiro; a fila vem no fim, com tempo limite e aviso próprio.
-  assert.match(SCREEN, /run\(\(signal\) => api\.addNode\(sectionId, title, signal\), \{ retry: false, readAfter: true \}\)/)
+  assert.match(SCREEN, /run\(\(signal\) => api\.addNode\(sectionId, title, signal\), \{\n\s+retry: false, readAfter: /)
   assert.doesNotMatch(SCREEN, /return api\.queue\(/)
   assert.match(SCREEN, /\.then\(\(result\) => \{\n\s+stale\.catchUp\(reload\)/)
   assert.match(SCREEN, /stale\.pending\(\) \? \(\) => q\.limited\(api\.queue, q\.READ_LIMIT_MS\) : api\.queue/)
