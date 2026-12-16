@@ -112,6 +112,27 @@ def test_create_overlap_message_names_the_period(client):
     assert "Férias" in r.json()["detail"]
 
 
+def session_of(rid: str) -> int:
+    with connect_direct() as conn:
+        return conn.execute("SELECT session_min FROM roadmaps WHERE id = %s", (rid,)).fetchone()["session_min"]
+
+
+def test_create_session_length_defaults_to_45_and_keeps_the_choice(client):
+    """#50: "Novo roadmap" começa com 45 min e grava a duração escolhida."""
+    assert session_of(create(client)["id"]) == 45
+    assert session_of(create(client, session_min=90)["id"]) == 90
+
+
+@pytest.mark.parametrize("bad", [4, 181, 45.5, "45", None, True])
+def test_create_invalid_session_length_is_422_in_portuguese(client, bad):
+    before = roadmap_ids()
+    r = client.post("/api/roadmaps", json=body(session_min=bad))
+    assert r.status_code == 422, bad
+    [error] = r.json()["detail"]
+    assert (set(error), error["loc"], error["msg"]) == ({"type", "loc", "msg"}, ["body", "session_min"], main.SESSION_RULE)
+    assert roadmap_ids() == before
+
+
 def test_create_has_a_cap(client, monkeypatch):
     monkeypatch.setattr(main, "MAX_ROADMAPS", 2)
     create(client)

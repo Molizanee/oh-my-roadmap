@@ -4,6 +4,7 @@
 import { fmtHours } from './api.js'
 import { emptyContent, sectionsBody } from './content.js'
 import { CLASSES, KIND_ORDER, daysBetween } from './roadmapForm.js'
+import { chosenDefault, DEFAULT_MIN } from './sessionChoice.js'
 import { shortDate } from './timeline.js'
 
 export function rangeText(r) {
@@ -91,6 +92,7 @@ export function newRoadmapPlan(active) {
     default_day_type_id: newTypeId('work_college'),
     day_types: dayTypes,
     periods: [],
+    session_min: DEFAULT_MIN,
   }
 }
 
@@ -116,7 +118,10 @@ export function newPreviewBody(plan, draft, content = emptyContent()) {
   }
 }
 
-// Corpo do POST /api/roadmaps ("Gerar timeline").
+// Corpo do POST /api/roadmaps ("Gerar timeline"), com a duração da sessão do roadmap novo (#50).
 export function newRoadmapBody(plan, draft, content = emptyContent()) {
-  return { ...newPreviewBody(plan, draft, content), title: draft.title.trim(), objective: draft.objective.trim() }
+  const { minutes } = chosenDefault({ choice: draft.session_choice, other: draft.session_other })
+  return {
+    ...newPreviewBody(plan, draft, content), title: draft.title.trim(), objective: draft.objective.trim(), session_min: minutes,
+  }
 }

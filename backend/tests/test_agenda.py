@@ -231,6 +231,22 @@ def test_node_status_and_session_length():
     assert agenda.node_status(Node("x", "x", "swe", [done, skipped])) == "done"
     assert agenda.node_status(Node("x", "x", "swe", [done, Item("x-3", "t", "x", "pending", 60)])) == "in_progress"
     assert [agenda.session_min(m) for m in (0, 20, 45, 600)] == [0, 20, 45, 45]
+    assert [agenda.session_min(m, 90) for m in (0, 20, 90, 600)] == [0, 20, 90, 90]
+
+
+def test_roadmap_session_default_changes_only_the_session_length():
+    plan = make_plan(MON, day(6))
+    nodes = make_nodes([("a", [3, 1])], **{"a-1": ("in_progress", None)})
+    minutes = {day(-1): {"a-1": 165}}
+    base = agenda.build(plan, nodes, MON, minutes)
+    long = agenda.build(plan, nodes, MON, minutes, session=90)
+    assert (base.session, long.session) == (agenda.SESSION_MIN, 90)
+    assert [plan_of(long, day(i)) for i in range(3)] == [plan_of(base, day(i)) for i in range(3)]
+    items = out(plan, long, nodes, MON)["items"]
+    # a-1: faltam 15 min, a sessão para no que falta; a-2: 60 min, menos que os 90 do padrão.
+    assert [(it["id"], it["left_min"], it["session_min"]) for it in items] == [("a-1", 15, 15), ("a-2", 60, 60)]
+    short = agenda.build(plan, nodes, MON, minutes, session=25)
+    assert [it["session_min"] for it in out(plan, short, nodes, MON)["items"]] == [15, 25]
 
 
 def as_engine_nodes(nodes):

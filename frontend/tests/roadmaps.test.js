@@ -98,6 +98,7 @@ test('"Novo roadmap": 4 tipos com as metas e horários do ativo, sem fim e sem p
   assert.equal(plan.default_day_type_id, 'novo-work-college')
   assert.deepEqual(plan.periods, [])
   assert.deepEqual(plan.goal_options, ACTIVE.goal_options)
+  assert.equal(plan.session_min, 45) // #50: roadmap novo começa com sessões de 45 min
 })
 
 test('"Novo roadmap": corpo da prévia e do POST pelo tipo de dia', () => {
@@ -121,7 +122,11 @@ test('"Novo roadmap": corpo da prévia e do POST pelo tipo de dia', () => {
     sections: [],
   }
   assert.deepEqual(newPreviewBody(plan, draft), preview)
-  assert.deepEqual(newRoadmapBody(plan, draft), { ...preview, title: 'Roadmap novo', objective: 'Objetivo' })
+  assert.deepEqual(newRoadmapBody(plan, draft), { ...preview, title: 'Roadmap novo', objective: 'Objetivo', session_min: 45 })
+  // #50: a duração escolhida vai no POST, não na prévia.
+  const chosen = { ...draft, session_choice: 'other', session_other: '120' }
+  assert.equal(newRoadmapBody(plan, chosen).session_min, 120)
+  assert.equal('session_min' in newPreviewBody(plan, chosen), false)
 })
 
 test('"Novo roadmap": a data de fim é obrigatória', () => {
