@@ -28,12 +28,13 @@ export default function SessionLengthField({ choice, other, error, onChoice, onO
       </div>
       {choice === 'other' && (
         <div className="sl-other">
-          <div className={`sl-field${error ? ' invalid' : ''}`}>
+          {/* label: o toque na borda ou no "min" também abre o campo (B22) */}
+          <label className={`sl-field${error ? ' invalid' : ''}`} htmlFor="rf-sessao-outro">
             <input ref={otherRef} id="rf-sessao-outro" className="sl-input" type="text" inputMode="numeric" pattern="[0-9]*"
               maxLength={4} value={other} aria-label="Duração da sessão, em minutos" aria-invalid={Boolean(error)}
               aria-describedby="rf-sessao-dica" onChange={(e) => onOther(e.target.value)} />
             <span className="sl-suffix" aria-hidden="true">min</span>
-          </div>
+          </label>
           <p id="rf-sessao-dica" className={error ? 'rf-error' : 'caption muted sl-hint'}>
             {error || `De ${FREE_MIN} a ${FREE_MAX} min.`}
           </p>

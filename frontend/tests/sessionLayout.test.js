@@ -18,3 +18,14 @@ test('no celular, "Sessão de N min" tem 44px de altura para o toque', () => {
   const phone = media(css('DurationPicker.css'), '(max-width: 640px)')
   assert.match(phone, /\.dur-trigger \{ height: 44px; \}/)
 })
+
+test('no celular, o toque em qualquer parte da caixa do campo "Outro" abre o campo (B22)', () => {
+  const styles = css('SessionLengthField.css')
+  const jsx = css('SessionLengthField.jsx')
+  const label = jsx.match(/<label className=\{`sl-field[\s\S]*?<\/label>/)?.[0] ?? ''
+  assert.match(label, /^<label [^>]*htmlFor="rf-sessao-outro">/)
+  assert.match(label, /<input ref=\{otherRef\} id="rf-sessao-outro"/)
+  assert.match(label, /<span className="sl-suffix"/)
+  assert.match(styles, /\.sl-input \{[^}]*align-self: stretch;/)
+  assert.match(media(styles, '(max-width: 640px)'), /\.sl-field \{ width: 100%; height: 44px; \}/)
+})

@@ -10,12 +10,12 @@
 .sl-pill.checked { background: var(--color-primary); border-color: var(--color-primary); color: #fff; }
 .sl-other { margin-top: 12px; }
 .sl-field {
-  display: inline-flex; align-items: center; gap: 6px; width: 120px; height: 38px; padding: 0 12px;
+  display: inline-flex; align-items: center; gap: 6px; width: 120px; height: 38px; padding: 0 12px; cursor: text;
   border: 1px solid var(--color-hairline-strong); border-radius: var(--radius-sm); background: var(--color-surface);
 }
 .sl-field:focus-within { border-color: var(--color-ink); }
 .sl-field.invalid { border-color: var(--color-error); }
-.sl-input { width: 100%; min-width: 0; border: 0; padding: 0; background: transparent; outline: none; font-size: var(--text-sm); }
+.sl-input { align-self: stretch; width: 100%; min-width: 0; border: 0; padding: 0; background: transparent; outline: none; font-size: var(--text-sm); }
 .sl-suffix { font-size: var(--text-sm); color: var(--color-muted); }
 .sl-other p { margin: 4px 0 0; }
 
