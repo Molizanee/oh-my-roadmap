@@ -18,15 +18,15 @@ export const MAX_ITEMS = 3000
 export const MAX_MATERIALS = 50
 export const NAME_RULE = 'Dê um nome de 1 a 120 caracteres.'
 export const LINK_RULE = 'Use um link que comece com https://'
-export const SAVE_FAILED = 'Não deu para salvar esta mudança. A lista abaixo mostra o que está salvo agora.'
+export const SAVE_FAILED = 'Não deu para salvar esta mudança. A lista mostra o que está salvo agora.'
 export const SAVE_UNKNOWN =
   'Não deu para salvar esta mudança nem conferir o que ficou salvo. Feche e abra "Editar roadmap" de novo.'
 export const MATERIALS_CONFLICT = 'Os materiais mudaram em outra aba. A lista foi atualizada: confira e faça a mudança de novo.'
-export const SAVED_NO_REPLY = 'A mudança foi salva, mas a resposta do servidor não chegou. A lista abaixo mostra o que está salvo agora.'
+export const SAVED_NO_REPLY = 'A mudança foi salva, mas a resposta do servidor não chegou. A lista mostra o que está salvo agora.'
 // #57: o servidor recusa remover tópico (ou trilha) com sessão de estudo aberta; o texto dele vem no 409.
 export const OPEN_SESSION_BLOCK = 'Este tópico tem uma sessão de estudo aberta. Termine a sessão para remover.'
 export const CHANGED_ELSEWHERE =
-  'A lista mudou em outra aba ou aparelho e não deu para confirmar esta mudança. A lista abaixo mostra o que está salvo agora: confira e, se precisar, faça a mudança de novo.'
+  'A lista mudou em outra aba ou aparelho e não deu para confirmar esta mudança. A lista mostra o que está salvo agora: confira e, se precisar, faça a mudança de novo.'
 export const KINDS = [
   ['course', 'Curso'],
   ['book', 'Livro'],
@@ -78,11 +78,11 @@ export function nodeText(node) {
   return `${plural(node.items, 'item', 'itens')} · ${fmtHours(node.hours)}`
 }
 
-// Os espaços que o str.strip() do backend tira das pontas (str.isspace do Python). O trim() do JS não
-// é igual: tira também o U+FEFF e deixa U+001C a U+001F e U+0085. A tela monta o nome como o backend
-// grava, para a conferência depois de uma resposta perdida não ver "mudou em outra aba" à toa.
+// O que o backend tira das pontas de um nome: os espaços do str.strip() (str.isspace do Python) e o
+// U+FEFF (B4). O trim() do JS não é igual: deixa U+001C a U+001F e U+0085. A tela monta o nome como o
+// backend grava, para a conferência depois de uma resposta perdida não ver "mudou em outra aba" à toa.
 const SERVER_SPACES = new Set(['\t', '\n', '\v', '\f', '\r', '\x1c', '\x1d', '\x1e', '\x1f', ' ', '\x85', '\xa0',
-  '\u1680', '\u2028', '\u2029', '\u202f', '\u205f', '\u3000',
+  '\u1680', '\u2028', '\u2029', '\u202f', '\u205f', '\u3000', '\ufeff',
   ...Array.from({ length: 11 }, (_, i) => String.fromCodePoint(0x2000 + i))])
 
 export function serverTrim(text = '') {
@@ -93,7 +93,7 @@ export function serverTrim(text = '') {
   return text.slice(start, end)
 }
 
-// Tira das pontas os espaços dos dois lados (trim() do JS e strip() do backend). O que sai daqui o
+// Tira das pontas os espaços dos dois lados (trim() do JS e o que o backend tira). O que sai daqui o
 // backend grava igual, e um link com U+FEFF na frente continua passando como passava.
 function trimBoth(text = '') {
   let s = text

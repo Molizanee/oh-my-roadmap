@@ -4,6 +4,8 @@ import {
   limits, linkError, linkText, materialError, needsConfirm, nodeText, removeDialog, sectionText,
 } from '../content.js'
 import { fmtHours } from '../api.js'
+import { escapeStack } from '../escape.js'
+import { isPhone } from '../mobile.js'
 import './RoadmapList.css'
 
 // Blocos "Trilhas e tópicos" e "Materiais que você já tem" (MOL-92 PR C), no "Novo roadmap" e no
@@ -37,21 +39,14 @@ export function ExternalIcon() {
   )
 }
 
-// Esc fecha o que está por cima (menu, confirmação, formulário) sem fechar a tela inteira.
+// Esc fecha o que está por cima (menu, confirmação, formulário) sem fechar o que está por baixo nem a tela.
+const layers = escapeStack()
 export function useEscape(fn) {
   const ref = useRef(fn)
   useEffect(() => {
     ref.current = fn
   }, [fn])
-  useEffect(() => {
-    const onKey = (e) => {
-      if (e.key !== 'Escape') return
-      e.stopPropagation()
-      ref.current()
-    }
-    window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
-  }, [])
+  useEffect(() => layers.enter(() => ref.current(), window), [])
 }
 
 export function Dot({ index }) {
@@ -250,6 +245,11 @@ export function TracksBlock({ content, creating, busy, saved, failure, actions, 
   const [ui, setUi] = useState({ open: null, menu: null, moving: false, renaming: null, adding: null, newSection: false })
   const [removing, setRemoving] = useState(null) // { section } ou { node, section }
   const lim = limits(content)
+  // #49 (B15): no celular o aviso de falha nascia fora da tela, abaixo da lista.
+  const failureRef = useRef(null)
+  useEffect(() => {
+    if (failure && isPhone(window)) failureRef.current?.scrollIntoView({ block: 'nearest' })
+  }, [failure])
 
   const askRemove = (what) => {
     if (what.node) {
@@ -305,7 +305,7 @@ export function TracksBlock({ content, creating, busy, saved, failure, actions, 
         </li>
       </ul>
       {failure && (
-        <div className="ct-failure" role="alert">
+        <div className="ct-failure" role="alert" ref={failureRef}>
           <span>{failure.message || SAVE_FAILED}</span>
           {failure.retry && <button type="button" className="btn-text" onClick={failure.retry}>Tentar de novo</button>}
         </div>

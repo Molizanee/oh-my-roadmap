@@ -132,3 +132,72 @@
 .tl-legend > span { display: inline-flex; align-items: center; gap: var(--spacing-xs); }
 .tl-pill-sample { height: 28px; min-width: 44px; margin: 0; cursor: default; }
 .tl-pill-sample:hover { box-shadow: none; }
+
+/* ---------- #49: celular (até 767 px, Paper a47D). Uma semana por tela, sem rolagem para o lado. ---------- */
+@media (max-width: 767px) {
+  .tl-head { gap: var(--spacing-sm); }
+  .tl-controls { flex-wrap: wrap; gap: 6px; }
+  .tl-mode { height: 44px; padding: 4px; margin: 0; }
+  .tl-mode button { padding: 0 14px; font-size: 15px; line-height: 20px; }
+  .tl-controls .btn-icon { width: 44px; height: 44px; font-size: 16px; }
+  .tl-today { height: 44px; padding: 0 16px; }
+
+  .tl-bar { height: 12px; border: 0; background: transparent; }
+  .tl-seg { border-radius: 3px; box-shadow: inset -2px 0 0 var(--color-canvas); }
+
+  .tl-phone .tl-grid { overflow-x: visible; touch-action: pan-y; }
+  .tl-phone .tl-row { min-width: 0; grid-template-columns: 0 repeat(var(--tl-cols, 7), minmax(0, 1fr)); }
+  .tl-phone .tl-tracks { min-width: 0; }
+  /* o rótulo continua na coluna 1 (de 0 px) para as células seguintes caírem nos dias certos */
+  .tl-phone .tl-row-label:not(.tl-track-label) { visibility: hidden; overflow: hidden; height: 0; }
+  .tl-phone .tl-tracks-head { display: none; }
+  .tl-phone .tl-weeks { border-bottom: 1.5px solid var(--color-ink); padding-bottom: var(--spacing-xs); }
+  .tl-phone .tl-week { border-left: 0; padding: 0; font-size: 13px; line-height: 18px; }
+  .tl-phone .tl-week strong { font-size: 12px; line-height: 16px; letter-spacing: var(--tracking-caps); text-transform: uppercase; }
+  .tl-phone .tl-weeks + .tl-row { border-top: 0; }
+  .tl-phone .tl-wd { font-size: 12px; line-height: 16px; }
+  .tl-phone .tl-is-today .tl-wd { color: var(--color-ink); font-weight: var(--font-weight-semibold); }
+  .tl-phone .tl-num { width: 32px; height: 32px; font-size: 16px; line-height: 20px; }
+  .tl-phone .tl-type { height: 28px; padding: 0 10px; font-size: 13px; line-height: 18px; }
+  .tl-phone .tl-type-until, .tl-phone .tl-goal-topics, .tl-phone .tl-today-line { display: none; }
+  .tl-phone .tl-goal { padding: 10px 0; font-size: 14px; line-height: 20px; }
+
+  .tl-phone .tl-track { min-height: 0; padding: 14px 0; row-gap: var(--spacing-xs); align-items: center; grid-template-rows: auto; grid-auto-rows: 44px; }
+  .tl-phone .tl-track > .tl-track-label {
+    grid-column: 1 / -1; grid-row: 1; flex-direction: row; justify-content: space-between; align-items: baseline;
+    gap: var(--spacing-sm); padding-right: 0; align-self: end;
+  }
+  .tl-phone .tl-track-label > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tl-phone .tl-track-now { flex-shrink: 1; max-width: 50%; }
+  .tl-phone .tl-track-empty { grid-column: 2 / -1; grid-row: 2; font-size: 13px; color: var(--color-muted-soft); }
+  .tl-phone .tl-pill { height: 44px; padding: 0 10px; } /* alvo de toque de 44 px, a altura da linha (#49) */
+  .tl-phone .tl-pill-short { padding: 0 4px; }
+  .tl-phone .tl-pill-in_progress .tl-pill-day { color: var(--color-hairline-strong); opacity: 1; }
+
+  .tl-daylist-wrap { margin-top: var(--spacing-base); touch-action: pan-y; }
+  .tl-daylist { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--color-hairline); }
+  .tl-dl-row {
+    display: flex; gap: var(--spacing-sm); align-items: flex-start; min-height: 52px; padding: 10px 0;
+    border-bottom: 1px solid var(--color-hairline);
+  }
+  .tl-dl-row.tl-out { opacity: 0.5; }
+  .tl-dl-row .tl-day { width: 44px; flex-shrink: 0; }
+  .tl-dl-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; padding-top: 4px; }
+  .tl-dl-meta { margin: 0; font-size: 14px; line-height: 20px; color: var(--color-body); }
+  .tl-dl-type { font-weight: var(--font-weight-medium); color: var(--color-ink); }
+  .tl-dl-topics { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+  .tl-dl-topic {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px; max-width: 100%; min-width: 44px; min-height: 44px; padding: 6px 14px;
+    border: 1px solid transparent; border-radius: 22px; font-size: 14px; font-weight: var(--font-weight-medium);
+    cursor: pointer;
+  }
+  /* B7: o nome quebra dentro da tela, também quando é uma palavra só. */
+  .tl-dl-topics > li { min-width: 0; max-width: 100%; }
+  .tl-dl-topic .tl-pill-name { white-space: normal; overflow-wrap: anywhere; text-align: left; }
+
+  .tl-phone-foot { display: flex; flex-direction: column; align-items: center; gap: var(--spacing-sm); margin-top: var(--spacing-base); text-align: center; }
+  .tl-phone-foot p { margin: 0; font-size: 13px; line-height: 18px; }
+  .tl-dots { display: flex; gap: 6px; }
+  .tl-dots span { width: 6px; height: 6px; border-radius: var(--radius-pill); background: var(--color-hairline-strong); }
+  .tl-dots span.on { width: 18px; background: var(--color-ink); }
+}

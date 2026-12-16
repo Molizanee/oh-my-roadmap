@@ -49,6 +49,8 @@
 .cq-suffix.small .input { width: 84px; height: 36px; padding: 6px 28px 6px 10px; font-size: 14px; text-align: right; }
 .cq-suffix.small .input:focus { padding: 5px 27px 5px 9px; }
 .cq-suffix .input:disabled { background: var(--color-surface-strong); color: var(--color-muted); }
+/* Desligado parece desligado, também o vermelho (B21). */
+.cq .ct-menu button:disabled, .cq .cq-remove-text:disabled { color: var(--color-muted); cursor: default; }
 .cq-menu-note { max-width: 220px; margin: 4px 10px 6px; }
 .cq-menu-place { display: inline-block; min-width: 18px; color: var(--color-muted); font-variant-numeric: tabular-nums; }
 
