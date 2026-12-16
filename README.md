@@ -16,13 +16,14 @@ Developers who study on their own, with a deadline, around a schedule that chang
 
 Learning roadmaps list topics, but they do not say what to study today, whether your daily goal fits your calendar, or when you will actually finish. A single fixed daily goal also breaks as soon as your week changes. Oh My Roadmap connects the roadmap to your calendar, with a goal for each kind of day.
 
-## Features (v1.0)
+## Features (v1.1)
 
 - **Horizontal timeline.** The main screen. Days and Weeks views, a row with the type of each day, a row with each day's goal and the minutes studied, and a strip with the full plan.
 - **Today card.** The topic and items to study today, the day's goal and how much is done.
-- **Session timer.** Start a session on an item. It lasts 45 minutes, or the time left on the item if that is less. The timer pauses and resumes, rings an alarm at zero, can add 10 more minutes when the time is up, and saves the minutes when the session ends.
+- **Session timer.** Start a session on an item. It lasts as long as the roadmap says, 45 minutes by default, and never more than the time left on the item. Choose 25, 45, 60 or 90 minutes, or any whole number from 5 to 180, in the roadmap edit form, or pick another length for one session before you start it. The timer pauses and resumes, takes 10 minutes more or less while it runs or is paused, rings an alarm at zero, can add 10 more minutes when the time is up, and saves the minutes when the session ends.
 - **Several roadmaps.** Create, edit and switch roadmaps. One roadmap is active at a time.
 - **Edit the content.** Add, rename, reorder, move and remove tracks and topics, and edit the materials of each track. A topic created in the app starts with one item of 1h.
+- **Content and order.** The screen Conteúdo e ordem ("Content and order"), opened from the roadmap edit form, shows the study queue. Add, rename, link and remove the items of each topic, set the hours of each item from 0.5 to 99 in steps of 0.5, and move an item to another topic. Change the order of topics and items by mouse, by keyboard or from the menus, and with arrows on a phone. While an item has an open timer session, its hours and place are locked.
 - **Import a roadmap.** From a `.md`, `.markdown`, `.txt` or `.json` file, or from pasted text, into the active roadmap, with a preview before saving. A `.json` file can set the estimated hours of each item; the other formats use 1h per item.
 - **roadmap.sh link.** When you import topics, you can attach the link of a roadmap.sh page to them. The app stores the link only and never reads that site.
 - **Plan with dates.** A start date and an end date, up to 3 years apart. The default time zone is `America/Sao_Paulo`, and it can be changed through the API.

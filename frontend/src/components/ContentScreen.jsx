@@ -1231,10 +1231,7 @@ export default function ContentScreen({ roadmapTitle, onClose, onLateChange, lea
           <div>
             <p className="caption-upper muted cq-eyebrow">Editar roadmap · {roadmapTitle}</p>
             <h1 className="display-xl rf-title" id="cq-title" ref={titleRef} tabIndex={-1}>Conteúdo e ordem</h1>
-            <p className="body-lead">
-              Os tópicos na ordem de estudo, com os itens de cada um. Arraste para mudar a ordem; mude nomes, horas e
-              links. Cada mudança é salva na hora.
-            </p>
+            <p className="body-lead">{o.introText(phone)}</p>
           </div>
           <div className="cq-top-actions">
             <span className="caption cq-saved" aria-live="polite">{SAVE_TEXT[status.kind]}</span>

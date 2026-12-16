@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs'
 import { api } from '../src/api.js'
 import { exitDoor, latestForecast, saveLine, savedNow, staleList } from '../src/queue.js'
 import {
-  ITEM_LOCKED_MOVE, cancelText, dropIndex, dropTarget, dropText, isPicked, itemDrop, itemMoveBlock, itemTargets, keyTarget,
+  ITEM_LOCKED_MOVE, cancelText, dropIndex, dropTarget, dropText, introText, isPicked, itemDrop, itemMoveBlock, itemTargets, keyTarget,
   moveInList, moveItemLocal, moveNodeLocal, moveTrackLocal, nodeDrop, nodeLocked, orderSavedView, outsideHandle, overText,
   pickText, placeText, preview, removeTopicLocal, renameTopicLocal, topicRemoveShape,
 } from '../src/order.js'
@@ -346,4 +346,19 @@ test('mover, renomear e remover tópico com a leitura da fila travada: a saída 
   assert.match(SCREEN, /ask\(view, \(signal\) => api\.deleteNode\(node\.id, signal\), \{\n\s+readAfter: /)
   assert.match(SCREEN, /receive\(readAfter \? readAfter\(saved\.current\) : out\)\n\s+if \(readAfter\) stale\.mark\(\)/)
   assert.doesNotMatch(SCREEN, /return api\.queue\(/)
+})
+
+test('B23: o texto da tela fala das setas no celular e de arrastar no computador', () => {
+  assert.match(introText(true), /Use as setas para mudar a ordem/)
+  assert.doesNotMatch(introText(true), /rraste/)
+  assert.match(introText(false), /Arraste para mudar a ordem/)
+  assert.doesNotMatch(introText(false), /setas/)
+  assert.match(SCREEN, /<p className="body-lead">\{o\.introText\(phone\)\}<\/p>/)
+})
+
+test('B21: "Mover para outro tópico" desligado não fica com a cor de ligado, no menu e no formulário', () => {
+  assert.match(CSS, /\.cq \.ct-menu button:disabled[^{]*\{ color: var\(--color-muted\); cursor: default; \}/)
+  assert.match(CSS, /\.cq-move-row:disabled \{ color: var\(--color-muted\); cursor: default; \}/)
+  assert.match(SCREEN, /<button type="button" aria-expanded=\{moving\} disabled=\{Boolean\(moveBlock\)\}/)
+  assert.match(SCREEN, /className="cq-move-row" disabled=\{Boolean\(moveBlock\)\}/)
 })
