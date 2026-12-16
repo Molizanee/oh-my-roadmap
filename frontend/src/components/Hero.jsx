@@ -1,11 +1,17 @@
 import { fmtDate, fmtHours, fmtMin } from '../api.js'
 import StreakCard from './StreakCard.jsx'
 import { headerCaption, progressLine } from '../timeline.js'
+import { topicsCaption, topicsProgress } from '../mobile.js'
+import usePhone from '../usePhone.js'
 
 export default function Hero({ summary: s, plan, agenda, streak, onLog }) {
   const todayPct = s.today_goal_min ? Math.min(100, (s.today_studied_min / s.today_goal_min) * 100) : 100
   const itemsPct = s.items_total ? Math.round((s.items_done / s.items_total) * 100) : 0
   const fits = s.pace === 'no_ritmo'
+  // #49: no celular o topo mostra só eyebrow, título e "2/7 tópicos concluídos" com a barra. Objetivo,
+  // datas do plano, botões e os três cards ficam escondidos pelo CSS; a previsão aparece na lista de roadmaps.
+  const phone = usePhone()
+  const topics = phone ? topicsProgress(agenda) : null
 
   return (
     <section className="hero">
@@ -17,6 +23,15 @@ export default function Hero({ summary: s, plan, agenda, streak, onLog }) {
           <div className="hero-title">
             <span className="caption-upper">{plan ? headerCaption(plan) : 'Roadmap ativo'}</span>
             <h1 className="display-xl">{plan?.title || 'Roadmap'}</h1>
+            {topics && (
+              <div className="hero-progress">
+                <p>
+                  <span className="hero-progress-value">{topics.text}</span>{' '}
+                  <span className="hero-progress-caption">{topicsCaption(s)}</span>
+                </p>
+                <div className="bar"><span style={{ width: `${topics.pct}%` }} /></div>
+              </div>
+            )}
             {s.objective && <p className="body-lead">{s.objective}</p>}
             <p className="caption muted hero-plan">
               Plano de {fmtDate(s.plan_start, true)} a {fmtDate(s.plan_end, true)}
@@ -27,7 +42,7 @@ export default function Hero({ summary: s, plan, agenda, streak, onLog }) {
               <a className="btn btn-outline" href="#roadmap">Ver o roadmap</a>
             </div>
           </div>
-          {streak && <StreakCard streak={streak} totalStudiedMin={s.total_studied_min} />}
+          {streak && <StreakCard streak={streak} totalStudiedMin={s.total_studied_min} phone={phone} />}
         </div>
 
         <div className="stats">

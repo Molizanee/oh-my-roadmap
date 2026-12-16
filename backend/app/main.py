@@ -447,13 +447,27 @@ def _https_link(value: str) -> str:
 MATERIAL_TITLE_RULE = "Dê um título de 1 a 200 caracteres."
 
 
+# O que sai das pontas de um nome: os espaços que o str.strip() tira (str.isspace) e o U+FEFF, que ele
+# deixa e a tela tira (B4). É a mesma lista do SERVER_SPACES do frontend/src/content.js.
+NAME_SPACES = ("\t\n\v\f\r\x1c\x1d\x1e\x1f \x85\xa0\u1680"
+               "\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a"
+               "\u2028\u2029\u202f\u205f\u3000\ufeff")
+
+
+def _strip_name(value: str) -> str:
+    """Tira das pontas os espaços e o U+FEFF. A tela grava o mesmo nome com o serverTrim, senão a
+    conferência vê "mudou em outra aba" (#64). Um strip() só: em laço, um nome enorme que alterna
+    espaço e U+FEFF seria copiado inteiro a cada volta."""
+    return value.strip(NAME_SPACES)
+
+
 def _title(max_length: int, rule: str) -> Callable[[str | None], str | None]:
     """Título sem os espaços das pontas, de 1 a max_length caracteres e sem NUL. Vazio ou só espaços
     dá 422 com a regra em português (#58), a mesma frase que a tela mostra."""
     def check(value: str | None) -> str | None:
         if value is None:
             return None
-        value = value.strip()
+        value = _strip_name(value)
         if not 1 <= len(value) <= max_length:
             raise PydanticCustomError("invalid_title", rule)
         return _no_nul(value)
@@ -1787,10 +1801,14 @@ SET_MATERIALS = "UPDATE sections SET materials = %s WHERE id = %s AND roadmap_id
 
 
 def stored_material(m) -> dict | None:
-    """Material como está no banco, no mesmo formato de material_out, para comparar com a tela."""
+    """Material como está no banco, no mesmo formato de material_out, para comparar com a tela. O
+    título passa pelo mesmo _strip_name do `expected`: um material gravado antes do B4 com U+FEFF nas
+    pontas não dá 409 para sempre."""
     if not isinstance(m, dict):
         return None
-    return {"kind": m.get("kind"), "title": m.get("title"), "url": m.get("url") or None}
+    title = m.get("title")
+    return {"kind": m.get("kind"), "title": _strip_name(title) if isinstance(title, str) else title,
+            "url": m.get("url") or None}
 
 
 def locked_materials(conn, rid: str, section_ids: list[str]) -> dict[str, list]:

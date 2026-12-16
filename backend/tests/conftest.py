@@ -2,7 +2,7 @@
 
 DATABASE_URL precisa apontar para um banco descartável: a fixture apaga todas as tabelas do
 schema do role no início da sessão de testes. No CI ele vem do service container; local, veja
-o README (seção Testes).
+docs/DEVELOPMENT.md (seção Testes).
 """
 import os
 import tempfile
@@ -18,7 +18,7 @@ os.environ["LEGACY_SQLITE_PATH"] = str(_TMP / "sem-sqlite-antigo.db")
 os.environ.pop("OMR_IGNORE_LEGACY_SQLITE", None)
 
 if not os.environ.get("DATABASE_URL"):
-    pytest.exit("Defina DATABASE_URL com um Postgres de teste descartável (ver README).", returncode=2)
+    pytest.exit("Defina DATABASE_URL com um Postgres de teste descartável (ver docs/DEVELOPMENT.md).", returncode=2)
 
 
 def drop_all_tables() -> None:
