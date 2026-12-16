@@ -5,6 +5,8 @@ import {
   adjustLimits, adjustTimer, clock, doneText, elapsed, finish, finishAndSave, goalLeftText, isExpired, leftAfterText, legend, markDoneText,
   markItemDone, onOpen, pause, pausedFor, remaining, removedText, resume, wholeMinutes,
 } from '../timer.js'
+import { PHONE_ALARM_TEXT } from '../mobile.js'
+import usePhone from '../usePhone.js'
 import './SessionAdjust.css'
 
 // Tela da sessão com timer (MOL-87, Paper "Sessão: timer rodando", "pausada" e "sem permissão de notificação").
@@ -90,7 +92,11 @@ const NOTIFY_TEXT = {
 }
 
 /** Aviso do alarme enquanto a sessão roda: depende da permissão de notificação. */
+// #49: no celular vale só a frase "O alarme toca no fim. No celular, deixe esta tela aberta.", sem
+// prometer o alarme com a aba em segundo plano.
 function AlarmNotice({ state, onAllow }) {
+  const phone = usePhone()
+  if (phone) return <p className="session-hint"><BellIcon />{PHONE_ALARM_TEXT}</p>
   if (state === 'granted') {
     return <p className="session-hint"><BellIcon />O alarme toca no fim, mesmo com a aba em segundo plano</p>
   }

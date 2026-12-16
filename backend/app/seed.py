@@ -6,8 +6,8 @@ previsão de término.
 
 Ids fixos: cada item tem o número escrito na linha (id = tópico + número). Nunca renumere nem
 reuse um número. Item removido some do mapa no próximo start, mas o progresso e as sessões dele
-ficam no banco; para trazer de volta, recoloque a linha com o mesmo número (README, "Editar o
-conteúdo").
+ficam no banco; para trazer de volta, recoloque a linha com o mesmo número (docs/DEVELOPMENT.md,
+"Editar o conteúdo").
 
 O plano (datas, tipos de dia, metas e períodos) vive no banco e muda pela API, não por aqui:
 este repo é público e não guarda datas pessoais.

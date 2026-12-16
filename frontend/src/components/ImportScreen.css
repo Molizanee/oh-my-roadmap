@@ -122,3 +122,21 @@
   .im-topic { grid-template-columns: minmax(0, 1fr) auto; padding-left: 40px; }
   .im-plan li { grid-template-columns: minmax(0, 1fr) auto; }
 }
+
+/* Celular (#49, B16): campos com texto de 16 px e alvos de toque de 44 px. */
+.im-check-hit { display: contents; }
+@media (max-width: 767px) {
+  .im-textarea, .input.im-select { font-size: 16px; }
+  .input.im-select { height: 44px; padding: 8px 12px; max-width: 100%; }
+  .input.im-select:focus { padding: 7px 11px; }
+  .im-track { max-width: 100%; }
+  /* Caixa, seta e lápis respondem em 44 px e são desenhados como no computador. */
+  .im-sec-row { grid-template-columns: 44px minmax(0, 1fr); column-gap: 10px; padding-left: 6px; }
+  .im-check-hit { display: flex; align-items: center; justify-content: center; height: 44px; }
+  .btn-icon.im-pencil, .btn-icon.im-open { width: 24px; height: 24px; min-height: 0; position: relative; }
+  .btn-icon.im-pencil::after, .btn-icon.im-open::after { content: ''; position: absolute; inset: -11px; }
+  /* Espaço para as áreas de toque de linhas vizinhas não se cruzarem. */
+  .im-cell-title { gap: 10px; }
+  .im-hint .im-link { min-height: 44px; }
+  .im-topic { row-gap: 18px; }
+}

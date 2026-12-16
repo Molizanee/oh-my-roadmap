@@ -3,6 +3,7 @@ import {
   actionFor, capitalize, firstDayLabel, goalMetSummary, isClosed, itemLink, itemLinkLabel, itemMeta, longDate, needsMarkDone,
   nextDaySummary, notStartedSummary, notStartedTitle, studySummary, studyTitle, todayView,
 } from '../today.js'
+import usePhone from '../usePhone.js'
 import { effectiveMinutes } from '../sessionChoice.js'
 import DurationPicker, { useSessionChoice } from './DurationPicker.jsx'
 
@@ -176,7 +177,7 @@ function ErrorCard({ onRetry }) {
   )
 }
 
-function TodayContent({ agenda, onStart, onMarkDone, onToggle, onImport }) {
+function TodayContent({ agenda, phone, onStart, onMarkDone, onToggle, onEdit, onImport }) {
   const view = todayView(agenda)
   const { today } = view
   const eyebrow = <Eyebrow date={today.date} />
@@ -257,9 +258,9 @@ function TodayContent({ agenda, onStart, onMarkDone, onToggle, onImport }) {
           actionsAtEnd
           actions={(
             <div className="today-cta">
-              {/* Editar (MOL-78) ainda não tem fluxo aqui: fica visível, sem ação. */}
-              <button type="button" className="btn btn-outline" aria-disabled="true" title="Em breve">Editar roadmap</button>
-              <button type="button" className="btn-text today-link" onClick={onImport}>Importar roadmap</button>
+              {/* #49: "Editar roadmap" abre a edição, como a engrenagem do topo. No celular fica só ele. */}
+              <button type="button" className="btn btn-outline" onClick={onEdit}>Editar roadmap</button>
+              {!phone && <button type="button" className="btn-text today-link" onClick={onImport}>Importar roadmap</button>}
             </div>
           )}
         />
@@ -277,10 +278,14 @@ function TodayContent({ agenda, onStart, onMarkDone, onToggle, onImport }) {
   }
 }
 
-export default function TodayCard({ agenda, error, onRetry, onStart, onMarkDone, onToggle, onImport }) {
+export default function TodayCard({ agenda, error, onRetry, onStart, onMarkDone, onToggle, onEdit, onImport }) {
+  const phone = usePhone()
   let body
   if (error) body = <ErrorCard onRetry={onRetry} />
-  else if (agenda) body = <TodayContent agenda={agenda} onStart={onStart} onMarkDone={onMarkDone} onToggle={onToggle} onImport={onImport} />
+  else if (agenda) body = (
+    <TodayContent agenda={agenda} phone={phone} onStart={onStart} onMarkDone={onMarkDone} onToggle={onToggle}
+      onEdit={onEdit} onImport={onImport} />
+  )
   else body = <Skeleton />
   return (
     <section id="hoje" className="today-section" aria-label="Estudo de hoje">
