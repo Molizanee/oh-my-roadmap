@@ -1,0 +1,309 @@
+# Guia de desenvolvimento
+
+Como rodar, testar, migrar e editar o conteúdo do Oh My Roadmap. A apresentação do projeto está no
+[README em português](../README.pt-BR.md) e no [README em inglês](../README.md).
+
+## Rodar
+
+O banco é Postgres. O app lê a conexão só da variável `DATABASE_URL` e não sobe sem ela.
+A URL precisa dizer o `sslmode`: `disable` só vale para banco local (serviço do compose,
+`localhost` ou IP privado); banco na nuvem exige `require`, `verify-ca` ou `verify-full`.
+Três jeitos de rodar, todos com o mesmo `docker-compose.yml`:
+
+```bash
+# Local (padrão, sem internet depois do build): sobe app + Postgres
+docker compose up -d --build
+
+# Supabase ou Neon: o Postgres local não sobe (OMR_LOCAL_DB=0 e DATABASE_URL no .env, chmod 600)
+docker compose up -d --build
+
+# Supabase ou Neon sem .env, lendo a URL de um arquivo fora do repo
+OMR_LOCAL_DB=0 DATABASE_URL="$(cat /caminho/seguro/database-url)" docker compose up -d --build
+```
+
+| Jeito | Precisa de internet | Postgres local sobe | O que definir |
+|---|---|---|---|
+| Local (padrão) | só no build | sim | nada (as senhas são geradas no primeiro start) |
+| Supabase | sim | não | `OMR_LOCAL_DB=0` e `DATABASE_URL` |
+| Neon | sim | não | `OMR_LOCAL_DB=0` e `DATABASE_URL` |
+
+### 1. Local (padrão)
+
+```bash
+docker compose up -d --build
+```
+
+App em `http://127.0.0.1:3333`. Sobem o `app` e o `db` (`postgres:17-alpine`). O banco não publica
+porta no host; só o app o alcança. Não há senha no repo nem no `.env`: no primeiro start, o serviço
+`secrets` (roda e sai) gera senhas aleatórias para o Postgres e para o role `omr_app` no volume
+`my-own-roadmap-sh_db-secrets`, e o bootstrap do compose cria o role `omr_app` (sem superuser) e o
+schema `omr` com elas. Nos starts seguintes as senhas são as mesmas. O app lê a senha de um arquivo
+`pgpass` desse volume, então a `DATABASE_URL` local não leva senha.
+
+**Volume de banco criado antes das senhas geradas** (só uma vez, se o seu `pg-data` já existia com
+as senhas padrão antigas): suba com `docker compose up -d --build` e troque as senhas dos roles para
+as geradas, pelo socket local do container (nada aparece na tela):
+
+```bash
+docker compose exec db sh -c 'for r in postgres:db-admin-password omr_app:db-app-password; do
+  psql -q -U postgres -d omr -v r="${r%%:*}" -v pw="$(cat /run/omr-secrets/${r#*:})" \
+    <<< "ALTER ROLE :\"r\" PASSWORD :'"'"'pw'"'"';"; done'
+docker compose restart app
+```
+
+**Onde ficam os dados:** no volume `my-own-roadmap-sh_pg-data`. O SQLite antigo continua no volume
+`my-own-roadmap-sh_roadmap-data` (`/data/roadmap.db`) e não é apagado. Reiniciar ou reconstruir não
+apaga nada. Nunca rode `docker compose down -v`: isso apaga os volumes. O nome do projeto é fixo
+(`name: my-own-roadmap-sh`) para os volumes continuarem os mesmos mesmo se a pasta mudar de nome.
+
+### 2. Supabase
+
+1. Crie o projeto (plano free serve) e, no SQL Editor, rode uma vez o bootstrap do role
+   (mesmo SQL de `deploy/postgres/initdb/01-omr-bootstrap.sh`, com a sua senha no lugar de `:'pw'`).
+2. Desligue a Data API (Project Settings, Data API), já que o app fala direto com o Postgres, e rode
+   `revoke execute on function public.rls_auto_enable() from public, anon, authenticated;` se ela existir.
+3. Baixe o certificado CA do Supabase (Database Settings, SSL Configuration) para
+   `deploy/certs/supabase-ca.crt`. O compose monta essa pasta em `/etc/omr/certs` (só leitura).
+   O certificado é público; mesmo assim a pasta fica fora do git.
+4. Use o **session pooler** (porta 5432, IPv4). A conexão direta do Supabase é só IPv6.
+   No pooler o usuário leva o ref do projeto: `omr_app.<project-ref>`.
+
+```bash
+# .env (fora do git, chmod 600)
+OMR_LOCAL_DB=0
+DATABASE_URL=postgresql://omr_app.<project-ref>:<senha>@aws-0-<regiao>.pooler.supabase.com:5432/postgres?sslmode=verify-full&sslrootcert=/etc/omr/certs/supabase-ca.crt
+```
+
+`verify-full` confere o certificado do servidor. `sslmode=require` também funciona (só cifra, sem
+conferir quem responde); use apenas para teste. No plano free o projeto pausa após 7 dias sem
+atividade no banco; o uso diário do app já conta como atividade.
+
+### 3. Neon
+
+Crie o projeto, crie o role `omr_app` e o schema `omr` (mesmo SQL do bootstrap) e use a string de
+conexão do painel:
+
+```bash
+# .env (fora do git, chmod 600)
+OMR_LOCAL_DB=0
+DATABASE_URL=postgresql://omr_app:<senha>@<endpoint>.<regiao>.aws.neon.tech/<db>?sslmode=verify-full&sslrootcert=system
+```
+
+O Neon suspende o compute ocioso e acorda sozinho na próxima conexão (a primeira demora um pouco).
+
+### Onde fica o segredo `DATABASE_URL`
+
+- Só no backend. O compose passa a variável para o container `app` por interpolação; ela nunca vai
+  para o git, para a imagem (o `.env` está no `.gitignore` e no `.dockerignore`) nem para o front.
+- Nunca use o prefixo `VITE_`: o Vite coloca variáveis `VITE_*` no bundle que vai para o navegador.
+- Guarde em um `.env` com `chmod 600` ou, num servidor, em um arquivo fora do repo e passe na hora:
+
+  ```bash
+  OMR_LOCAL_DB=0 DATABASE_URL="$(cat /caminho/seguro/database-url)" docker compose up -d
+  ```
+
+- Quem tem acesso ao Docker do host consegue ler a variável (`docker inspect`). Trate esse acesso
+  como acesso de administrador.
+
+## Desenvolvimento
+
+### Ambiente de teste em Docker (porta 3334)
+
+Separado do app real: projeto `oh-my-roadmap-dev`, imagem, containers e volumes próprios
+(`oh-my-roadmap-dev_dev-data` para o SQLite de teste, `oh-my-roadmap-dev_dev-pg` para o Postgres de
+teste). Limites: app 0.3 vCPU / 256 MB, db 0.25 vCPU / 256 MB, seed 0.1 vCPU / 64 MB (roda e sai).
+O Postgres de teste não tem porta no host; para um `psql`:
+`docker compose -f docker-compose.dev.yml exec db psql -U omr_app -d omr`.
+
+```bash
+# 1. (opcional) usar uma cópia de um backup como banco inicial
+mkdir -p .dev-seed && cp /caminho/do/backup/roadmap-AAAA-MM-DD.db .dev-seed/roadmap.db
+
+# 2. subir
+docker compose -f docker-compose.dev.yml up -d --build
+```
+
+As senhas do Postgres de teste também são geradas no primeiro start (volume
+`oh-my-roadmap-dev_dev-secrets`). Se o `dev-pg` já existia com as senhas padrão antigas, troque-as
+uma vez como em "Volume de banco criado antes das senhas geradas", usando
+`docker compose -f docker-compose.dev.yml exec db ...` e `restart app`.
+
+App de teste em `http://127.0.0.1:3334`, já em Postgres. No start o app aplica as migrações e o
+seed. Se o volume tiver uma cópia de backup do SQLite com progresso (`.dev-seed/roadmap.db`, que o
+serviço `seed` coloca em `/data/roadmap.db`) e o Postgres ainda estiver vazio, o app **não sobe**
+até você copiar os dados (ver "Trava de start" abaixo):
+
+```bash
+docker compose -f docker-compose.dev.yml run --rm app python -m app.migrate_sqlite /data/roadmap.db
+docker compose -f docker-compose.dev.yml up -d app
+```
+
+```bash
+docker compose -f docker-compose.dev.yml logs -f app   # logs
+docker compose -f docker-compose.dev.yml down          # derrubar, mantém o banco de teste
+docker compose -f docker-compose.dev.yml down -v       # derrubar e apagar o banco de teste
+```
+
+`.dev-seed/` e qualquer `.db` ficam fora do git e da imagem.
+
+### Migrar do SQLite (app antigo) para o Postgres
+
+`python -m app.migrate_sqlite <arquivo.db>` copia um backup do SQLite para o Postgres de
+`DATABASE_URL`:
+
+- abre o arquivo só para leitura (use sempre uma cópia do backup, nunca o volume do app real);
+- aplica as migrações antes, então funciona com um banco vazio;
+- faz tudo numa transação e confere a contagem de cada tabela; se algo não bater, nada é gravado;
+- acerta a sequência de `sessions.id`;
+- rodar de novo com o mesmo arquivo não muda nada;
+- nunca sobrescreve nem ressuscita dado do usuário. Ele para sem gravar se o Postgres tiver
+  progresso, sessão ou meta que não está no arquivo. Se o Postgres já tiver progresso ou sessões
+  (depois da virada), para também quando um item, sessão ou meta está diferente do arquivo ou foi
+  apagado no Postgres. A mensagem diz a tabela e as chaves.
+
+Na primeira cópia (Postgres sem progresso nem sessões), as settings do arquivo substituem as do
+Postgres, e o plano é refeito com `create_plan` (migração 0002) a partir dos períodos do arquivo.
+
+### Trava de start
+
+Se o arquivo SQLite antigo existir (`/data/roadmap.db`, ou o caminho em `LEGACY_SQLITE_PATH`) e
+tiver progresso ou sessões, mas `progress` e `sessions` do Postgres estiverem vazias, o app recusa
+subir e diz para rodar `python -m app.migrate_sqlite <arquivo>`. Isso evita o deploy que sobe um
+Postgres novo e mostra o progresso zerado sem avisar. O arquivo só é lido. Como o app não sobe, rode a cópia
+num container avulso (`docker compose run --rm app ...`), não com `exec`. Para começar do zero de
+propósito, suba com `OMR_IGNORE_LEGACY_SQLITE=1`.
+
+### Migrações do schema
+
+Arquivos SQL numerados em `backend/app/migrations/` (`0001_init.sql`, ...). O app aplica as
+pendentes no start, uma transação por arquivo, registradas em `schema_migrations`; rodar de novo
+não tem efeito. Para aplicar à mão: `python -m app.migrate`. Nunca edite um arquivo já aplicado:
+mudança nova é arquivo novo. Toda tabela nova leva `ENABLE ROW LEVEL SECURITY` (sem policies: só o
+role do app, dono das tabelas, acessa). Antes de aplicar qualquer coisa, a migração confere a
+conexão e para se o schema atual não for `omr` ou se o role tiver superuser ou BYPASSRLS: rode o
+bootstrap (`deploy/postgres/initdb/01-omr-bootstrap.sh`) e conecte como `omr_app`.
+
+### Backup do SQLite antigo
+
+O banco antigo usa WAL. Faça o backup pela API do SQLite, nunca copiando só o `.db`:
+
+```bash
+docker exec my-own-roadmap-sh python -c "import sqlite3; s=sqlite3.connect('file:/data/roadmap.db?mode=ro', uri=True); d=sqlite3.connect('/tmp/roadmap-backup.db'); s.backup(d); d.close()"
+docker cp my-own-roadmap-sh:/tmp/roadmap-backup.db ./roadmap-$(date +%F).db
+docker exec my-own-roadmap-sh rm -f /tmp/roadmap-backup.db
+```
+
+### Testes
+
+Os testes precisam de um Postgres **descartável**: eles apagam as tabelas do schema no início.
+Nunca aponte para o banco real nem para o do 3334. Um jeito rápido com Docker:
+
+```bash
+# senhas geradas na hora; o libpq lê a do omr_app de um pgpass temporário
+export OMR_DB_PASSWORD="$(openssl rand -hex 24)" PGPASSFILE="$(mktemp)"
+echo "localhost:55432:omr:omr_app:$OMR_DB_PASSWORD" > "$PGPASSFILE"
+docker run -d --name omr-test-pg -e POSTGRES_PASSWORD="$(openssl rand -hex 24)" -e POSTGRES_DB=omr \
+  -e OMR_DB_PASSWORD -v "$PWD/deploy/postgres/initdb:/docker-entrypoint-initdb.d:ro" \
+  -p 127.0.0.1:55432:5432 postgres:17-alpine
+cd backend && pip install --only-binary :all: --require-hashes -r requirements-dev.lock
+DATABASE_URL='postgresql://omr_app@localhost:55432/omr?sslmode=disable' python -m pytest -q
+docker rm -f omr-test-pg && rm -f "$PGPASSFILE"
+```
+
+O teste de RLS com um segundo role só roda com `OMR_TEST_PROBE_URL`, e o teste que barra superuser
+só roda com `OMR_TEST_ADMIN_URL` (URL do superuser do mesmo banco descartável). O CI define os dois.
+
+O CI (GitHub Actions) sobe um `postgres:17-alpine` descartável com `docker run`, com senhas geradas
+na hora (`openssl rand`, mascaradas no log, lidas de um `pgpass` temporário), roda os testes e o
+build do front em cada PR. As dependências do CI ficam travadas com hash em
+`backend/requirements-dev.lock`. Depois de mudar `requirements.txt` ou `requirements-dev.txt`, gere o
+lock de novo com Python 3.13:
+
+```bash
+cd backend && pip install pip-tools && pip-compile --generate-hashes --allow-unsafe --strip-extras --no-emit-index-url -o requirements-dev.lock requirements-dev.txt
+```
+
+### Sem Docker
+
+```bash
+# backend
+cd backend && pip install -r requirements.txt
+DATABASE_URL='postgresql://omr_app:<senha>@localhost:5432/omr?sslmode=disable' \
+  uvicorn app.main:app --reload --port 8000
+
+# frontend (proxy de /api para :8000)
+cd frontend && npm install && npm run dev
+```
+
+## Editar o conteúdo
+
+O conteúdo fica em `backend/app/seed.py`: `SECTIONS`, `NODES` e itens com horas estimadas. Ao
+reiniciar, o seed é sincronizado por id sem apagar o progresso dos itens que continuam existindo.
+
+**Depois de qualquer edição de conteúdo ou importação no app, o `seed.py` deixa de ser aplicado.** A
+primeira mudança que dá certo em trilha, tópico ou material (criar, editar, mudar a ordem, remover)
+ou a primeira importação grava `seed_sync = false` no roadmap. A partir daí o conteúdo vale como está
+no banco: reiniciar não desfaz a edição, e mudanças no `seed.py` não chegam mais a esse roadmap. Continue a editar pelo app. Marcar progresso, registrar sessões e mudar datas ou metas não
+desligam o seed.
+
+O resto desta seção vale só enquanto o seed está ligado.
+
+Cada item tem o número escrito na linha, e o id é o tópico mais esse número (`(5, "OLTP vs OLAP", 1)`
+em `databases` é `databases-05`). Remover uma linha não muda o id das outras. Nunca renumere nem
+reuse um número.
+
+Item ou tópico removido do seed sai de `items` e `nodes` no próximo start. As linhas dele em
+`progress` e `sessions` ficam no banco:
+
+- As sessões continuam contando os minutos do dia (calendário, streak e metas).
+- O progresso dele não entra em itens feitos, total, horas restantes, previsão nem agenda, porque
+  essas contas partem dos itens que existem.
+- Para trazer de volta, recoloque a linha com o mesmo tópico e o mesmo número (e o tópico, se ele
+  saiu inteiro). No próximo start o item volta com o status e as sessões de antes. O histórico do
+  git guarda o texto de cada linha removida.
+
+Antes de subir um corte no banco real, faça um backup do Postgres: o sync apaga as linhas de
+`items` e `nodes` que saíram.
+
+## Plano, tipos de dia e metas
+
+O plano vive no banco (tabelas `roadmaps`, `day_types`, `day_type_goals` e `plan_periods`, criadas
+pela migração 0002) e muda pela tela Editar roadmap ou pela API, nunca pelo repo. O repo é público
+e não guarda segredos. Num banco novo, o start cria um plano de exemplo de 12 semanas a partir de
+hoje, sem nenhum período.
+
+- **Tipos de dia:** Trabalho e faculdade (padrão), Trabalho sem faculdade, Férias do trabalho e Off.
+- **Tipo de cada dia:** o período que cobre a data. Se dois se cruzam, vence o mais específico:
+  Off, depois Férias do trabalho, depois Trabalho sem faculdade. Sem período, vale o tipo padrão.
+  Sábado e domingo seguem a mesma regra.
+- **Meta:** por tipo e por classe do dia (seg a sex, sábado, domingo), escolhida entre 1h, 2h, 3h,
+  4h, 6h e 8h. Off não tem meta. Trocar uma meta vale de hoje em diante; os dias que já passaram
+  continuam com a meta antiga.
+- **Metas iniciais (seg a sex / sáb / dom):** Trabalho sem faculdade 3h/6h/3h, Trabalho e faculdade
+  1h/1h/1h, Férias do trabalho 6h/6h/3h.
+- **Fora do plano:** dias antes do início ou depois do fim não têm tipo nem meta. Sessões e progresso
+  nesses dias continuam guardados e contam no total estudado.
+- **Fuso:** "hoje" é a data no fuso do roadmap (`America/Sao_Paulo` por padrão, muda com
+  `PUT /api/plan`). O pacote `tzdata` está no `requirements.txt` para o fuso funcionar em imagens
+  sem a base de fusos do sistema.
+
+### Ajustar as datas do plano
+
+Um banco que já tinha conteúdo antes da migração 0002 (ou a primeira cópia de um SQLite antigo)
+recebe as datas do plano do autor. Para usar as suas, mude início e fim na tela Editar roadmap ou
+pelo `PUT /api/plan` (todos os campos são opcionais). O fuso muda só pela API. O plano pode ter no
+máximo 3 anos. Exemplo com datas fictícias:
+
+```bash
+curl -X PUT http://127.0.0.1:3333/api/plan -H 'Content-Type: application/json' \
+  -d '{"start_date": "2030-01-07", "end_date": "2030-03-31", "timezone": "America/Sao_Paulo"}'
+```
+
+Os períodos (férias, dias off) e as metas também mudam na tela Editar roadmap, ou pela API em
+`/api/periods` e `PUT /api/day-types/{id}/goal`.
+
+## API
+
+A lista completa das rotas, com os campos e os erros de cada uma, está em `/docs` no app rodando
+(`http://127.0.0.1:3333/docs`, ou `http://127.0.0.1:8000/docs` sem Docker). O FastAPI gera essa
+página a partir do código.
