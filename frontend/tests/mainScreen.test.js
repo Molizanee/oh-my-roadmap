@@ -17,7 +17,7 @@ test('o menu tem Roadmaps, Hoje e Progresso, sem Explorar', () => {
   assert.match(nav, /href="#roadmaps" aria-current=\{onList && !editing && !creating && !importing \? 'page' : undefined\}/)
   assert.match(app, /const LIST_HASH = '#roadmaps'/)
   // "Hoje" e "Progresso" levam a partes da tela principal: o card "Estudo de hoje" e o topo.
-  assert.match(timeline, /<section className="timeline" id="roadmap"/)
+  assert.match(timeline, /<section className=\{`timeline\$\{phone \? ' tl-phone' : ''\}`\} id="roadmap"/)
   assert.match(src('components/TodayCard.jsx'), /id="hoje"/)
   assert.match(app, /<main id="top">/)
   // A engrenagem continua levando à edição do roadmap (fatia 9).

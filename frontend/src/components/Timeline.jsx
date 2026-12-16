@@ -8,8 +8,10 @@ import { api, fmtDate } from '../api.js'
 import {
   chunkRanges, clampWeek, dayCenterPct, dayNumber, goalLabel, initialWeek, monthMarks, offMarks, pct, planLength,
   planRangeLabel, planStatus, segments, shortDate, weekdayShort, windowDates, windowLabel, windowSegments,
-  weekIndex, windowWeeks,
+  weekIndex, windowWeeks, WINDOW_WEEKS,
 } from '../timeline.js'
+import { pageDots, swipeStep, timelineFooter, TRACK_EMPTY_TEXT } from '../mobile.js'
+import usePhone from '../usePhone.js'
 import './Timeline.css'
 
 const OFF_LANE_PX = 18 // altura de uma linha de rótulos Off, a mesma do .tl-under no CSS
@@ -18,7 +20,10 @@ const OFF_LANE_PX = 18 // altura de uma linha de rótulos Off, a mesma do .tl-un
 // semanas, dias, tipo do dia e meta do dia. As trilhas com os itens entram no MOL-90.
 // MOL-90: uma linha por trilha com as pílulas dos tópicos, a linha de hoje e o seletor Dias / Semanas.
 // Visão Semanas: duas semanas, andando uma semana. Visão Dias: uma semana de colunas largas, andando um dia.
+// #49, celular: uma semana por tela, sem a coluna de rótulos, arrastar para o lado troca de semana, e a
+// visão Dias vira uma lista vertical dos 7 dias.
 export default function Timeline({ plan, roadmap, agenda, onOpenNode }) {
+  const phone = usePhone()
   const [days, setDays] = useState(null)
   const [error, setError] = useState('')
   const [windowAgenda, setWindowAgenda] = useState(null)
@@ -43,7 +48,8 @@ export default function Timeline({ plan, roadmap, agenda, onOpenNode }) {
     }
   }, [plan, start, end])
 
-  const view = useWindow(plan)
+  const view = useWindow(plan, phone ? 1 : WINDOW_WEEKS)
+  const swipe = useSwipe(phone, view.move)
   const { dates, isWeeks } = view
   const from = dates[0]
   const to = dates.at(-1)
@@ -85,8 +91,9 @@ export default function Timeline({ plan, roadmap, agenda, onOpenNode }) {
   const todayIn = status.state === 'active'
   const todayCol = todayIn ? dates.indexOf(today) : -1
   const cols = dates.length
-  const colPx = colWidth(gridPx, cols)
-  const lastWeek = clampWeek(plan, Infinity)
+  const labelPx = phone ? 0 : LABEL_PX
+  const colPx = colWidth(gridPx, cols, labelPx)
+  const lastWeek = clampWeek(plan, Infinity, view.size)
   const offs = offMarks(segs, total)
   const offLanes = offs.some((m) => m.lane > 0) ? 2 : 1
 
@@ -94,7 +101,7 @@ export default function Timeline({ plan, roadmap, agenda, onOpenNode }) {
   const atEnd = isWeeks ? view.week >= lastWeek : view.atEnd
 
   return (
-    <section className="timeline" id="roadmap" aria-label="Timeline do plano">
+    <section className={`timeline${phone ? ' tl-phone' : ''}`} id="roadmap" aria-label="Timeline do plano">
       <div className="container">
         {status.state === 'before' && (
           <p className="tl-notice">
@@ -162,7 +169,11 @@ export default function Timeline({ plan, roadmap, agenda, onOpenNode }) {
           </p>
         </div>
 
-        <div className="tl-grid" style={{ '--tl-cols': cols, '--tl-label': `${LABEL_PX}px` }}>
+        {phone && !isWeeks ? (
+          <DayList dates={dates} byDate={byDate} agendaByDate={agendaByDate} today={todayIn ? today : null}
+            agendaError={agendaError} swipe={swipe} onOpenNode={onOpenNode} />
+        ) : (
+        <div className="tl-grid" style={{ '--tl-cols': cols, '--tl-label': `${labelPx}px` }} {...swipe}>
           <div className="tl-row tl-weeks">
             <span className="tl-row-label caption-upper">Semana</span>
             {view.weeks.map((w) => (
@@ -179,9 +190,9 @@ export default function Timeline({ plan, roadmap, agenda, onOpenNode }) {
               const isToday = todayIn && iso === today
               return (
                 <span key={iso} className={`tl-day ${d ? '' : 'tl-out'} ${isToday ? 'tl-is-today' : ''}`}>
-                  <span className="tl-wd">{d ? weekdayShort(d.weekday) : ''}</span>
+                  <span className="tl-wd">{dayName(d, isToday && phone)}</span>
                   <span className="tl-num">{dayNumber(iso)}</span>
-                  {isToday && <span className="tl-today-tag">Hoje</span>}
+                  {isToday && !phone && <span className="tl-today-tag">Hoje</span>}
                 </span>
               )
             })}
@@ -231,6 +242,7 @@ export default function Timeline({ plan, roadmap, agenda, onOpenNode }) {
                   pills={windowAgenda ? trackPills(windowAgenda.days, dates, section.id, today) : []}
                   nodesById={nodesById}
                   colPx={colPx}
+                  phone={phone}
                   onOpenNode={onOpenNode}
                 />
               ))}
@@ -240,13 +252,17 @@ export default function Timeline({ plan, roadmap, agenda, onOpenNode }) {
             </div>
           )}
 
-          <div className="tl-legend caption muted">
-            <span>Quando o nome não cabe na pílula:</span>
-            <span><span className="tl-pill tl-pill-done tl-pill-short tl-pill-sample"><CheckIcon /></span> Concluído</span>
-            <span><span className="tl-pill tl-pill-in_progress tl-pill-short tl-pill-sample">1 de 7</span> Atual, itens feitos</span>
-            <span><span className="tl-pill tl-pill-pending tl-pill-short tl-pill-sample">6 itens</span> Planejado</span>
-          </div>
+          {!phone && (
+            <div className="tl-legend caption muted">
+              <span>Quando o nome não cabe na pílula:</span>
+              <span><span className="tl-pill tl-pill-done tl-pill-short tl-pill-sample"><CheckIcon /></span> Concluído</span>
+              <span><span className="tl-pill tl-pill-in_progress tl-pill-short tl-pill-sample">1 de 7</span> Atual, itens feitos</span>
+              <span><span className="tl-pill tl-pill-pending tl-pill-short tl-pill-sample">6 itens</span> Planejado</span>
+            </div>
+          )}
         </div>
+        )}
+        {phone && <PhoneFooter isWeeks={isWeeks} count={lastWeek + 1} current={view.week} />}
       </div>
     </section>
   )
@@ -256,22 +272,23 @@ const MODES = [['days', 'Dias'], ['weeks', 'Semanas']]
 
 // Janela visível e navegação. Semanas: regras do MOL-89 (semana `week`). Dias: sete dias a partir de `dayStart`.
 // Ao trocar de visão, hoje continua visível se estava na janela; senão, o primeiro dia da janela.
-function useWindow(plan) {
+// `size`: semanas na janela da visão Semanas (2 no computador, 1 no celular).
+function useWindow(plan, size) {
   const [mode, setMode] = useState('weeks')
-  const [week, setWeek] = useState(() => initialWeek(plan))
+  const [week, setWeek] = useState(() => initialWeek(plan, size))
   const [dayStart, setDayStart] = useState(() => clampDay(plan, plan.today))
 
   useEffect(() => {
-    setWeek((w) => clampWeek(plan, w))
+    setWeek((w) => clampWeek(plan, w, size))
     setDayStart((d) => clampDay(plan, d))
-  }, [plan])
+  }, [plan, size])
 
   if (mode === 'weeks') {
-    const dates = windowDates(plan, week)
+    const dates = windowDates(plan, week, size)
     return {
-      mode, isWeeks: true, week, dates, label: windowLabel(plan, week), weeks: windowWeeks(plan, week),
-      move: (dir) => setWeek((w) => clampWeek(plan, w + dir)),
-      goToday: () => setWeek(initialWeek(plan)),
+      mode, isWeeks: true, week, size, dates, label: windowLabel(plan, week, size), weeks: windowWeeks(plan, week, size),
+      move: (dir) => setWeek((w) => clampWeek(plan, w + dir, size)),
+      goToday: () => setWeek(initialWeek(plan, size)),
       changeMode: (next) => {
         if (next === mode) return
         setDayStart(clampDay(plan, anchorDay(dates, plan.today)))
@@ -281,21 +298,23 @@ function useWindow(plan) {
   }
   const dates = dayWindow(dayStart)
   return {
-    mode, isWeeks: false, week: null, dates, label: daysLabel(plan, dates), weeks: weeksInDates(plan, dates),
+    mode, isWeeks: false, week: null, size, dates, label: daysLabel(plan, dates), weeks: weeksInDates(plan, dates),
     atStart: dayStart === plan.start_date,
     atEnd: dayStart === clampDay(plan, plan.end_date),
     move: (dir) => setDayStart((d) => clampDay(plan, addDays(d, dir))),
     goToday: () => setDayStart(clampDay(plan, plan.today)),
     changeMode: (next) => {
       if (next === mode) return
-      setWeek(clampWeek(plan, weekIndex(plan, anchorDay(dates, plan.today))))
+      setWeek(clampWeek(plan, weekIndex(plan, anchorDay(dates, plan.today)), size))
       setMode(next)
     },
   }
 }
 
 // Uma linha por trilha (seção do roadmap): rótulo com o tópico atual e as pílulas dos tópicos na janela.
-function Track({ section, summary, pills, nodesById, colPx, onOpenNode }) {
+// No celular o rótulo fica em cima das pílulas (linha 1 do grid) e as pílulas descem uma linha.
+function Track({ section, summary, pills, nodesById, colPx, phone, onOpenNode }) {
+  const firstRow = phone ? 2 : 1
   return (
     <div className="tl-row tl-track">
       <div className="tl-row-label tl-track-label">
@@ -305,6 +324,7 @@ function Track({ section, summary, pills, nodesById, colPx, onOpenNode }) {
         </span>
         <span className="tl-track-now" title={summary.now}>{summary.now}</span>
       </div>
+      {phone && pills.length === 0 && <span className="tl-track-empty">{TRACK_EMPTY_TEXT}</span>}
       {pills.map((p) => {
         const c = pillContent(p, nodesById.get(p.nodeId), colPx)
         return (
@@ -312,8 +332,8 @@ function Track({ section, summary, pills, nodesById, colPx, onOpenNode }) {
             key={p.key}
             type="button"
             className={`tl-pill tl-pill-${p.status} ${c.short ? 'tl-pill-short' : ''}`}
-            style={{ gridColumn: `${p.start + 2} / span ${p.span}`, gridRow: p.lane + 1 }}
-            title={c.label}
+            style={{ gridColumn: `${p.start + 2} / span ${p.span}`, gridRow: p.lane + firstRow }}
+            title={phone ? undefined : c.label}
             aria-label={`${c.label}. Abrir tópico`}
             onClick={() => onOpenNode(p.nodeId)}
           >
@@ -323,6 +343,102 @@ function Track({ section, summary, pills, nodesById, colPx, onOpenNode }) {
           </button>
         )
       })}
+    </div>
+  )
+}
+
+/** Nome do dia na linha "Dia": "seg", ou "Hoje" no celular (lá não há a etiqueta embaixo do número). */
+function dayName(day, todayLabel) {
+  if (todayLabel) return 'Hoje'
+  return day ? weekdayShort(day.weekday) : ''
+}
+
+// Arrastar para o lado troca de semana (ou de dia) no celular, igual às setas (#49). A página continua
+// rolando na vertical (touch-action: pan-y no CSS). Depois de um arrasto, o clique que o navegador
+// manda no fim do gesto não abre a pílula.
+function useSwipe(phone, move) {
+  const start = useRef(null)
+  const swiped = useRef(false)
+  if (!phone) return {}
+  return {
+    onPointerDown: (e) => {
+      start.current = { x: e.clientX, y: e.clientY }
+      swiped.current = false
+    },
+    onPointerUp: (e) => {
+      if (!start.current) return
+      const step = swipeStep(e.clientX - start.current.x, e.clientY - start.current.y)
+      start.current = null
+      if (!step) return
+      swiped.current = true
+      move(step)
+    },
+    onPointerCancel: () => {
+      start.current = null
+    },
+    onClickCapture: (e) => {
+      if (!swiped.current) return
+      swiped.current = false
+      e.preventDefault()
+      e.stopPropagation()
+    },
+  }
+}
+
+// Visão Dias no celular: os 7 dias um embaixo do outro, com o tipo do dia, a meta e os tópicos do dia.
+function DayList({ dates, byDate, agendaByDate, today, agendaError, swipe, onOpenNode }) {
+  return (
+    <div className="tl-daylist-wrap" {...swipe}>
+      {agendaError && <p className="error-banner">Não consegui carregar os tópicos: {agendaError}</p>}
+      <ol className="tl-daylist">
+        {dates.map((iso) => {
+          const d = byDate.get(iso)
+          const topics = agendaByDate.get(iso)?.topics || []
+          const isToday = iso === today
+          return (
+            <li key={iso} className={`tl-dl-row${isToday ? ' tl-is-today' : ''}${d ? '' : ' tl-out'}`}>
+              <span className="tl-day">
+                <span className="tl-wd">{dayName(d, isToday)}</span>
+                <span className="tl-num">{dayNumber(iso)}</span>
+              </span>
+              <div className="tl-dl-body">
+                <p className="tl-dl-meta">
+                  {d?.in_plan ? <span className="tl-dl-type">{d.label}</span> : <span>Fora do plano</span>}
+                  {d?.in_plan && <span className="muted"> · Meta {goalLabel(d)}</span>}
+                </p>
+                {topics.length > 0 && (
+                  <ul className="tl-dl-topics">
+                    {topics.map((t) => (
+                      <li key={t.node_id}>
+                        <button type="button" className={`tl-dl-topic tl-pill-${t.status}`}
+                          aria-label={`${t.title}. Abrir tópico`} onClick={() => onOpenNode(t.node_id)}>
+                          {t.status === 'done' && <CheckIcon />}
+                          <span className="tl-pill-name">{t.title}</span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </li>
+          )
+        })}
+      </ol>
+    </div>
+  )
+}
+
+// Rodapé da timeline no celular: como usar e os pontos de página (uma bolinha por semana).
+function PhoneFooter({ isWeeks, count, current }) {
+  const dots = isWeeks ? pageDots(count, current) : null
+  return (
+    <div className="tl-phone-foot">
+      <p className="caption muted">{timelineFooter(isWeeks)}</p>
+      {dots && (
+        <span className="tl-dots" role="img" aria-label={`Semana ${current + 1} de ${count}`}>
+          {dots.map((d) => <span key={d.week} className={d.on ? 'on' : ''} />)}
+        </span>
+      )}
     </div>
   )
 }
