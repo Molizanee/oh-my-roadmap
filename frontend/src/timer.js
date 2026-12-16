@@ -4,15 +4,20 @@
 // setInterval em dia: em aba de segundo plano o relógio atrasa, mas o tempo vem sempre de `now`.
 import { fmtMin } from './api.js'
 
-export const SESSION_MAX_MIN = 45
+export const SESSION_MAX_MIN = 180 // maior duração escolhida no começo (valor livre de 5 a 180, #50)
 export const EXTENSION_MIN = 10
+export const ADJUST_MIN = 10 // botões "−10 min" e "+10 min" do timer (#50)
 export const STORAGE_KEY = 'omr.session-timer.v1'
 const MIN_MS = 60000
 
-/** Minutos da sessão: 45, ou o que falta no item se for menos. 0 quando não há o que estudar. */
+/**
+ * Minutos da sessão: a duração escolhida em "Sessão de N min" (`minutes`) ou, sem escolha, a padrão do
+ * roadmap que a agenda já manda no item (`session_min`). Nunca passa do que falta no item nem de 180 min.
+ * 0 quando não há o que estudar.
+ */
 export function sessionLength(item, minutes) {
-  const candidates = [SESSION_MAX_MIN, minutes, item?.session_min, item?.left_min]
-    .filter((v) => Number.isFinite(v))
+  const chosen = Number.isFinite(minutes) ? minutes : item?.session_min
+  const candidates = [SESSION_MAX_MIN, chosen, item?.left_min].filter((v) => Number.isFinite(v))
   return Math.max(0, Math.floor(Math.min(...candidates)))
 }
 
@@ -66,6 +71,39 @@ export function extend(t, now, day = t.day) {
     savedMinutes: null,
     saved: false,
   }
+}
+
+/**
+ * Botões "−10 min" e "+10 min" do timer (#50), com a sessão rodando ou pausada. Mudam só a duração: o tempo
+ * já feito não muda.
+ * - "−10 min" fica desligado quando o relógio ficaria abaixo de 1 min (falta menos de 11 min);
+ * - "+10 min" fica desligado quando a sessão já cobre o que falta no item; com menos de 10 min até esse
+ *   limite, soma só o que falta ("+3 min").
+ * Devolve { minus: { enabled, reason }, plus: { enabled, add, label, reason } }.
+ */
+export function adjustLimits(t, now) {
+  const active = t.phase === 'running' || t.phase === 'paused'
+  const minusOk = active && remaining(t, now) >= (ADJUST_MIN + 1) * MIN_MS
+  const cap = t.leftBeforeMin ?? SESSION_MAX_MIN
+  const add = active ? Math.min(ADJUST_MIN, Math.floor(cap - t.durationMs / MIN_MS)) : 0
+  const plusOk = add > 0
+  return {
+    minus: { enabled: minusOk, reason: minusOk ? '' : 'O timer não fica abaixo de 1 min.' },
+    plus: {
+      enabled: plusOk,
+      add: plusOk ? add : 0,
+      label: `+${plusOk ? add : ADJUST_MIN} min`,
+      reason: plusOk ? '' : 'A sessão já cobre o que falta no item.',
+    },
+  }
+}
+
+/** Aplica "−10 min" (delta < 0) ou "+10 min" (delta > 0), conferindo os limites na hora do clique. */
+export function adjustTimer(t, now, delta) {
+  const { minus, plus } = adjustLimits(t, now)
+  if (delta < 0 && minus.enabled) return { ...t, durationMs: t.durationMs - ADJUST_MIN * MIN_MS }
+  if (delta > 0 && plus.enabled) return { ...t, durationMs: t.durationMs + plus.add * MIN_MS }
+  return t
 }
 
 export function elapsed(t, now) {

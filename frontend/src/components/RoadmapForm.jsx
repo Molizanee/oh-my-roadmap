@@ -3,10 +3,11 @@ import { api } from '../api.js'
 import * as ops from '../content.js'
 import {
   CLASSES, LABEL_MAX, OBJECTIVE_MAX, SCHEDULE_MAX, TITLE_MAX, distribution, draftFromPlan, forecast, goalText,
-  errorText, hoursPerDay, hoursText, newPeriod, previewBody, saveBody, sortedTypes, summaryLine, validateDraft,
+  errorText, hoursPerDay, hoursText, newPeriod, previewBody, saveBody, sessionError, sortedTypes, summaryLine, validateDraft,
 } from '../roadmapForm.js'
 import { newPreviewBody, newRoadmapBody } from '../roadmaps.js'
 import { MaterialsBlock, TracksBlock } from './ContentBlocks.jsx'
+import SessionLengthField from './SessionLengthField.jsx'
 import './RoadmapForm.css'
 
 const PREVIEW_DELAY_MS = 400
@@ -152,6 +153,8 @@ export default function RoadmapForm({ plan, mode = 'edit', initialContent = null
     () => validateDraft(draft, plan.day_types, { requireEnd: creating }), [draft, plan.day_types, creating],
   )
   const invalid = Object.keys(errors).length > 0
+  // A duração da sessão não muda a timeline: fora da validação da prévia, mas trava o salvar.
+  const sessionErr = sessionError(draft)
   const body = useMemo(
     () => JSON.stringify(creating ? newPreviewBody(plan, draft, content) : previewBody(plan, draft)),
     [plan, draft, creating, content],
@@ -300,7 +303,7 @@ export default function RoadmapForm({ plan, mode = 'edit', initialContent = null
   const save = async (e) => {
     e.preventDefault()
     setTouched(true)
-    if (invalid) {
+    if (invalid || sessionErr) {
       setMsg('Corrija os campos marcados antes de salvar.')
       return
     }
@@ -413,6 +416,10 @@ export default function RoadmapForm({ plan, mode = 'edit', initialContent = null
               </div>
               <p className="caption muted">Cada célula aceita só 1h, 2h, 3h, 4h, 6h ou 8h. O horário é só informativo, sem lembrete.{text.goalsNote}</p>
             </div>
+
+            <SessionLengthField choice={draft.session_choice} other={draft.session_other}
+              error={touched || draft.session_other ? sessionErr : ''}
+              onChoice={(value) => set('session_choice', value)} onOther={(value) => set('session_other', value)} />
 
             <div className="rf-section">
               <div className="rf-section-head">
