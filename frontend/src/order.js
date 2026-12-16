@@ -169,6 +169,12 @@ export function itemMoveBlock(queue, itemId) {
   return ''
 }
 
+/** Texto do alto da tela. No celular não há arrastar: a ordem muda pelas setas (B23). */
+export function introText(phone) {
+  const how = phone ? 'Use as setas para mudar a ordem' : 'Arraste para mudar a ordem'
+  return `Os tópicos na ordem de estudo, com os itens de cada um. ${how}; mude nomes, horas e links. Cada mudança é salva na hora.`
+}
+
 // "Trilha 1 · 2º da fila · 3 itens · 8 h" (página do tópico no celular).
 export function placeText(queue, node) {
   const section = queue.sections.find((s) => s.id === node.section_id)

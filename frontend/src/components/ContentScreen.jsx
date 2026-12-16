@@ -67,9 +67,13 @@ function Arrow({ up }) {
   )
 }
 
-function Dialog({ view, onConfirm, onCancel }) {
+// `opener`: quem abriu a pergunta. O foco volta para ele quando ela fecha.
+function Dialog({ view, opener, onConfirm, onCancel }) {
   const ref = useRef(null)
-  useEffect(() => ref.current?.focus(), [])
+  useEffect(() => {
+    ref.current?.focus()
+    return () => opener?.focus()
+  }, [opener])
   useEscape(onCancel)
   return (
     <div className="overlay center ad-overlay cq-dialog-wrap">
@@ -270,8 +274,9 @@ function ChoiceSheet({ id, title, text, options, onPick, onCancel }) {
 }
 
 // Campo de horas direto na linha: salva ao sair do campo; com erro, mostra o motivo e o valor salvo
-// continua o anterior. Esc volta o valor. Enquanto salva, só este campo fica desligado.
-function HoursField({ item, disabled, onSave }) {
+// continua o anterior. Esc volta o valor. Enquanto salva, só este campo fica desligado. `focusBack`: o item
+// cujas horas abriram uma pergunta; depois da escolha o foco volta para o campo, que já pode ser outro (key).
+function HoursField({ item, disabled, focusBack, onSave }) {
   const [text, setText] = useState(q.hoursInput(item.hours))
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
@@ -280,6 +285,11 @@ function HoursField({ item, disabled, onSave }) {
   useDraft(draftError, () => {
     setError(draftError)
     inputRef.current?.focus()
+  })
+  useEffect(() => {
+    if (focusBack.current !== item.id || disabled || saving) return
+    focusBack.current = null
+    if (document.activeElement === document.body) inputRef.current?.focus()
   })
   const cancelled = useRef(false) // Esc: a saída do campo logo em seguida não salva
   const reset = () => {
@@ -299,15 +309,9 @@ function HoursField({ item, disabled, onSave }) {
     if (!ok) reset()
     return undefined
   }
-  const onKey = (e) => {
-    if (e.key === 'Escape') {
-      e.stopPropagation()
-      cancelled.current = true
-      e.currentTarget.blur()
-    } else if (e.key === 'Enter') {
-      e.currentTarget.blur()
-    }
-  }
+  const onKey = (e) => q.hoursKey(e, () => {
+    cancelled.current = true
+  })
   return (
     <div className="cq-hours">
       <span className="cq-suffix small">
@@ -430,7 +434,7 @@ function UpDown({ title, first, last, disabled, onMove }) {
 }
 
 function ItemRow({
-  item, nodeId, index, size, busy, phone, canDrag, menuOpen, drop, picked, targets, moveBlock, handleRef, onMenu, onEdit,
+  item, nodeId, index, size, busy, phone, canDrag, menuOpen, drop, picked, targets, moveBlock, focusBack, handleRef, onMenu, onEdit,
   onHours, onRemove, onMoveTo, onStep, pointer, onHandleKey,
 }) {
   const dropClass = drop ? ` drop-${drop}` : ''
@@ -461,7 +465,8 @@ function ItemRow({
         {item.locked && <LockIcon />} {q.itemStatusText(item)}
       </span>
       <div className="cq-desk-only">
-        <HoursField key={`${item.id}-${item.hours}`} item={item} disabled={busy} onSave={onHours} />
+        <HoursField key={`${item.id}-${item.hours}`} item={item} disabled={busy} focusBack={focusBack}
+          onSave={onHours} />
       </div>
       <div className="ct-menu-wrap cq-desk-only">
         <button type="button" className={`btn-icon ct-icon${menuOpen ? ' on' : ''}`} aria-label={`Ações de ${item.title}`}
@@ -751,6 +756,7 @@ export default function ContentScreen({ roadmapTitle, onClose, onLateChange, lea
   const titleRef = useRef(null)
   const changed = useRef(false)
   const asking = useRef(false) // há uma pergunta aberta
+  const focusBack = useRef(null)
   const [leaving, setLeaving] = useState('')
   const [door] = useState(() => q.exitDoor(save, setLeaving))
 
@@ -874,10 +880,14 @@ export default function ContentScreen({ roadmapTitle, onClose, onLateChange, lea
   }, [pending])
   // Esc fecha a tela (o que está por cima, como menu e formulário, fecha antes: useEscape).
   useEffect(() => {
-    const onKey = (e) => e.key === 'Escape' && close()
+    const onKey = (e) => e.key === 'Escape' && !e.repeat && close()
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [close])
+  useEffect(() => {
+    window.addEventListener('keydown', q.stopHeldEnter, true)
+    return () => window.removeEventListener('keydown', q.stopHeldEnter, true)
+  }, [])
 
   // Uma mudança: chama a rota e mostra a fila que o servidor devolveu. Devolve true se salvou. Um 409
   // "confirm" (o item tem tempo estudado que a tela não sabia) devolve a visão para abrir o diálogo.
@@ -913,8 +923,10 @@ export default function ContentScreen({ roadmapTitle, onClose, onLateChange, lea
   // Pergunta antes e devolve a escolha (true: salvou; false: cancelou ou falhou).
   const ask = (view, call, options) => new Promise((resolve) => {
     asking.current = true
+    const from = document.activeElement
     setDialog({
       view,
+      opener: from?.closest('.ct-menu-wrap')?.querySelector('[aria-expanded]') ?? from, // o menu fecha, o botão ⋯ fica
       onConfirm: async () => {
         asking.current = false
         setDialog(null)
@@ -930,7 +942,10 @@ export default function ContentScreen({ roadmapTitle, onClose, onLateChange, lea
 
   const saveHours = (item, hours) => {
     const call = (signal) => api.editItem(item.id, { hours }, signal)
-    if (q.finishesItem(item, hours)) return ask(q.hoursDialog(item, hours), call, { field: true })
+    if (q.finishesItem(item, hours)) {
+      focusBack.current = item.id
+      return ask(q.hoursDialog(item, hours), call, { field: true })
+    }
     return run(call, { field: true }).then((r) => r === true)
   }
 
@@ -1181,7 +1196,7 @@ export default function ContentScreen({ roadmapTitle, onClose, onLateChange, lea
         ) : (
           <ItemRow key={it.id} item={it} nodeId={n.id} index={index} size={n.items.length} busy={busy} phone={phone}
             canDrag={canDrag} menuOpen={menu === it.id}
-            drop={o.itemDrop(drag, it.id)} picked={o.isPicked(kbd, drag, 'item', it.id)}
+            drop={o.itemDrop(drag, it.id)} picked={o.isPicked(kbd, drag, 'item', it.id)} focusBack={focusBack}
             targets={menu === it.id ? o.itemTargets(queue, it.id) : []} moveBlock={o.itemMoveBlock(queue, it.id)}
             handleRef={(el) => (el ? handles.current.set(it.id, el) : handles.current.delete(it.id))}
             onMenu={() => toggleMenu(it.id)}
@@ -1216,10 +1231,7 @@ export default function ContentScreen({ roadmapTitle, onClose, onLateChange, lea
           <div>
             <p className="caption-upper muted cq-eyebrow">Editar roadmap · {roadmapTitle}</p>
             <h1 className="display-xl rf-title" id="cq-title" ref={titleRef} tabIndex={-1}>Conteúdo e ordem</h1>
-            <p className="body-lead">
-              Os tópicos na ordem de estudo, com os itens de cada um. Arraste para mudar a ordem; mude nomes, horas e
-              links. Cada mudança é salva na hora.
-            </p>
+            <p className="body-lead">{o.introText(phone)}</p>
           </div>
           <div className="cq-top-actions">
             <span className="caption cq-saved" aria-live="polite">{SAVE_TEXT[status.kind]}</span>
@@ -1300,7 +1312,7 @@ export default function ContentScreen({ roadmapTitle, onClose, onLateChange, lea
         )}
       </div>
       <MoveSheet queue={queue} sheet={sheet} onItem={moveItem} onTrack={moveTrack} onCancel={() => setSheet(null)} />
-      {dialog && <Dialog view={dialog.view} onConfirm={dialog.onConfirm} onCancel={dialog.onCancel} />}
+      {dialog && <Dialog view={dialog.view} opener={dialog.opener} onConfirm={dialog.onConfirm} onCancel={dialog.onCancel} />}
     </section>
   )
   return <DraftContext value={door.draft}>{screen}</DraftContext>
